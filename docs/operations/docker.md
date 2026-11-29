@@ -67,7 +67,7 @@ SCHEDULER_CRON_EXPRESSION=0 */12 * * *
 
 ## 启用管理后台
 
-默认 `ADMIN_MODE=off`，不需要任何额外配置。要启用后台（或让业务副本读取后台覆盖），在服务端 `.env` 里配置 `ADMIN_MODE`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`ADMIN_ORIGIN`、`ADMIN_SESSION_SECRET`（说明见[环境变量参考](../reference/environment-variables.md#管理后台)）。
+默认 `ADMIN_MODE=off`，不需要任何额外配置。要启用后台（或让业务副本读取后台覆盖），先在[管理后台使用指南](/guide/admin-console)确认前置条件和三种模式，然后在服务端 `.env` 里配置 `ADMIN_MODE`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`ADMIN_ORIGIN`、`ADMIN_SESSION_SECRET`（说明见[环境变量参考](../reference/environment-variables.md#管理后台)）。
 
 关键点：**管理员账号密码只从 `.env` 文件本身读取**，`docker compose` 的 `environment` / `env_file` 注入的同名变量不生效；镜像里也没有 `.env`（`.dockerignore` 已排除）。因此必须把宿主的 `.env` 只读挂载到容器的 `/app/.env`：
 

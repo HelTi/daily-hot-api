@@ -34,6 +34,7 @@ export default defineConfig({
           items: [
             { text: '历史热点', link: '/guide/history' },
             { text: '定时任务', link: '/guide/scheduler' },
+            { text: '管理后台', link: '/guide/admin-console' },
             { text: 'AI 每日简报', link: '/guide/daily-brief' },
             { text: '通用新闻简报', link: '/guide/news-brief' },
           ],

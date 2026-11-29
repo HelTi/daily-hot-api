@@ -1,0 +1,135 @@
+# 管理后台
+
+服务自带一个可选的管理后台：左侧菜单、右侧内容区，登录后可以在**不修改 `.env`、不重启进程**的前提下调整运行时配置、查看变更记录，以及查看和触发定时任务。
+
+![运行时配置](/images/admin/settings.png)
+
+管理后台默认关闭（`ADMIN_MODE=off`）：`/admin` 与 `/api/admin/*` 都返回 404，不读数据库、不轮询。只有显式设置 `ADMIN_MODE=manage` 并配置管理员凭据后才会开放。
+
+## 前置条件
+
+- **MongoDB**：登录会话、配置覆盖、变更审计和任务执行记录都保存在 MongoDB。没有数据库时无法使用管理后台。
+- **管理员凭据只从服务端 `.env` 文件读取**：CLI 用 `--config` 指定文件，直接 `node dist/main` 时读取工作目录的 `.env`。进程环境变量里的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 不生效。
+- 只用 `npm install` 拉取热榜 API、没有安装数据库的用户**不需要**管理后台，保持 `ADMIN_MODE=off` 即可，也不会读取数据库。
+
+## 快速开始
+
+1. 在服务端 `.env` 中开启并配置：
+
+   ```dotenv
+   ADMIN_MODE=manage
+   ADMIN_USERNAME=admin
+   ADMIN_PASSWORD=<至少 16 个字符的随机密码>
+   ADMIN_ORIGIN=http://127.0.0.1:6689
+   # 生成方式：openssl rand -base64 48 | tr '+/' '-_' | tr -d '='
+   ADMIN_SESSION_SECRET=<生成结果>
+   ```
+
+2. 启动服务（CLI、`pnpm run start:prod`、Docker 均可）。
+
+3. 浏览器访问 `http://127.0.0.1:6689/admin/`，用配置的用户名和密码登录。
+
+::: warning 注意
+- `ADMIN_ORIGIN` 必须与**浏览器地址栏里的 Origin 完全一致**：`localhost` 与 `127.0.0.1`、端口不同都算不一致，登录会返回 403。
+- 密码按原文校验，长度 **16–128** 个字符；`ADMIN_SESSION_SECRET` 至少 32 字节随机数（Base64URL 后 43 个字符起）。配置不合法时服务会在监听端口前启动失败，日志只列字段名、不回显值。
+- `ADMIN_MODE` 只在启动时读取，切换模式必须重启。
+:::
+
+## 三种模式
+
+| 值 | 业务配置来源 | 管理入口 | 典型用途 |
+| --- | --- | --- | --- |
+| `off`（默认） | 只使用启动配置，不读库、不轮询 | `/admin`、`/api/admin/*` 全部 404 | 没有数据库的轻量用户、CLI / Agent Skill |
+| `read` | 读取并应用 MongoDB 中的覆盖项 | 同 `off`，返回 404 | 只需让业务副本读取覆盖、不开放管理入口 |
+| `manage` | 读取并应用覆盖项 | 开放登录页和 `/api/admin` | 需要在线调整配置、查看任务 |
+
+## 页面说明
+
+### 运行时配置
+
+![运行时配置字段](/images/admin/settings.png)
+
+可以在线修改 12 个配置键，覆盖项保存到 MongoDB，按各自的「生效时机」被业务读取（多数是下一次请求，简报类在下次任务）：
+
+| 分组 | 配置键 |
+| --- | --- |
+| 热榜与缓存 | `CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE` |
+| 每日简报 | `BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS` |
+| 新闻简报 | `NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY` |
+| AI | `AI_MODEL`、`AI_MAX_RETRIES` |
+
+每个字段都会展示：
+
+- **启动配置**：进程启动时从环境变量 / `.env` / 默认值解析出的值；
+- **当前生效值**：存在覆盖时取覆盖值，否则取启动值；
+- **来源**：`继承启动配置` 或 `后台覆盖`；
+- **生效时机**：这个键下一次被读取的时间点。
+
+每行需要在「继承启动配置」和「自定义（后台覆盖）」之间显式选择：选择自定义并保存后写入覆盖；选择继承并保存会删除该键的覆盖。
+
+保存基于版本号：如果另一个标签页或另一个实例已经改过配置，会返回冲突并提示重新加载，不会覆盖别人的修改。
+
+### 变更记录
+
+![变更记录](/images/admin/history.png)
+
+- 记录每次保存的版本、时间、操作人和被修改的键名，可以一键「恢复继承」。
+- 审计**只记录键名与 set/reset**，不记录设置的具体值、请求体、Cookie 或密码。
+- 版本冲突的处理与保存一致：基于当前版本提交，冲突后刷新重试。
+
+### 定时任务
+
+![定时任务](/images/admin/tasks.png)
+
+三个后台任务的概览与执行记录：
+
+- **概览**：启用状态、Cron 表达式、时区、下次自动执行时间、上次执行结果。
+- **执行记录**：服务端分页，支持按任务、状态、触发方式（Cron / 手动）过滤，单条可查看详情。
+- **手动触发**：立即返回 `202`，页面在有任务执行时每 5 秒轮询执行记录；未知任务返回 `404`，已有执行中返回 `409`。
+- **并发锁**：Cron 与手动触发共用 MongoDB 里 `taskKey + running` 的唯一锁，同一任务同一时间只会在一个实例执行；进程异常留下的 running 记录会在打开任务页或下次触发时按任务的过期时间回收为失败。
+
+关于「为什么没有自动执行记录」：
+
+- 执行记录从管理后台功能上线后才开始写入，**没有历史回填**；
+- 热榜抓取的 Cron 需要 `SCHEDULER_AUTO_START=true` 才会注册；每日/新闻简报需要对应的 `BRIEF_ENABLED` / `NEWS_BRIEF_ENABLED=true`；
+- 任务停用或还没到下次执行时间时不会产生记录。
+
+记录默认保留 30 天（按开始时间 TTL 清理），分页上限每页 100 条。
+
+## 安全说明
+
+- 管理员密码使用 scrypt 哈希保存，服务端只保存哈希；凭据文件与进程环境变量中的同名值不会混用。
+- 登录成功后签发 HttpOnly、SameSite=Strict 的会话 Cookie（`Path=/api/admin`，HTTPS 下带 Secure），会话摘要存 MongoDB，绝对有效期 8 小时；修改密码或会话密钥后旧会话立即失效。
+- 所有写请求（包括登录、退出）校验收到的 `Origin` 必须与 `ADMIN_ORIGIN` 完全一致，登录后还需要 `X-CSRF-Token`；登录接口按 IP 限制 10 次 / 15 分钟。
+- `/api/admin` 不下发任何 CORS 头，只允许同源访问；`/admin` 静态资源只在 `manage` 模式挂载。
+- 后台建议只在内网或经 TLS 网关访问，不要在公网直接暴露 `/admin/`；网关配置见[网关与端口](../operations/gateway.md#管理后台入口-仅-manage-模式)。
+- 多实例部署时，配置覆盖与任务记录共享 MongoDB，但读取是**最终一致**的：保存成功后其他实例最多约 15 秒后更新，没有分布式推送。
+- 定时任务的**启停**仍由部署配置和既有运维接口管理，后台只展示状态，不提供启停按钮。
+
+## 没有 MongoDB 时
+
+不需要管理后台的部署保持默认即可：
+
+```dotenv
+ADMIN_MODE=off
+```
+
+此时管理入口全部 404，服务也不会因为缺少数据库而启动失败。如果误把模式设置成 `read` / `manage` 又没有可用的 MongoDB，服务仍会启动，但管理接口会返回 `503`，`read` 模式下依赖配置快照的热榜请求也会 `503`；启动日志和前端 503 文案都会提示「管理后台依赖 MongoDB，仅需热榜 API 请设置 `ADMIN_MODE=off`」。
+
+## 常见问题
+
+| 现象 | 排查方向 |
+| --- | --- |
+| 登录返回 403 | 浏览器地址栏的 Origin 与 `ADMIN_ORIGIN` 不一致（`localhost` / `127.0.0.1`、端口、HTTPS 都要逐字符一致） |
+| 服务启动失败，日志提示凭据无效 | `ADMIN_PASSWORD` 是否 16–128 个字符、`ADMIN_SESSION_SECRET` 是否至少 32 字节随机数、`ADMIN_ORIGIN` 是否为完整 Origin |
+| 管理接口返回 503 | MongoDB 连接/权限问题，或运行时配置文档 `schemaVersion` 不兼容；先看 `GET /ready` 与启动日志 |
+| `/admin/` 页面 404，但 `/api/admin` 正常 | 静态资源未构建或未复制：执行 `pnpm run build`（只跑 `build:server` 不会复制 `dist/admin-web`） |
+| 保存提示版本冲突 | 其他标签页或实例已保存新版本，刷新页面后重新修改 |
+| 登录页提示存储不可用 | 首次读取配置失败或会话存储不可用，检查 MongoDB 后重试 |
+
+## 相关文档
+
+- 开发与部署细节：[管理后台与运行时配置](../development/admin-console.md)
+- 环境变量：[环境变量参考](../reference/environment-variables.md#管理后台)
+- Docker 部署中的后台配置：[Docker 部署](../operations/docker.md#启用管理后台)
+- CLI 的配置文件与模式说明：[命令行工具](./cli.md)
