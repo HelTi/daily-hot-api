@@ -369,9 +369,12 @@ function reducer(
       };
     }
     case 'rawChanged': {
-      const current = state.drafts[action.field.key];
+      // 不能用 state.drafts[key]：服务器上已经是「后台覆盖」的字段在本次会话里
+      // 还没有草稿条目，直接读会拿到 undefined，导致删除/上下移/输入全部被丢弃
+      // （修复前 BRIEF_SOURCES 这类已被覆盖的字段完全无法编辑）。
+      const current = draftEntryFor(action.field, state.drafts);
       // 继承状态下控件是禁用的，这里再兜一层，避免将来误改状态。
-      if (!current || current.mode !== 'override') return state;
+      if (current.mode !== 'override') return state;
       return {
         ...state,
         drafts: withEntry(state.drafts, action.field, {
