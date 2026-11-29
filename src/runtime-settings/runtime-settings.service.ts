@@ -252,7 +252,8 @@ export class RuntimeSettingsService implements OnModuleDestroy {
         `运行时配置读取失败（模式 ${this.mode}）：${reason}；` +
           (this.snapshot
             ? `继续使用版本 ${this.snapshot.revision} 的最后快照`
-            : '首次读取成功前业务请求将返回 503'),
+            : '首次读取成功前业务请求将返回 503') +
+          '。管理后台依赖 MongoDB：仅需热榜 API 时请设置 ADMIN_MODE=off。',
       );
     }
   }

@@ -20,6 +20,8 @@
 
 `off`/`read` 与 `manage` 都只认启动时读到的 `ADMIN_MODE`，运行期没有切换接口，改模式必须改 `.env` 并重启。
 
+> **没有安装 MongoDB 时保持 `ADMIN_MODE=off`。** 管理后台的登录会话、配置覆盖和执行记录都存储在 MongoDB；`read`/`manage` 但数据库不可用时，管理接口会返回 `503`，`read` 下连依赖快照的热榜请求也会 `503`。只用 `npm install` 拉热榜 API、没有数据库的用户不需要后台：`off` 模式下 `/admin` 与 `/api/admin/*` 全部 404，也不会读库。
+
 ### 1.2 继承、覆盖与恢复继承
 
 后台每个字段会同时展示三个值：
@@ -753,6 +755,7 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 - **任务键不可改名**：`taskKey` 是历史记录的外键，改名会让旧记录失去对应任务；新增任务需要改注册表、`AdminTasksService.dispatch()` 和执行记录调用点。
 - **新闻简报全板块跳过**：板块全部因「已有成功记录」而跳过时记为 `success`（看 `summary.categories` 的 `status: "skipped"`）；只有全部板块都 `failed` 才记为失败。
 - **存储不可用时的读行为**：已有快照的实例 `GET /settings` 可能返回最后一次成功同步的版本（可能不是最新），保存和历史接口返回 503；首次读取成功前所有依赖快照的业务入口返回 503。
+- **未配置数据库时的提示**：`ADMIN_MODE=read|manage` 且 `MONGODB_URI` 为空时，启动日志会明确提示「需要 MongoDB，仅需热榜 API 请设置 ADMIN_MODE=off」；配置了但连不上时，运行时配置服务在首次读取失败的错误日志里带同样的提示，前端 503 文案也会提到需要 MongoDB。
 - **前端路由**：纯 hash 路由（`/admin/#/login`、`#/settings`、`#/history`、`#/tasks`），不提供 history 回退的深链接；入口 HTML 每次回源校验。
 - **静态资源缺失**：`manage` 模式下如果 `dist/admin-web/` 不存在（例如只跑了 `build:server`），启动日志会报「管理后台静态资源缺失」，页面 404，但 `/api/admin` 仍可用。跑一次 `pnpm run build` 即可。
 - **密码格式**：按原文校验，不做强度校验以外的规则；长度 16–128 字符，部署时自行使用足够随机的密码。
