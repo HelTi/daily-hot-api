@@ -68,33 +68,49 @@ describe('NewsBriefService generate', () => {
   const getAllSources = jest.fn();
   const getAllSourcesWithMetadata = jest.fn();
   const analyzeNewsBrief = jest.fn();
-  const getModel = jest.fn();
   const searchIsConfigured = jest.fn();
   const search = jest.fn();
   const cacheGet = jest.fn();
   const cacheSet = jest.fn();
   let config: Record<string, unknown>;
+  let runtimeParams: {
+    categories: string[];
+    topItemsPerSource: number;
+    maxItemsPerCategory: number;
+    aiModel: string;
+    aiMaxRetries: number;
+  };
   let service: NewsBriefService;
 
   beforeEach(() => {
+    // 一次 generate() 会在入口捕获这份只读快照，以下字段都从它读取。
+    runtimeParams = {
+      categories: ['tech'],
+      topItemsPerSource: 8,
+      maxItemsPerCategory: 8,
+      aiModel: 'snapshot-model',
+      aiMaxRetries: 1,
+    };
     config = {
       timezone: 'Asia/Shanghai',
       categories: [techProfile],
       knownCategories: listNewsCategoryProfiles(),
       lookbackHours: 24,
-      topItemsPerSource: 8,
       maxCandidates: 40,
-      maxItemsPerCategory: 8,
       sourceConcurrency: 3,
       categoryConcurrency: 1,
       generatingTimeoutMinutes: 30,
       manualGenerateEnabled: false,
-      model: 'test-model',
       searchEnabled: false,
       searchMaxQueries: 6,
       searchConcurrency: 3,
       searchQueryMaxChars: 2000,
       searchProviders: ['tavily'],
+      captureRuntimeParams: () => ({
+        ...runtimeParams,
+        categories: [...runtimeParams.categories],
+      }),
+      isRuntimeReady: () => true,
     };
     findByDate.mockReset().mockResolvedValue(null);
     findLatest.mockReset().mockResolvedValue(null);
@@ -131,7 +147,6 @@ describe('NewsBriefService generate', () => {
       highlights: ['要点'],
       items: [],
     });
-    getModel.mockReset().mockReturnValue('test-model');
     searchIsConfigured.mockReset().mockReturnValue(false);
     search.mockReset().mockResolvedValue({ provider: 'tavily', results: [] });
     cacheGet.mockReset().mockResolvedValue(null);
@@ -150,7 +165,7 @@ describe('NewsBriefService generate', () => {
       { getDataByTimeRange } as never,
       { execute } as never,
       { getAllSources, getAllSourcesWithMetadata } as never,
-      { analyzeNewsBrief, getModel } as never,
+      { analyzeNewsBrief } as never,
       { isConfigured: searchIsConfigured, search } as never,
       { get: cacheGet, set: cacheSet } as never,
     );
@@ -286,6 +301,11 @@ describe('NewsBriefService generate', () => {
     expect(analysisInput.contentMaxChars).toBe(300);
     expect(analysisInput.searchEvidence).toEqual([]);
 
+    // 模型与重试次数来自入口捕获的运行时快照，不是 getModel()
+    expect(analyzeNewsBrief.mock.calls[0][1]).toEqual({
+      model: 'snapshot-model',
+      maxRetries: 1,
+    });
     expect(markSuccess).toHaveBeenCalledWith(
       expect.any(String),
       'daily',
@@ -294,12 +314,15 @@ describe('NewsBriefService generate', () => {
       expect.objectContaining({
         title: 'AI 标题',
         summary: 'AI 摘要',
-        model: 'test-model',
+        model: 'snapshot-model',
         sources: techProfile.sources,
         searchProvidersUsed: [],
         searchEvidence: [],
       }),
     );
+    expect(claimGeneration.mock.calls[0][0]).toMatchObject({
+      model: 'snapshot-model',
+    });
   });
 
   it('refreshes a shared source only once per generate run', async () => {
@@ -307,7 +330,7 @@ describe('NewsBriefService generate', () => {
     // noCache=true 的真实上游请求，一次运行里不能重复打。
     const general = getNewsCategoryProfile('general') as NewsCategoryProfile;
     const sports = getNewsCategoryProfile('sports') as NewsCategoryProfile;
-    config.categories = [general, sports];
+    runtimeParams.categories = ['general', 'sports'];
     config.categoryConcurrency = 2;
     const uniqueSources = new Set([...general.sources, ...sports.sources]);
     expect(uniqueSources.size).toBeLessThan(
@@ -327,7 +350,7 @@ describe('NewsBriefService generate', () => {
   });
 
   it('pushes the per-source limit down to the history query', async () => {
-    config.topItemsPerSource = 3;
+    runtimeParams.topItemsPerSource = 3;
     mockFreshSourceItems(execute);
 
     await service.generate({ category: 'tech', force: true });
@@ -343,7 +366,7 @@ describe('NewsBriefService generate', () => {
   it('keeps more than topItemsPerSource candidates when a source has more', async () => {
     // 新鲜抓取与历史各取前 N 条，去重后同一来源最多会有 2N 条候选；
     // 交错轮次上限必须按最长的来源桶算，不能按 topItemsPerSource 截断。
-    config.topItemsPerSource = 2;
+    runtimeParams.topItemsPerSource = 2;
     execute.mockImplementation((source: string) =>
       Promise.resolve({
         success: true,
@@ -375,9 +398,12 @@ describe('NewsBriefService generate', () => {
         },
       ]),
     );
-    config.categories = [{ ...techProfile, sources: ['36kr'] }];
-
-    await service.generate({ category: 'tech', force: true });
+    // 板块 profile 来自代码内注册表，单次来源覆盖通过 options.sources 表达。
+    await service.generate({
+      category: 'tech',
+      force: true,
+      sources: ['36kr'],
+    });
 
     const analysisInput = analyzeNewsBrief.mock.calls[0][0] as {
       items: { url: string }[];
@@ -405,8 +431,7 @@ describe('NewsBriefService generate', () => {
 
   it('reports a category as failed when the claim itself throws', async () => {
     // 契约是「每个板块都有一条 result」：claim 阶段的 Mongo 抖动不能让整个请求 500
-    const general = getNewsCategoryProfile('general') as NewsCategoryProfile;
-    config.categories = [general, techProfile];
+    runtimeParams.categories = ['general', 'tech'];
     claimGeneration.mockImplementation((data: { category: string }) => {
       if (data.category === 'general') throw new Error('mongo down');
       return Promise.resolve(true);
@@ -478,23 +503,46 @@ describe('NewsBriefService generate', () => {
     warn.mockRestore();
   });
 
-  it('skips search for a category whose profile opts out', async () => {
+  it('skips search for a category whose profile opts out', () => {
+    // 运行时快照只给板块 code，实际 profile 来自代码内注册表；当前注册板块都
+    // 开启搜索，这里直接验证网关：profile.search=false 时不查平台、不发起检索。
     config.searchEnabled = true;
-    config.categories = [{ ...techProfile, search: false }];
     searchIsConfigured.mockReturnValue(true);
-    mockFreshSourceItems(execute);
 
-    const result = await service.generate({ category: 'tech', force: true });
+    const isSearchActive = (
+      service as unknown as {
+        isSearchActive(profile: NewsCategoryProfile): boolean;
+      }
+    ).isSearchActive.bind(service);
 
-    expect(result.results[0].status).toBe('success');
+    expect(isSearchActive({ ...techProfile, search: false })).toBe(false);
     expect(searchIsConfigured).not.toHaveBeenCalled();
     expect(search).not.toHaveBeenCalled();
-    const analysisInput = analyzeNewsBrief.mock.calls[0][0] as {
-      contentMaxChars: number;
-      searchEvidence: unknown[];
-    };
-    expect(analysisInput.contentMaxChars).toBe(300);
-    expect(analysisInput.searchEvidence).toEqual([]);
+  });
+
+  it('uses the runtime snapshot model for the AI request and the record', async () => {
+    // 配置对象上残留的旧值不能被读：认领、请求与落库必须用快照里的同一个模型。
+    config.model = 'stale-config-model';
+    runtimeParams.aiModel = 'snapshot-model';
+    runtimeParams.aiMaxRetries = 0;
+    mockFreshSourceItems(execute);
+
+    await service.generate({ category: 'tech', force: true });
+
+    expect(claimGeneration.mock.calls[0][0]).toMatchObject({
+      model: 'snapshot-model',
+    });
+    expect(analyzeNewsBrief.mock.calls[0][1]).toEqual({
+      model: 'snapshot-model',
+      maxRetries: 0,
+    });
+    expect(markSuccess).toHaveBeenCalledWith(
+      expect.any(String),
+      'daily',
+      'tech',
+      expect.any(String),
+      expect.objectContaining({ model: 'snapshot-model' }),
+    );
   });
 
   it('adds search evidence, records the providers and raises the content limit', async () => {
@@ -643,7 +691,7 @@ describe('NewsBriefService generate', () => {
   });
 
   it('rejects a registered category that is not enabled', async () => {
-    config.categories = [];
+    runtimeParams.categories = ['finance'];
 
     await expect(service.generate({ category: 'tech' })).rejects.toBeInstanceOf(
       BadRequestException,
@@ -703,7 +751,7 @@ describe('NewsBriefService findLatest', () => {
       {} as never,
       {} as never,
       {} as never,
-      { getModel: () => 'test-model' } as never,
+      {} as never,
       {} as never,
       {} as never,
     );
@@ -820,7 +868,7 @@ describe('NewsBriefService findDigest', () => {
       {} as never,
       {} as never,
       {} as never,
-      { getModel: () => 'test-model' } as never,
+      {} as never,
       {} as never,
       {} as never,
     );
@@ -951,7 +999,7 @@ describe('NewsBriefService list', () => {
       {} as never,
       {} as never,
       {} as never,
-      { getModel: () => 'test-model' } as never,
+      {} as never,
       {} as never,
       {} as never,
     );
@@ -1006,7 +1054,7 @@ describe('NewsBriefService deleteByDate', () => {
       {} as never,
       {} as never,
       {} as never,
-      { getModel: () => 'test-model' } as never,
+      {} as never,
       {} as never,
       {} as never,
     );
@@ -1085,7 +1133,7 @@ describe('NewsBriefService deleteHistory', () => {
       {} as never,
       {} as never,
       {} as never,
-      { getModel: () => 'test-model' } as never,
+      {} as never,
       {} as never,
       {} as never,
     );

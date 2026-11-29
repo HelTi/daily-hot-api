@@ -65,6 +65,42 @@ SCHEDULER_CRON_EXPRESSION=0 */12 * * *
 
 如需开启热点自动抓取或 AI 每日简报，建议创建仅本机保存的 Compose override 或 `.env` 注入配置，不要把真实 API Key 写进 `docker-compose.yml`。
 
+## 启用管理后台
+
+默认 `ADMIN_MODE=off`，不需要任何额外配置。要启用后台（或让业务副本读取后台覆盖），在服务端 `.env` 里配置 `ADMIN_MODE`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`ADMIN_ORIGIN`、`ADMIN_SESSION_SECRET`（说明见[环境变量参考](../reference/environment-variables.md#管理后台)）。
+
+关键点：**管理员账号密码只从 `.env` 文件本身读取**，`docker compose` 的 `environment` / `env_file` 注入的同名变量不生效；镜像里也没有 `.env`（`.dockerignore` 已排除）。因此必须把宿主的 `.env` 只读挂载到容器的 `/app/.env`：
+
+```yaml
+services:
+  app:
+    # ... 保留原有 build / image / ports / environment / depends_on 等配置
+    volumes:
+      - ./.env:/app/.env:ro
+```
+
+注意事项：
+
+- 容器内进程以非 root 用户 `nestjs`（uid 1001）运行，工作目录为 `/app`。宿主 `.env` 必须对该 uid 可读；如果文件是 `600`，可用 `chmod 644 .env`（或调整所有者/组）。验证：
+
+  ```bash
+  docker compose exec app id
+  docker compose exec app node -e "require('node:fs').readFileSync('/app/.env')" && echo /app/.env 可读
+  ```
+
+- `ADMIN_ORIGIN` 填**浏览器地址栏**里的 Origin：经 TLS 网关访问 `https://ops.example.com/admin/` 时填 `https://ops.example.com`，不要填容器的 `http://127.0.0.1:6689`。
+- Compose 默认只把 `127.0.0.1:6689` 发布到宿主；后台不要直接暴露公网，经同源 TLS 网关访问 `/admin/` 与 `/api/admin/`，见[网关与端口](./gateway.md#管理后台入口-仅-manage-模式)。
+- `ADMIN_MODE` 等变量可以写在挂载的 `.env` 里（推荐，一处维护），也可以继续走 Compose `environment`；但凭据只能是文件里的值。
+- 启用后验收：
+
+  ```bash
+  curl -i http://127.0.0.1:6689/ready
+  curl -i http://127.0.0.1:6689/api/admin/settings   # 未登录应为 401，而不是 404
+  ```
+
+- Compose 构建阶段会执行 `pnpm run build`，前端产物已复制到镜像的 `dist/admin-web/`；只跑 `build:server` 的自定义镜像会缺少后台静态资源（页面 404、API 仍可用）。
+- 回退：把 `ADMIN_MODE` 改成 `read`（关闭管理入口但继续应用覆盖）或 `off`（恢复启动配置）后重启容器即可，MongoDB 数据卷里的覆盖记录不会被删除。完整回退说明见[管理后台与运行时配置](../development/admin-console.md#_10-回退方案)。
+
 ## 使用预构建镜像
 
 ```bash

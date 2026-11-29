@@ -72,21 +72,28 @@ interface NormalizeOptions {
 export class NewsBriefAiClient {
   constructor(private readonly config: NewsBriefConfigService) {}
 
-  async analyzeNewsBrief(input: {
-    category: NewsCategoryProfile;
-    briefDate: string;
-    items: NewsBriefInputItem[];
-    outputItemCount: number;
-    searchEvidence?: NewsBriefSearchEvidence[];
-    /** P0=300，P1 搜索增强后=600。 */
-    contentMaxChars?: number;
-  }): Promise<NewsBriefAnalysis> {
+  /**
+   * 模型与重试次数由调用方传入，不在这里重新读配置：一次生成跨多次请求，
+   * 运行中途保存配置不能让记录里的模型名与实际发出的请求不一致。
+   */
+  async analyzeNewsBrief(
+    input: {
+      category: NewsCategoryProfile;
+      briefDate: string;
+      items: NewsBriefInputItem[];
+      outputItemCount: number;
+      searchEvidence?: NewsBriefSearchEvidence[];
+      /** P0=300，P1 搜索增强后=600。 */
+      contentMaxChars?: number;
+    },
+    options: { model: string; maxRetries: number },
+  ): Promise<NewsBriefAnalysis> {
     const apiKey = this.config.openaiApiKey;
     if (!apiKey) {
       throw new Error('OPENAI_API_KEY is not configured');
     }
 
-    const model = this.getModel();
+    const model = options.model;
     const isDeepseek = this.config.openaiBaseUrl
       ? new URL(this.config.openaiBaseUrl).hostname === 'api.deepseek.com'
       : false;
@@ -94,7 +101,7 @@ export class NewsBriefAiClient {
       apiKey,
       baseURL: this.config.openaiBaseUrl,
       timeout: this.config.aiTimeoutMs,
-      maxRetries: this.config.aiMaxRetries,
+      maxRetries: options.maxRetries,
     });
 
     const outputItemCount = this.resolveOutputItemCount(input.outputItemCount);
@@ -135,10 +142,6 @@ export class NewsBriefAiClient {
       outputItemCount,
       contentMaxChars,
     });
-  }
-
-  getModel(): string {
-    return this.config.aiModel;
   }
 
   /**

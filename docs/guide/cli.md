@@ -64,6 +64,22 @@ daily-hot-api --config /etc/daily-hot-api/prod.env
 `--env-file` 是 Node.js 自身的命令行参数。Node 会抢先解析它，文件不存在时直接以退出码 9 失败，CLI 来不及给出友好提示。请统一使用 `--config`。
 :::
 
+### 管理模式：`--config` 同时决定管理员凭据来源
+
+`ADMIN_MODE=manage` 时，管理员账号和密码**只从 CLI 实际选中的配置文件里读取**（即上面 1–4 的解析结果，由服务端 `bootstrap({ envFile })` 直接解析该文件），进程环境变量里的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 不生效。因此用 systemd、PM2 或容器包装 CLI 时，要把 `--config`（或 `DAILY_HOT_API_ENV_FILE`）显式指向含凭据的那份文件：
+
+```bash
+daily-hot-api start -d --config /etc/daily-hot-api/prod.env
+```
+
+- 没传 `--config` 时，CLI 会按顺序回退到 `DAILY_HOT_API_ENV_FILE`、当前工作目录 `.env`、状态目录 `.env`，**实际选中的那份文件**就是凭据来源。
+- `restart` 默认沿用上次记录的配置文件；换文件请显式传 `--config`。
+- 直接 `node dist/main.js` 启动（不走 CLI）时没有 CLI 上下文，凭据加载器回退到工作目录的 `.env`。
+- `ADMIN_MODE=read` 只读取后台覆盖、不开放管理入口，不需要管理员凭据；`off`/`read` 下 `ADMIN_ORIGIN`、`ADMIN_SESSION_SECRET` 也可以留空。
+- 修改账号、密码或会话密钥后要重启所有管理实例。配置文件缺失或字段非法时，`manage` 会在监听端口前启动失败（错误只列字段名）。
+
+完整的后台开发、部署、验证与回退说明见[管理后台与运行时配置](../development/admin-console.md)。
+
 ## 启动服务
 
 ### 前台启动
@@ -365,6 +381,11 @@ npm view @ttkit/daily-hot-api version --registry=https://registry.npmjs.org/
 | --- | --- |
 | `端口 X 已被其他进程占用` | 换 `--port`，或先执行 `daily-hot-api stop` / 找到占用进程 |
 | 启动失败并提示配置校验失败 | 检查 `.env` 或 `--config` 文件；`NODE_ENV=production` 时必须设置 `MONGODB_URI` |
+| 管理后台启动失败，提示无法读取凭据文件或凭据无效 | `manage` 模式只从 `--config`（或回退选中的那份）`.env` 读取 `ADMIN_USERNAME` / `ADMIN_PASSWORD`；检查路径是否正确、进程用户是否可读、字段长度是否满足 1–64 / 16–128 |
+| 管理 API `/api/admin/*` 返回 404 | 当前实例的 `ADMIN_MODE` 不是 `manage`（`off` / `read` 不挂载管理入口），改 `.env` 并重启 |
+| 登录或保存返回 403 | `ADMIN_ORIGIN` 与浏览器地址栏不一致，或写请求缺少 `Origin` / `X-CSRF-Token` |
+| 登录返回 429 | 同一来源地址在 15 分钟窗口内尝试超过 10 次，按 `Retry-After` 等待 |
+| `/ready` 返回 503 | MongoDB 不可用或运行时配置首次读取失败；`/health` 仍可能正常，属预期分工 |
 | 后台启动 60 秒后超时 | 先 `daily-hot-api logs -n 100` 查看配置校验 / bootstrap / 端口错误；MongoDB、Redis 故障通常只导致接口降级，不会阻止就绪 |
 | `status` 返回 3 | 服务未运行，或使用了不同的 `--home` 状态目录 |
 | 停止后 PID 仍存在 | 加 `--force`；或手动 `kill -9 <pid>` 后删除 `<home>/daily-hot-api.json` |

@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRedis } from '@nestjs-modules/ioredis';
 import Redis from 'ioredis';
-import { ConfigService } from '@nestjs/config';
 import { CACHE_MANAGER, Cache } from '@nestjs/cache-manager';
+import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
 
 export type CacheData<T> = {
   data: T; // 缓存数据
@@ -11,18 +11,17 @@ export type CacheData<T> = {
 
 @Injectable()
 export class CacheService {
-  private readonly DEFAULT_TTL: number;
   private readonly logger = new Logger(CacheService.name);
   private useMemoryCache = false; // 标记是否使用内存缓存
   private readonly memoryCacheKeys = new Set<string>();
 
   constructor(
     @InjectRedis() private readonly redis: Redis,
-    private readonly configService: ConfigService,
+    private readonly runtimeSettings: RuntimeSettingsService,
     @Inject(CACHE_MANAGER) private readonly memoryCache: Cache,
   ) {
-    // 默认缓存时间为1小时
-    this.DEFAULT_TTL = this.configService.get<number>('CACHE_TTL', 3600);
+    // 默认 TTL 来自运行时配置快照，后台可随时修改，因此不在构造函数里缓存；
+    // 每次写入落到默认分支时现读生效值（见 set）。
     void this.checkRedisConnection();
   }
 
@@ -63,19 +62,23 @@ export class CacheService {
    * 设置缓存数据
    * @param key 缓存键
    * @param value 缓存值
-   * @param ttl 过期时间(秒)，默认1小时
+   * @param ttl 过期时间(秒)，显式传入时优先；不传则读取运行时配置 CACHE_TTL
    */
   async set(
     key: string,
     value: CacheData<unknown>,
-    ttl: number = this.DEFAULT_TTL,
+    ttl?: number,
   ): Promise<void> {
+    // 默认 TTL 是运行时可改配置：显式 ttl 优先，否则每次写入现读当前快照，
+    // 这样后台调整后无需重启即可影响后续缓存。快照未就绪时 get() 会抛 503，
+    // 这里不吞异常，避免在未知配置下静默写入。
+    const effectiveTtl = ttl ?? this.runtimeSettings.get('CACHE_TTL');
     if (this.useMemoryCache) {
-      return this.setToMemory(key, value, ttl);
+      return this.setToMemory(key, value, effectiveTtl);
     }
     try {
-      await this.redis.set(key, JSON.stringify(value), 'EX', ttl);
-      this.logger.log(`💾 [REDIS] ${key} has been cached for ${ttl}s`);
+      await this.redis.set(key, JSON.stringify(value), 'EX', effectiveTtl);
+      this.logger.log(`💾 [REDIS] ${key} has been cached for ${effectiveTtl}s`);
     } catch (error) {
       this.logger.error(`Error setting cache for key: ${key}`, error);
     }

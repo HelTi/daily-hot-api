@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { SchedulerService } from './scheduler.service';
 
 describe('SchedulerService', () => {
@@ -25,6 +26,7 @@ describe('SchedulerService', () => {
     const service = new SchedulerService(
       registry as never,
       config as never,
+      { isReady: () => true, requireSnapshot: () => ({}) } as never,
       { getAllSources: () => ['due', 'new'] } as never,
       {
         initializeConfigs: jest.fn().mockResolvedValue(undefined),
@@ -58,6 +60,7 @@ describe('SchedulerService', () => {
     const service = new SchedulerService(
       {} as never,
       { get: () => undefined } as never,
+      { isReady: () => true, requireSnapshot: () => ({}) } as never,
       { getAllSources: () => ['demo'] } as never,
       {} as never,
       { executeBatch } as never,
@@ -77,5 +80,35 @@ describe('SchedulerService', () => {
       results: [{ sourceName: 'demo', success: true }],
     });
     expect(service.getRun(run.runId).results?.[0]).not.toHaveProperty('items');
+  });
+
+  it('skips cron and returns 503 on manual trigger while settings are not ready', async () => {
+    const executeBatch = jest.fn().mockResolvedValue([]);
+    const service = new SchedulerService(
+      {} as never,
+      { get: () => undefined } as never,
+      {
+        isReady: () => false,
+        requireSnapshot: () => {
+          throw new ServiceUnavailableException('运行时配置尚未就绪');
+        },
+      } as never,
+      { getAllSources: () => ['demo'] } as never,
+      {} as never,
+      { executeBatch } as never,
+    );
+    const warn = jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
+
+    await service.handleCron();
+    expect(warn).toHaveBeenCalledWith('运行时配置未就绪，跳过本次热榜抓取');
+    expect(executeBatch).not.toHaveBeenCalled();
+
+    // 手动触发是 HTTP 路径：必须在来源校验之前返回 503
+    await expect(service.triggerFetch('demo')).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(executeBatch).not.toHaveBeenCalled();
   });
 });

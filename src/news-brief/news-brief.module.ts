@@ -5,6 +5,7 @@ import { DatabaseModule } from '../database/database.module';
 import { DailyBriefModule } from '../daily-brief/daily-brief.module';
 import { HotListsModule } from '../host-lists/hot-lists.module';
 import { SchedulerModule } from '../scheduler/scheduler.module';
+import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { NewsBriefAiClient } from './clients/news-brief-ai.client';
 import { NewsBriefSearchService } from './clients/news-brief-search.service';
 import { NewsBriefConfigService } from './news-brief.config';
@@ -26,6 +27,7 @@ import { NewsBriefService } from './news-brief.service';
     SchedulerModule,
     // P1 搜索增强复用 daily-brief 已实现的搜索 client（只增 exports，无行为改动）
     DailyBriefModule,
+    RuntimeSettingsModule,
   ],
   controllers: [NewsBriefController],
   providers: [

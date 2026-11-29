@@ -111,6 +111,11 @@ export class DailyBriefScheduler implements OnModuleInit, OnModuleDestroy {
     if (!this.enabled || this.isRunning) {
       return;
     }
+    if (!this.config.isRuntimeReady()) {
+      // 首次快照成功读取之前不启动任务：在未知配置下开跑会写坏历史与缓存。
+      this.logger.warn('运行时配置未就绪，跳过本次每日简报生成');
+      return;
+    }
 
     this.isRunning = true;
     try {

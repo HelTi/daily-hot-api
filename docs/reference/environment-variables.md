@@ -12,6 +12,26 @@
 | `REQUEST_TIMEOUT` | `6000` | 上游 HTTP 请求超时，单位毫秒 |
 | `RSS_MODE` | `false` | 是否让热榜接口默认返回 RSS |
 
+## 管理后台
+
+管理后台与运行时覆盖默认关闭，相关变量只在需要在线修改配置时使用。三种模式：`off`（默认，完全不启用）、`read`（读取同一套覆盖但不开放页面与接口）、`manage`（开放登录页与后台 API）。详见[管理后台与运行时配置](../development/admin-console.md)。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ADMIN_MODE` | `off` | `off` / `read` / `manage`。`off` 只使用启动配置，不读库；`read` 读取并应用覆盖，但 `/admin` 与 `/api/admin` 返回 404；`manage` 额外开放登录页和后台 API。只在启动时读取，切换必须重启 |
+| `ADMIN_USERNAME` | 空 | 管理员账号，`manage` 时必填，1–64 字符，大小写敏感。**只从服务端 `.env` 文件读取**，进程环境变量里的同名值不生效 |
+| `ADMIN_PASSWORD` | 空 | 管理员密码，`manage` 时必填，16–128 字符，按原文校验。同样**只从服务端 `.env` 文件读取**，进程环境变量里的同名值不生效 |
+| `ADMIN_ORIGIN` | 空 | `manage` 时必填。浏览器访问后台的完整 Origin（协议 + 主机 + 端口），必须与地址栏一致，例如 `https://ops.example.com`；不能带路径、查询串、片段或用户信息。必须使用 HTTPS，回环地址（`127.0.0.1`、`::1`、`localhost`）允许 HTTP。本地前后端分离开发填 `http://127.0.0.1:5173` |
+| `ADMIN_SESSION_SECRET` | 空 | `manage` 时必填。至少 32 个随机字节的 Base64URL 编码（43 字符起，不能带 `=` 填充或 `+` `/`）。同一部署的所有管理实例必须一致，用于会话绑定和 CSRF 校验；轮换后旧会话全部失效 |
+
+生成会话密钥：
+
+```bash
+openssl rand -base64 48 | tr '+/' '-_' | tr -d '='
+```
+
+`off` / `read` 下这四个值可以留空。管理员账号密码是 `manage` 模式唯一的「文件专属」配置：CLI 用 `--config` 选定配置文件后，服务端只从该文件读取 `ADMIN_USERNAME` / `ADMIN_PASSWORD`；直接 `node dist/main.js` 启动时读取工作目录的 `.env`。`ADMIN_ORIGIN` 与 `ADMIN_SESSION_SECRET` 仍走正常配置加载顺序（进程环境变量优先于 `.env`）。
+
 ## 缓存与数据库
 
 | 变量 | 示例值 | 说明 |

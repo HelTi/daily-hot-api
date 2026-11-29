@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "lint": "eslint \"src/**/*.tsx\" vite.config.ts"
+    "lint": "eslint \"src/**/*.{ts,tsx}\" vite.config.ts"
   },
   "dependencies": {
     "react": "^19.2.0",

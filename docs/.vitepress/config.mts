@@ -55,6 +55,7 @@ export default defineConfig({
           items: [
             { text: '系统架构', link: '/development/architecture' },
             { text: '管理后台设计', link: '/development/admin-console-design' },
+            { text: '管理后台与运行时配置', link: '/development/admin-console' },
             { text: '本地开发', link: '/development/local-development' },
             { text: '添加热榜源', link: '/development/add-hot-source' },
             { text: '数据库与缓存', link: '/development/database-and-cache' },

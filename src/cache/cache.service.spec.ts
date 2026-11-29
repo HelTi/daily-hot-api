@@ -10,7 +10,7 @@ describe('CacheService delByPattern', () => {
   const buildService = () =>
     new CacheService(
       { ping, del, keys, scanStream } as never,
-      { get: (_key: string, fallback: unknown) => fallback } as never,
+      { get: () => 3600 } as never,
       { get: jest.fn(), set: jest.fn(), del: jest.fn() } as never,
     );
 
@@ -72,5 +72,56 @@ describe('CacheService delByPattern', () => {
     });
 
     await expect(service.delByPattern('a:')).resolves.toBeUndefined();
+  });
+});
+
+describe('CacheService default TTL', () => {
+  const redisSet = jest.fn().mockResolvedValue('OK');
+  const redis = {
+    ping: jest.fn().mockResolvedValue('PONG'),
+    get: jest.fn(),
+    set: redisSet,
+    del: jest.fn(),
+  };
+  const memoryCache = { get: jest.fn(), set: jest.fn(), del: jest.fn() };
+  let runtimeGet: jest.Mock;
+  let service: CacheService;
+
+  const value = { data: { ok: true }, updateTime: '2026-01-01T00:00:00.000Z' };
+
+  beforeEach(async () => {
+    redisSet.mockClear();
+    runtimeGet = jest.fn().mockReturnValue(1800);
+    service = new CacheService(
+      redis as never,
+      { get: runtimeGet } as never,
+      memoryCache as never,
+    );
+    // 构造函数里的连接探测是异步的
+    await Promise.resolve();
+  });
+
+  it('reads CACHE_TTL at write time when ttl is omitted', async () => {
+    await service.set('k', value);
+
+    expect(runtimeGet).toHaveBeenCalledWith('CACHE_TTL');
+    expect(redisSet).toHaveBeenCalledWith('k', expect.any(String), 'EX', 1800);
+  });
+
+  it('prefers an explicit ttl over the runtime default', async () => {
+    await service.set('k', value, 5);
+
+    expect(runtimeGet).not.toHaveBeenCalled();
+    expect(redisSet).toHaveBeenCalledWith('k', expect.any(String), 'EX', 5);
+  });
+
+  it('propagates the unavailable-snapshot 503 instead of swallowing it', async () => {
+    const unavailable = new Error('运行时配置尚未就绪');
+    runtimeGet.mockImplementation(() => {
+      throw unavailable;
+    });
+
+    await expect(service.set('k', value)).rejects.toBe(unavailable);
+    expect(redisSet).not.toHaveBeenCalled();
   });
 });

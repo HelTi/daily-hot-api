@@ -12,6 +12,7 @@ import { DailyBriefScheduler } from './daily-brief.scheduler';
 import { DailyBriefService } from './daily-brief.service';
 import { DailyBriefConfigService } from './daily-brief.config';
 import { SchedulerModule } from '../scheduler/scheduler.module';
+import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { SchedulerModule } from '../scheduler/scheduler.module';
     DatabaseModule,
     HotListsModule,
     SchedulerModule,
+    RuntimeSettingsModule,
   ],
   controllers: [DailyBriefController],
   providers: [

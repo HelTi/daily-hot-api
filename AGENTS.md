@@ -381,6 +381,61 @@ curl 'http://localhost:6699/api/news-briefs/latest?category=tech'     # 200, emp
 curl -X POST http://localhost:6699/api/news-briefs/generate           # 403 while disabled
 ```
 
+## Admin Console / Runtime Settings
+
+管理后台（`/admin/`）与运行时配置覆盖。设计稿：`docs/development/admin-console-design.md`；操作文档：`docs/development/admin-console.md`。
+
+代码结构：
+
+```text
+src/runtime-settings/
+  settings.registry.ts            可编辑键白名单、范围、启动值转换、校验、表单行组装
+  runtime-settings.service.ts     只读快照、版本、15 秒轮询、就绪/不兼容状态
+  runtime-settings.bootstrap.ts   在来源发现完成后初始化（AppModule provider）
+  runtime-settings.module.ts      只依赖 DatabaseModule，禁止反向依赖业务模块
+src/admin/
+  contracts.ts                    服务端与前端共用的纯类型（不得引入运行时依赖）
+  admin-http.ts                   分路径 CORS、/admin 静态资源与跳转
+  admin-exception.filter.ts       管理 API 统一错误体 {code,message,fieldErrors?,currentRevision?}
+  auth/                           凭据文件加载、scrypt、会话、限流、Origin/CSRF Guard、Cookie
+  settings/                       GET/PATCH /settings 与 GET /settings/history
+apps/admin-web/                   私有 React 工作区（无第三方路由库，自写 hash 路由）
+```
+
+三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。
+
+关键不变量：
+
+- **快照是每次请求的配置来源**。业务代码不要在构造函数里缓存可编辑配置；读取走 `RuntimeSettingsService.get()`（缓存/HTTP）或 `requireSnapshot()`（请求入口，未就绪返回 503）。Cron 回调在 `isReady()` 为 false 时跳过本轮。
+- 可编辑键只有 `settings.registry.ts` 里的 12 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`AI_MAX_RETRIES`。供应商密钥、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
+- 覆盖集按「键是否存在」判断：`false`、`0`、`[]`、与启动值相同的显式值都算覆盖；`reset` 才删除键。覆盖集没变化时不写库也不递增版本；恢复最后一个键仍保留文档并递增版本。
+- 版本语义：文档缺失 = 版本 0；首次修改 `insertOne` 写版本 1；之后 `findOneAndUpdate({revision: baseRevision})` 原子替换并 `$push` 审计（`$slice: -100`）；版本不匹配一律 `409` + `currentRevision`。
+- 配置读取失败**不清空**已有快照（断连时业务继续用最后一份）；首次成功前依赖快照的请求 503。文档 `schemaVersion` 不兼容时设置接口 503 且禁止写入。
+- 每日/新闻简报在**生成入口捕获一次参数快照**并显式传进候选抽取、模型调用与落库（新闻简报放进已有 `GenerationRun`），运行中途保存配置不影响本轮，记录里的模型与实际请求一致。
+- 凭据只从部署者选定的 `.env` 文件读取（`bootstrap({ envFile })`，CLI 传 `--config`）。启动失败只列字段名、不回显值。会话 Cookie `dha_admin_session`（HttpOnly、SameSite=Strict、Path=/api/admin，HTTPS 时 Secure），会话摘要存 Mongo，凭据版本标签用 HMAC 绑定账号+密码+会话密钥，换密码/换密钥后旧会话立即失效。
+- 写请求（含登录、退出）Origin 必须与 `ADMIN_ORIGIN` 完全一致，带请求体时必须是 JSON；登录后额外校验 `X-CSRF-Token`。登录限流 10 次/15 分钟/IP。
+- CORS 按路径分派：公开 API 用 `ALLOWED_DOMAIN`，`/api/admin` 不下发任何 CORS 头（仅同源）。`/admin` 静态资源只在 `manage` 模式挂载。
+
+环境变量：
+
+```bash
+ADMIN_MODE=off              # off | read | manage
+ADMIN_USERNAME=             # manage 必填，1–64 字符，仅从 .env 文件读取
+ADMIN_PASSWORD=             # manage 必填，16–128 字符，仅从 .env 文件读取
+ADMIN_ORIGIN=               # manage 必填，完整 Origin（非回环地址必须 https），如 https://ops.example.com
+ADMIN_SESSION_SECRET=       # manage 必填，≥32 随机字节的 Base64URL（43 字符起）
+```
+
+验证（构建后，建议用独立 Mongo 库与端口）：
+
+```bash
+ADMIN_MODE=manage pnpm run start:prod   # 需要 .env 里配好四个 ADMIN_ 值
+curl -i http://localhost:6689/api/admin/settings            # 401
+curl -i http://localhost:6689/admin/                        # 200 index.html
+curl -i http://localhost:6689/ready                         # checks.runtimeSettings
+# off 模式：/admin/ 与 /api/admin/* 都应是 404，/health 仍是 200
+```
+
 ## Hot List Sources
 
 Hot list sources live in `src/host-lists/sources`.

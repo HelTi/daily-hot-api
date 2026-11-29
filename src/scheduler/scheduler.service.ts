@@ -14,6 +14,7 @@ import { SourceConfigRepository } from '../database/repositories/source-config.r
 import { FetchHotDataTask, FetchResult } from './tasks/fetch-hot-data.task';
 import { CronJob } from 'cron';
 import { randomUUID } from 'crypto';
+import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
 
 type FetchRun = {
   runId: string;
@@ -38,6 +39,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly configService: ConfigService,
+    private readonly runtimeSettings: RuntimeSettingsService,
     private readonly hotListsService: HotListsService,
     private readonly sourceConfigRepository: SourceConfigRepository,
     private readonly fetchHotDataTask: FetchHotDataTask,
@@ -146,6 +148,13 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
 
   // 主定时任务处理函数
   async handleCron() {
+    // Cron 回调没有 HTTP 响应可承载 503，快照未就绪时只跳过本轮并留下原因；
+    // 下一轮调度（或连接恢复后的轮询）拿到快照即可继续，不打断定时任务本身。
+    if (!this.runtimeSettings.isReady()) {
+      this.logger.warn('运行时配置未就绪，跳过本次热榜抓取');
+      return;
+    }
+
     // 检查定时任务是否启用
     this.logger.log('handleCron');
     if (!this.schedulerEnabled) {
@@ -191,6 +200,10 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
 
   // 手动触发数据抓取
   async triggerFetch(source?: string): Promise<FetchRun> {
+    // HTTP 请求路径：快照未就绪应返回 503，且必须早于来源校验，
+    // 否则会在未知配置下先给出误导性的 400/404。
+    this.runtimeSettings.requireSnapshot();
+
     let sources: string[];
     if (source) {
       if (this.shouldIgnoreSource(source)) {

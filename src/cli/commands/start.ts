@@ -197,7 +197,8 @@ async function startForeground(
   const { bootstrap } = await import('../../main');
   let app: Awaited<ReturnType<typeof bootstrap>>;
   try {
-    app = await bootstrap();
+    // 管理模式要从这份文件里读管理员凭据，不能让它回退到进程变量。
+    app = await bootstrap({ envFile: target.envFile });
   } catch (error) {
     clearStateFile();
     const reason = error instanceof Error ? error.message : String(error);

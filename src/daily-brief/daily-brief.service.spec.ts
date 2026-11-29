@@ -131,6 +131,13 @@ describe('DailyBriefService generateBrief', () => {
   const cacheGet = jest.fn();
   const cacheSet = jest.fn();
   let config: Record<string, unknown>;
+  let runtimeParams: {
+    sources: string[];
+    topItemsPerSource: number;
+    maxTopics: number;
+    aiModel: string;
+    aiMaxRetries: number;
+  };
   let service: DailyBriefService;
 
   const buildItems = (prefix: string, count: number) =>
@@ -144,17 +151,27 @@ describe('DailyBriefService generateBrief', () => {
     }));
 
   beforeEach(() => {
-    config = {
-      timezone: 'Asia/Shanghai',
-      // 配置里默认有 3 个源，用来验证条目上限按请求的源数而不是配置算
+    // 一次生成会在入口捕获这份只读快照，以下字段都从它读取。
+    runtimeParams = {
+      // 默认有 3 个源，用来验证条目上限按请求的源数而不是配置算
       sources: ['cls', 'eastmoney', 'gelonghui'],
-      lookbackHours: 24,
       topItemsPerSource: 2,
       maxTopics: 12,
+      aiModel: 'snapshot-model',
+      aiMaxRetries: 1,
+    };
+    config = {
+      timezone: 'Asia/Shanghai',
+      lookbackHours: 24,
       sourceConcurrency: 3,
       searchConcurrency: 3,
       searchProviders: ['tavily', 'deepseek'],
       generatingTimeoutMinutes: 30,
+      captureRuntimeParams: () => ({
+        ...runtimeParams,
+        sources: [...runtimeParams.sources],
+      }),
+      isRuntimeReady: () => true,
     };
     findByDate.mockReset().mockResolvedValue(null);
     claimGeneration.mockReset().mockResolvedValue(true);
@@ -192,7 +209,7 @@ describe('DailyBriefService generateBrief', () => {
       } as never,
       { saveHotItems, getDataByTimeRange } as never,
       { execute: getHotList } as never,
-      { getModel: () => 'test-model', analyzeDailyBrief } as never,
+      { analyzeDailyBrief } as never,
       { search } as never,
       {
         get: cacheGet,
@@ -219,6 +236,11 @@ describe('DailyBriefService generateBrief', () => {
     };
     expect(sources).toEqual(['cls']);
     expect(items).toHaveLength(2);
+    // 模型与重试次数来自入口捕获的运行时快照，不是 getModel()
+    expect(analyzeDailyBrief.mock.calls[0][1]).toEqual({
+      model: 'snapshot-model',
+      maxRetries: 1,
+    });
   });
 
   it('pushes the per-source limit down to the history query', async () => {
@@ -307,6 +329,7 @@ describe('DailyBriefService generateBrief', () => {
       expect.any(String),
       expect.objectContaining({
         tavilyUsed: false,
+        model: 'snapshot-model',
         searchProvidersUsed: ['deepseek'],
         searchEvidence: [expect.objectContaining({ provider: 'deepseek' })],
       }),
@@ -376,6 +399,33 @@ describe('DailyBriefService generateBrief', () => {
     );
     expect(claimGeneration.mock.calls[0][0].staleBefore).toEqual(
       expect.any(Date),
+    );
+  });
+
+  it('uses the runtime snapshot model for the claim, the AI request and the record', async () => {
+    // 配置对象上残留的旧值不能被读：同一次生成里认领、请求与落库必须同一个模型。
+    config.model = 'stale-config-model';
+    runtimeParams.aiModel = 'snapshot-model';
+    runtimeParams.aiMaxRetries = 0;
+    getHotList.mockResolvedValue({
+      success: true,
+      items: buildItems('fetched', 2),
+    });
+
+    await service.generateBrief({ force: true });
+
+    expect(claimGeneration.mock.calls[0][0]).toMatchObject({
+      model: 'snapshot-model',
+    });
+    expect(analyzeDailyBrief.mock.calls[0][1]).toEqual({
+      model: 'snapshot-model',
+      maxRetries: 0,
+    });
+    expect(markSuccess).toHaveBeenCalledWith(
+      expect.any(String),
+      'daily',
+      expect.any(String),
+      expect.objectContaining({ model: 'snapshot-model' }),
     );
   });
 

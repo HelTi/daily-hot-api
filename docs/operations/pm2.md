@@ -51,6 +51,45 @@ npx pm2 logs daily-hot-api
 
 当前 PM2 配置以单实例运行。AI 简报和热点抓取使用进程内调度状态，除非另行实现分布式锁，否则不要把启用了调度器的应用直接扩展为多个 PM2 实例。
 
+## 启用管理后台
+
+默认 `ADMIN_MODE=off`，不需要额外配置。要启用后台（或让业务副本读取后台覆盖），在服务端 `.env` 里配置 `ADMIN_MODE`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`ADMIN_ORIGIN`、`ADMIN_SESSION_SECRET`（说明见[环境变量参考](../reference/environment-variables.md#管理后台)）。
+
+关键点：**管理员账号密码只从服务端 `.env` 文件本身读取**，进程环境变量里的同名值不生效，因此要让 PM2 启动时能明确选中这份文件。
+
+推荐让 PM2 通过 CLI 启动服务，用 `--config` 指定配置文件：
+
+```js
+// ecosystem.config.cjs（示意）
+module.exports = {
+  apps: [{
+    name: 'daily-hot-api',
+    script: 'bin/daily-hot-api.js',
+    args: 'start --config /etc/daily-hot-api/prod.env',
+    cwd: '/opt/daily-hot-api',
+    instances: 1,
+    autorestart: true,
+    watch: false,
+    max_memory_restart: '1G',
+    env: { NODE_ENV: 'production' },
+  }],
+};
+```
+
+- `--config` 同时决定业务配置和管理员凭据来源；`ADMIN_MODE=read` 只读取覆盖、不开放页面与接口，不需要凭据。
+- 如果继续用当前的 `script: 'dist/main.js'`，必须给 PM2 显式设置 `cwd` 指向含 `.env` 的目录：没有 CLI 上下文时，凭据加载器回退到 `<cwd>/.env`，开机自启或从其他目录 `pm2 start` 时 `cwd` 可能不是仓库目录。
+- `ADMIN_ORIGIN` 填浏览器实际访问的完整 Origin（如 `https://ops.example.com`）；端口仍由 `.env` 的 `PORT` 决定，PM2 不覆盖端口。
+- 修改 `.env`（包括轮换密码或会话密钥）后执行 `pm2 restart daily-hot-api --update-env`；有多个管理实例时要全部重启。轮换期间先从网关摘除仍使用旧凭据的节点。
+- `manage` / `read` 依赖 MongoDB 中的覆盖集：Mongo 不可用时进程仍能启动，但 `/ready` 及依赖运行时配置的业务入口返回 503。启用后核对一次 TTL 索引（Mongoose 默认自动创建）：
+
+  ```bash
+  mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval \
+    'db.admin_sessions.getIndexes(); db.admin_login_windows.getIndexes()'
+  ```
+
+- 后台只支持同源访问，需要网关把 `/admin/` 与 `/api/admin/` 一起反代到同一实例，见[网关与端口](./gateway.md#管理后台入口-仅-manage-模式)。
+- 回退：改 `ADMIN_MODE=read`（关闭管理入口但继续应用覆盖）或 `off`（恢复启动配置）后 `pm2 restart daily-hot-api --update-env`，覆盖记录保留在 MongoDB 中。
+
 ## 更新服务
 
 ```bash

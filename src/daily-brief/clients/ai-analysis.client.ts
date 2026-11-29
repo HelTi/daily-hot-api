@@ -92,15 +92,21 @@ export class AiAnalysisClient {
 
   constructor(private readonly config: DailyBriefConfigService) {}
 
+  /**
+   * 模型与重试次数由调用方传入，不在这里重新读配置：
+   * 一次生成可能跨多次请求，运行中途保存配置不能让同一条记录里的模型名
+   * 与实际发出的请求不一致（设计文档 3.4）。
+   */
   async analyzeDailyBrief(
     input: AnalyzeDailyBriefInput,
+    options: { model: string; maxRetries: number },
   ): Promise<BriefAnalysis> {
     const apiKey = this.config.openaiApiKey;
     if (!apiKey) {
       throw new Error('OPENAI_API_KEY is not configured');
     }
 
-    const model = this.getModel();
+    const model = options.model;
     const isDeepseek = this.config.openaiBaseUrl
       ? new URL(this.config.openaiBaseUrl).hostname === 'api.deepseek.com'
       : false;
@@ -109,7 +115,7 @@ export class AiAnalysisClient {
       baseURL: this.config.openaiBaseUrl,
       // SDK 默认是 10 分钟超时 + 2 次重试，最坏情况会把整次简报生成挂住半小时
       timeout: this.config.aiTimeoutMs,
-      maxRetries: this.config.aiMaxRetries,
+      maxRetries: options.maxRetries,
     });
 
     let lastError: Error | undefined;
@@ -197,10 +203,6 @@ export class AiAnalysisClient {
     });
 
     return completion.choices[0]?.message?.content ?? undefined;
-  }
-
-  getModel(): string {
-    return this.config.aiModel;
   }
 
   private truncate(value: string, limit: number): string {

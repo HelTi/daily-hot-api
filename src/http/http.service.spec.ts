@@ -8,10 +8,11 @@ describe('HttpClientService cache behavior', () => {
   const cacheGet = jest.fn();
   const cacheSet = jest.fn();
   const cacheDel = jest.fn();
+  const runtimeGet = jest.fn(() => 6000);
   const client = new HttpClientService(
     { get, post } as never,
     { get: cacheGet, set: cacheSet, del: cacheDel } as never,
-    { getOrThrow: () => 6000 } as never,
+    { get: runtimeGet } as never,
   );
 
   beforeEach(() => {
@@ -30,6 +31,19 @@ describe('HttpClientService cache behavior', () => {
     const keys = cacheSet.mock.calls.map((call) => call[0] as string);
     expect(keys[0]).toMatch(/^http:[a-f0-9]{64}$/);
     expect(keys[0]).not.toBe(keys[1]);
+  });
+
+  it('uses the runtime default timeout and prefers an explicit one', async () => {
+    get.mockReturnValue(of({ data: { ok: true } }));
+
+    await client.get({ url: 'https://example.test/timeout-default' });
+    await client.get({
+      url: 'https://example.test/timeout-explicit',
+      timeout: 1234,
+    });
+
+    expect(get.mock.calls[0][1].timeout).toBe(6000);
+    expect(get.mock.calls[1][1].timeout).toBe(1234);
   });
 
   // 抓取源会带防缓存戳、随机 Cookie 和签名；它们不能参与缓存身份，

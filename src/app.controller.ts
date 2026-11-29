@@ -8,12 +8,14 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { Connection, ConnectionStates } from 'mongoose';
 import { AppService } from './app.service';
 import { CacheService } from './cache/cache.service';
+import { RuntimeSettingsService } from './runtime-settings/runtime-settings.service';
 
 @Controller()
 export class AppController {
   constructor(
     private readonly appService: AppService,
     private readonly cacheService: CacheService,
+    private readonly runtimeSettings: RuntimeSettingsService,
     @InjectConnection() private readonly mongoConnection: Connection,
   ) {}
 
@@ -51,14 +53,25 @@ export class AppController {
     return health;
   }
 
+  /**
+   * 发布验收用的就绪检查。
+   *
+   * `/health` 继续只做进程存活探测（CLI 依赖它）；配置是否已从主库读到
+   * 属于发布验收的一部分，所以放在这里而不是 `/health`。
+   */
   @Get('ready')
   getReadiness() {
-    if (this.mongoConnection.readyState !== ConnectionStates.connected) {
+    const checks = {
+      mongodb: this.mongoConnection.readyState === ConnectionStates.connected,
+      runtimeSettings: this.runtimeSettings.isReady(),
+    };
+    if (!checks.mongodb || !checks.runtimeSettings) {
       throw new ServiceUnavailableException({
         status: 'not_ready',
-        checks: { mongodb: false },
+        checks,
+        runtimeSettings: this.runtimeSettings.getStatus(),
       });
     }
-    return { status: 'ready', checks: { mongodb: true } };
+    return { status: 'ready', checks };
   }
 }

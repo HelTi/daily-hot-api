@@ -24,7 +24,10 @@ import {
   NewsCategoryProfile,
   NewsCategorySummary,
 } from './interfaces/news-brief.interface';
-import { getNewsCategoryProfile } from './categories/news-category.registry';
+import {
+  getNewsCategoryProfile,
+  resolveNewsCategories,
+} from './categories/news-category.registry';
 import {
   NewsBriefAiClient,
   P0_CONTENT_MAX_CHARS,
@@ -32,7 +35,10 @@ import {
   PROMPT_BUDGET,
 } from './clients/news-brief-ai.client';
 import { NewsBriefSearchService } from './clients/news-brief-search.service';
-import { NewsBriefConfigService } from './news-brief.config';
+import {
+  NewsBriefConfigService,
+  NewsBriefRuntimeParams,
+} from './news-brief.config';
 import {
   endOfBriefDate,
   formatBriefDate,
@@ -66,6 +72,8 @@ interface SourceItemLike {
 interface GenerationRun {
   freshItems: Map<string, Promise<NewsBriefInputItem[]>>;
   sourceNames: Map<string, string>;
+  /** 本次运行的只读参数快照：中途保存配置不改变这一轮。 */
+  runtime: NewsBriefRuntimeParams;
 }
 
 @Injectable()
@@ -87,14 +95,20 @@ export class NewsBriefService {
   async generate(
     options: GenerateNewsBriefOptions = {},
   ): Promise<NewsBriefGenerateResponse> {
+    // 入口捕获只读快照：未就绪时 get() 抛 503，早于认领记录与任何上游请求。
+    const runtime = this.config.captureRuntimeParams();
     const period = this.normalizePeriod(options.period);
     const briefDate = this.resolveBriefDate(options.date);
-    const profiles = this.resolveGenerateProfiles(options.category);
+    const profiles = this.resolveGenerateProfiles(
+      options.category,
+      runtime.categories,
+    );
     const sourcesOverride = this.resolveSourcesOverride(options);
 
     const run: GenerationRun = {
       freshItems: new Map(),
       sourceNames: this.buildSourceNameMap(),
+      runtime,
     };
 
     const results = await mapWithConcurrency(
@@ -282,7 +296,7 @@ export class NewsBriefService {
       sourceConcurrency: this.config.sourceConcurrency,
       generatingTimeoutMinutes: this.config.generatingTimeoutMinutes,
       manualGenerateEnabled: this.config.manualGenerateEnabled,
-      model: this.aiClient.getModel(),
+      model: this.config.aiModel,
       searchEnabled: this.config.searchEnabled,
       searchProviders: this.config.searchProviders,
       searchMaxQueries: this.config.searchMaxQueries,
@@ -336,7 +350,7 @@ export class NewsBriefService {
       categoryName: profile.name,
       sources,
       inputWindow,
-      model: this.aiClient.getModel(),
+      model: params.run.runtime.aiModel,
       generationId,
       staleBefore: new Date(Date.now() - timeoutMs),
     });
@@ -480,16 +494,19 @@ export class NewsBriefService {
       ),
     ];
 
-    const analysis = await this.aiClient.analyzeNewsBrief({
-      category: profile,
-      briefDate,
-      items: inputItems,
-      outputItemCount: this.effectiveMaxItems(profile),
-      searchEvidence,
-      contentMaxChars: searchActive
-        ? P1_CONTENT_MAX_CHARS
-        : P0_CONTENT_MAX_CHARS,
-    });
+    const analysis = await this.aiClient.analyzeNewsBrief(
+      {
+        category: profile,
+        briefDate,
+        items: inputItems,
+        outputItemCount: this.effectiveMaxItems(profile, run.runtime),
+        searchEvidence,
+        contentMaxChars: searchActive
+          ? P1_CONTENT_MAX_CHARS
+          : P0_CONTENT_MAX_CHARS,
+      },
+      { model: run.runtime.aiModel, maxRetries: run.runtime.aiMaxRetries },
+    );
 
     const saved = await this.newsBriefRepository.markSuccess(
       briefDate,
@@ -505,7 +522,7 @@ export class NewsBriefService {
         inputWindow,
         rawInputItems: inputItems as unknown as Record<string, unknown>[],
         searchEvidence: searchEvidence as unknown as Record<string, unknown>[],
-        model: this.aiClient.getModel(),
+        model: run.runtime.aiModel,
         searchProvidersUsed,
       },
     );
@@ -537,16 +554,17 @@ export class NewsBriefService {
     const pending = run.freshItems.get(source);
     if (pending) return pending;
 
-    const started = this.refreshSource(source, run.sourceNames);
+    const started = this.refreshSource(source, run);
     run.freshItems.set(source, started);
     return started;
   }
 
   private async refreshSource(
     source: string,
-    sourceNames: Map<string, string>,
+    run: GenerationRun,
   ): Promise<NewsBriefInputItem[]> {
-    const topItemsPerSource = this.config.topItemsPerSource;
+    const topItemsPerSource = run.runtime.topItemsPerSource;
+    const sourceNames = run.sourceNames;
 
     try {
       const refreshed = await this.fetchHotDataTask.execute(source);
@@ -582,7 +600,7 @@ export class NewsBriefService {
     run: GenerationRun,
   ): Promise<NewsBriefInputItem[]> {
     const sourceNames = run.sourceNames;
-    const topItemsPerSource = this.config.topItemsPerSource;
+    const topItemsPerSource = run.runtime.topItemsPerSource;
 
     const results = await Promise.all(
       sources.map(async (source): Promise<NewsBriefInputItem[]> => {
@@ -693,10 +711,13 @@ export class NewsBriefService {
     return item.timestamp < 1e12 ? item.timestamp * 1000 : item.timestamp;
   }
 
-  private effectiveMaxItems(profile: NewsCategoryProfile): number {
+  private effectiveMaxItems(
+    profile: NewsCategoryProfile,
+    runtime: NewsBriefRuntimeParams,
+  ): number {
     return Math.min(
       profile.maxItems,
-      this.config.maxItemsPerCategory,
+      runtime.maxItemsPerCategory,
       PROMPT_BUDGET.maxOutputItems,
     );
   }
@@ -818,8 +839,11 @@ export class NewsBriefService {
     });
   }
 
-  private resolveGenerateProfiles(category?: string): NewsCategoryProfile[] {
-    const enabled = this.config.categories;
+  private resolveGenerateProfiles(
+    category: string | undefined,
+    enabledCodes: string[],
+  ): NewsCategoryProfile[] {
+    const enabled = resolveNewsCategories(enabledCodes);
     if (!category) return enabled;
 
     const profile = enabled.find((item) => item.code === category);
