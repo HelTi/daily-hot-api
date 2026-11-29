@@ -14,7 +14,7 @@
 ## 环境要求
 
 - Node.js >= 22.20（推荐 24 LTS；CLI 包 `engines` 声明 >= 24，Node 22 下为警告不阻断）
-- 可访问 npm registry（首次运行需要 npx 下载 CLI，约 1 MB）
+- 可访问 npm registry（首次运行需要 npx 下载 CLI，约 0.7 MB）
 - 可访问各热榜来源站点
 - macOS / Linux；Windows 建议使用 WSL 或 Git Bash
 

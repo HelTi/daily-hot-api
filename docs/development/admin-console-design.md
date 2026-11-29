@@ -269,7 +269,7 @@ pnpm 自动将根包纳入 workspace，因而可以同时保留根包的对外�
 
 保留 `.github/workflows/publish.yml`、`HelTi/daily-hot-api` 的仓库身份、`id-token: write` 和现有触发条件（发布以 `v` 开头的 GitHub Release，或手动运行）。工作流先显式构建、测试，再从唯一发布目录运行 `npm pack --json --pack-destination <临时目录>`。验收后在该工作流内对**同一个压缩包**执行 `npm publish <tgz绝对路径> --access public`，继续使用 npm Trusted Publishing。当前 `prepublishOnly` 可保留给从目录手工发布的维护者，发布既有压缩包依赖前述显式构建步骤。 [npm 压缩包发布](https://docs.npmjs.com/cli/v11/commands/npm-publish/) · [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
 
-发布清单检查 npm 包内的 `package.json`，确保运行依赖和入口都能在仓库外解析。前端设为 `private: true`，构建阶段通过 pnpm 过滤命令调用它，公开包的依赖清单中不引用前端包或私有 `workspace:*`。仓库当前 Skill 最低 CLI 版本为 `0.1.5`，工具链迁移本身无需调高。以后确需提升最低版本时，先用 `npm view @ttkit/daily-hot-api version --registry=https://registry.npmjs.org/` 确认新版本已可安装，再同步 `CLI_PIN` 和 Skill 元数据。 [CLI 发布与固定版本](/guide/cli) · [Skill 版本管理](/development/agent-skill)
+发布清单检查 npm 包内的 `package.json`，确保运行依赖和入口都能在仓库外解析。前端设为 `private: true`，构建阶段通过 pnpm 过滤命令调用它，公开包的依赖清单中不引用前端包或私有 `workspace:*`。迁移当时仓库 Skill 最低 CLI 版本为 `0.1.5`，工具链迁移本身无需调高；管理后台随 `0.2.0` 发布后 `CLI_PIN` 已升到 `0.2.0`。以后确需提升最低版本时，先用 `npm view @ttkit/daily-hot-api version --registry=https://registry.npmjs.org/` 确认新版本已可安装，再同步 `CLI_PIN` 和 Skill 元数据。 [CLI 发布与固定版本](/guide/cli) · [Skill 版本管理](/development/agent-skill)
 
 ### 7.4 发布回归与回退
 
