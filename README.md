@@ -18,7 +18,9 @@
 - 🤖 AI分析数据生成深度简报
 - 📰 通用新闻简报：按财经、综合新闻、科技、体育板块生成统一结构的新闻条目（标题、简介、内容、来源），支持多板块聚合、历史分页查询和可选搜索增强（默认关闭）
 - 🖥️ 支持 npm 全局安装的 CLI，一条命令启动/停止热点服务
-- 🧠 提供 Agent Skill，Claude Code、Codex、Cursor 等 agent 可直接查询热榜/历史/简报
+- 🛠️ 可选管理后台（`/admin/`）：运行时调整 12 个配置项、查看变更记录、查看定时任务概览与执行记录并手动触发；
+  需要 MongoDB，默认关闭（`ADMIN_MODE=off`），详见[管理后台文档](./docs/development/admin-console.md)
+🧠 提供 Agent Skill，Claude Code、Codex、Cursor 等 agent 可直接查询热榜/历史/简报
 
 ## 支持的站点
 
