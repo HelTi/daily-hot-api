@@ -41,6 +41,8 @@ grep -E '^MONGODB_URI=.+' .env || echo '缺少 MONGODB_URI'
 sh deploy-pm2.sh
 ```
 
+脚本会先 `git pull`。如果拉取更新了脚本自身，它会自动用新文件重新执行一次，避免运行中的 Bash 继续读取旧内容（旧的 `npm ci` 命令因此会在工作区迁移后的仓库上失败）。首次从还没有这段保护的旧版本升级时，先手动执行一次 `git pull`，再运行脚本。
+
 也可以直接使用 `ecosystem.config.cjs`：
 
 ```bash

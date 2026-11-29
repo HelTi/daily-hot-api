@@ -14,9 +14,23 @@ handle_error() {
     exit 1
 }
 
-# 开始拉去代码
-log "开始拉取代码..."
-git pull
+# 自更新保护：脚本里的 git pull 可能在运行期间替换脚本本身。Bash 会继续按
+# 旧文件偏移读取，可能执行到旧版本已不存在的内容（实测旧版脚本的 npm ci 在
+# 工作区迁移后失败，而日志看起来像依赖安装问题）。拉取后如果脚本内容变化，
+# 用新文件重新执行一次；DEPLOY_PM2_REEXEC 防止无限重入。
+if [ "${DEPLOY_PM2_REEXEC:-0}" = "1" ]; then
+    log "开始拉取代码..."
+    git pull || handle_error "git pull 失败"
+else
+    script_hash_before=$(git hash-object "$0" 2>/dev/null || true)
+    log "开始拉取代码..."
+    git pull || handle_error "git pull 失败"
+    script_hash_after=$(git hash-object "$0" 2>/dev/null || true)
+    if [ -n "$script_hash_before" ] && [ "$script_hash_before" != "$script_hash_after" ]; then
+        log "部署脚本在拉取后更新，重新执行新版本..."
+        DEPLOY_PM2_REEXEC=1 exec sh "$0" "$@"
+    fi
+fi
 # 开始部署
 log "开始部署..."
 
