@@ -261,7 +261,7 @@ export class AiAnalysisClient {
 
     // schema 里每个字段都带 .catch()，`{}` 之类的响应同样会解析成功。
     // 没有这层校验，一份空简报会被当成生成成功写库。
-    const analysis = result.data as BriefAnalysis;
+    const analysis = result.data;
     if (!analysis.summary.trim()) {
       throw new Error('AI returned a brief analysis without a summary');
     }

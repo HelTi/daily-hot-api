@@ -11,8 +11,7 @@ export type NewsBriefStatus = 'generating' | 'success' | 'failed';
 export type NewsBriefGenerationStatus = 'success' | 'failed' | 'skipped';
 
 export type NewsBriefSkipReason =
-  | 'already_generated'
-  | 'generation_in_progress';
+  'already_generated' | 'generation_in_progress';
 
 /** 新闻来源：code 用于机器识别，name 用于展示，url 为原文链接。 */
 export interface NewsBriefSource {
@@ -136,9 +135,7 @@ export interface NewsBriefFailedResult {
 }
 
 export type NewsBriefGenerationResult =
-  | NewsBriefSuccessResult
-  | NewsBriefSkippedResult
-  | NewsBriefFailedResult;
+  NewsBriefSuccessResult | NewsBriefSkippedResult | NewsBriefFailedResult;
 
 export interface NewsBriefGenerateResponse {
   briefDate: string;

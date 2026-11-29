@@ -38,10 +38,7 @@ const LOAD_TIMEOUT_MS = 5_000;
 const SUPPORTED_SCHEMA_VERSION = 1;
 
 export type RuntimeSettingsState =
-  | 'pending'
-  | 'ready'
-  | 'unavailable'
-  | 'incompatible';
+  'pending' | 'ready' | 'unavailable' | 'incompatible';
 
 export interface RuntimeSettingsSnapshot {
   revision: number;

@@ -2,13 +2,7 @@ import { UsageError } from './errors';
 import { DEFAULT_STOP_TIMEOUT_SECONDS } from './paths';
 
 export type CommandName =
-  | 'start'
-  | 'stop'
-  | 'status'
-  | 'restart'
-  | 'logs'
-  | 'help'
-  | 'version';
+  'start' | 'stop' | 'status' | 'restart' | 'logs' | 'help' | 'version';
 
 export type OptionKey =
   | 'help'

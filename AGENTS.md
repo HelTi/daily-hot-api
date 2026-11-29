@@ -399,7 +399,7 @@ src/admin/
   admin-exception.filter.ts       管理 API 统一错误体 {code,message,fieldErrors?,currentRevision?}
   auth/                           凭据文件加载、scrypt、会话、限流、Origin/CSRF Guard、Cookie
   settings/                       GET/PATCH /settings 与 GET /settings/history
-apps/admin-web/                   私有 React 工作区（无第三方路由库，自写 hash 路由）
+apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router）
 ```
 
 三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。
@@ -545,6 +545,16 @@ curl -X DELETE 'http://localhost:6699/api/briefs/history?beforeDate=1900-01-01'
 ```
 
 Expected result should include `deletedCount: 0`.
+
+## 依赖版本约束（改 package.json 前先看）
+
+在 workspace 里执行 `pnpm add` / 改依赖声明时，pnpm 会重解析整份 `pnpm-lock.yaml`，把 `^` 范围内的依赖升到最新（本项目实测一次 `pnpm add` 会带上几十个包的小版本升级）。因此：
+
+- 改依赖后必须跑 `pnpm run build`、`pnpm test`、`pnpm run test:e2e`、`pnpm run test:cli`、`pnpm run lint`、`pnpm run docs:build`、`npm pack --dry-run`，不要只看前端构建。
+- prettier 升级后格式规则可能变化，跑一次 `pnpm exec eslint --fix "src/**/*.ts" "test/**/*.ts"`（只改格式）。
+- `cron` 必须与 `@nestjs/schedule` 依赖的 cron 版本**完全一致**（当前两边都是 `4.4.0`，根包精确锁定）。不一致会装两份 `cron`，`CronJob` 类型来自不同包，`nest build` 报 TS2345。
+- `@nestjs-modules/ioredis` 固定 `2.0.2`：2.3.x 会引入 ESM-only 的 `@nestjs/terminus`，Jest（CJS + ts-jest）解析 `export` 失败。要升级需先给 Jest 配 `transformIgnorePatterns` 或等上游改 CJS。
+- `apps/admin-web` 使用 antd 6 + `@ant-design/icons`（React 19 兼容）。前端只允许 `import type` 引用 `src/admin/contracts.ts`；不要引入 react-router（hash 路由是自写的 `src/router.tsx`）。
 
 ## Editing Guidelines
 

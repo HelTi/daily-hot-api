@@ -176,7 +176,7 @@ export class BilibiliSource implements HotListSource {
           jsonData = JSON.parse(result.data);
         }
       } else {
-        jsonData = result.data as BilibiliLegacyResponse;
+        jsonData = result.data;
       }
 
       const list = jsonData.data.list;

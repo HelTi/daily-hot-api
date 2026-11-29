@@ -74,7 +74,7 @@
     "docs:preview": "vitepress preview docs"
   },
   "dependencies": {
-    "@nestjs-modules/ioredis": "^2.0.2",
+    "@nestjs-modules/ioredis": "2.0.2",
     "@nestjs/axios": "^4.0.0",
     "@nestjs/cache-manager": "^3.0.1",
     "@nestjs/common": "^11.0.1",
@@ -88,7 +88,7 @@
     "cheerio": "^1.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.2",
-    "cron": "4.3.0",
+    "cron": "4.4.0",
     "dayjs": "^1.11.13",
     "dotenv": "^16.5.0",
     "hbs": "^4.2.0",

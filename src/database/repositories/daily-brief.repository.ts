@@ -433,18 +433,16 @@ export class DailyBriefRepository {
       totalBriefs,
       uniqueStocks: summary?.uniqueStocks || 0,
       totalAppearances: summary?.totalAppearances || 0,
-      rankings: (result?.rankings || []).map(
-        (item): StockRankingItem => ({
-          company: invalidNames.has(item.company)
-            ? item.code || ''
-            : item.company,
-          code: item.code || null,
-          appearanceCount: item.appearanceCount,
-          briefCount: item.briefCount,
-          firstAppearedDate: item.firstAppearedDate,
-          lastAppearedDate: item.lastAppearedDate,
-        }),
-      ),
+      rankings: (result?.rankings || []).map((item): StockRankingItem => ({
+        company: invalidNames.has(item.company)
+          ? item.code || ''
+          : item.company,
+        code: item.code || null,
+        appearanceCount: item.appearanceCount,
+        briefCount: item.briefCount,
+        firstAppearedDate: item.firstAppearedDate,
+        lastAppearedDate: item.lastAppearedDate,
+      })),
     };
   }
 

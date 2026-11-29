@@ -10,8 +10,7 @@ describe('hot list source registry', () => {
     const names = HOT_LIST_SOURCES.map((provider) => {
       expect(typeof provider).toBe('function');
       const metadata = Reflect.getMetadata(HOT_SOURCE_METADATA, provider) as
-        | HotSourceOptions
-        | undefined;
+        HotSourceOptions | undefined;
       expect(metadata?.name).toBeTruthy();
       return metadata?.name;
     });

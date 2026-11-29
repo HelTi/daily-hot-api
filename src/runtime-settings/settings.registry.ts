@@ -308,8 +308,7 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
 }
 
 export type SettingValidationResult =
-  | { ok: true; value: AdminSettingValue }
-  | { ok: false; message: string };
+  { ok: true; value: AdminSettingValue } | { ok: false; message: string };
 
 /**
  * 校验并规范化单个覆盖值。

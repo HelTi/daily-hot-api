@@ -26,7 +26,7 @@ interface RepoInfo {
 }
 
 function isTrendingType(value: string): value is TrendingType {
-  return ['daily', 'weekly', 'monthly'].includes(value as TrendingType);
+  return ['daily', 'weekly', 'monthly'].includes(value);
 }
 
 @Injectable()

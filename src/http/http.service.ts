@@ -74,12 +74,7 @@ export interface BaseHttpRequestOptions {
 export interface HttpGetOptions extends BaseHttpRequestOptions {
   params?: Record<string | number, string | number | boolean | undefined>;
   responseType?:
-    | 'json'
-    | 'text'
-    | 'arraybuffer'
-    | 'blob'
-    | 'document'
-    | 'stream';
+    'json' | 'text' | 'arraybuffer' | 'blob' | 'document' | 'stream';
 }
 
 // POST request options
@@ -179,7 +174,7 @@ export class HttpClientService {
     if (current !== undefined) return current as Promise<ResponseData<T>>;
 
     const pending = fetcher();
-    this.inFlight.set(key, pending as Promise<ResponseData<unknown>>);
+    this.inFlight.set(key, pending);
     try {
       return await pending;
     } finally {
