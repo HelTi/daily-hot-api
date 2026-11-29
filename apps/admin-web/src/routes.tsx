@@ -202,34 +202,10 @@ function AppLayout({ children }: { children: ReactNode }) {
               borderTop: `1px solid ${token.colorBorderSecondary}`,
             }}
           >
-            <Flex
-              align="center"
-              gap={8}
-              style={{ marginBottom: 8, paddingInline: 4, minWidth: 0 }}
-            >
-              <Avatar
-                size="small"
-                icon={<UserOutlined />}
-                style={{ flexShrink: 0 }}
-              />
-              {!collapsed && (
-                <Typography.Text ellipsis style={{ minWidth: 0 }}>
-                  {username}
-                </Typography.Text>
-              )}
-            </Flex>
-            <Button
-              block={!collapsed}
-              type="text"
-              danger
-              icon={<LogoutOutlined />}
-              loading={loggingOut}
-              aria-label="退出登录"
-              onClick={handleLogout}
-            >
-              {!collapsed && '退出'}
-            </Button>
-            {/* 折叠时只留图标，展开时图标 + 文字；新标签页打开，不打断后台操作。 */}
+            {/*
+             * 用户与退出只在 Header 右上角的下拉菜单里提供，侧边栏这里不重复；
+             * 底部只保留 GitHub 入口。
+             */}
             <a
               className={`sider-github-link${collapsed ? ' is-collapsed' : ''}`}
               href={GITHUB_REPOSITORY}
