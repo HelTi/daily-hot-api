@@ -127,6 +127,7 @@ export class TaskRunsService {
     limit: number;
     taskKey?: string;
     status?: TaskRunStatus;
+    trigger?: 'cron' | 'manual';
   }): Promise<{ items: TaskRunRecord[]; total: number }> {
     return this.repository.list(input);
   }

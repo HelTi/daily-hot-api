@@ -179,6 +179,8 @@ export interface AdminTaskSummary {
   running: boolean;
   cronExpression: string | null;
   timezone: string | null;
+  /** 下一次自动执行时间（ISO）；任务停用或表达式非法时为 null。 */
+  nextRunAt: string | null;
   lastRun: AdminTaskRun | null;
 }
 
@@ -193,6 +195,8 @@ export interface AdminTaskRunsQuery {
   limit?: number;
   taskKey?: AdminTaskKey;
   status?: AdminTaskRunStatus;
+  /** 只看自动执行（cron）或手动触发（manual）。 */
+  trigger?: AdminTaskRunTrigger;
 }
 
 /** `GET /api/admin/tasks/runs` 的成功响应（分页）。 */

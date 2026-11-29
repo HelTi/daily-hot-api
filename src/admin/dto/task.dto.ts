@@ -29,4 +29,8 @@ export class ListTaskRunsQueryDto {
   @IsOptional()
   @IsIn(['running', 'success', 'failed'])
   status?: string;
+
+  @IsOptional()
+  @IsIn(['cron', 'manual'])
+  trigger?: string;
 }

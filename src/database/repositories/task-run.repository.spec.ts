@@ -207,6 +207,17 @@ describe('TaskRunRepository', () => {
     expect(result.items.map((item) => item.id)).toEqual(['run-1', 'run-0']);
   });
 
+  it('filters by trigger so the UI can show only automatic runs', async () => {
+    const query = findQuery([]);
+    find.mockReturnValue(query);
+    countDocuments.mockResolvedValue(0);
+
+    await repository.list({ page: 1, limit: 20, trigger: 'cron' });
+
+    expect(find).toHaveBeenCalledWith({ trigger: 'cron' });
+    expect(countDocuments).toHaveBeenCalledWith({ trigger: 'cron' });
+  });
+
   it('lists without filters when neither task nor status is given', async () => {
     const query = findQuery([]);
     find.mockReturnValue(query);

@@ -170,8 +170,16 @@ describe('AdminTasksService', () => {
         running: false,
         cronExpression: '30 8 * * *',
         timezone: null,
+        // 停用的任务不会自动执行，也就没有「下一次」。
+        nextRunAt: null,
         lastRun: null,
       });
+      // 启用的任务给出下一次自动执行时间（由 cron 表达式 + 时区算出）。
+      expect(typeof hot.nextRunAt).toBe('string');
+      expect(new Date(hot.nextRunAt as string).toISOString()).toBe(
+        hot.nextRunAt,
+      );
+      expect(typeof daily.nextRunAt).toBe('string');
     });
 
     it('returns 503 when the run history store is unavailable', async () => {
@@ -220,6 +228,16 @@ describe('AdminTasksService', () => {
       await service.listRuns({});
 
       expect(taskRuns.listRuns).toHaveBeenCalledWith({ page: 1, limit: 20 });
+    });
+
+    it('passes the trigger filter through (auto vs manual)', async () => {
+      await service.listRuns({ page: 1, limit: 20, trigger: 'cron' });
+
+      expect(taskRuns.listRuns).toHaveBeenCalledWith({
+        page: 1,
+        limit: 20,
+        trigger: 'cron',
+      });
     });
   });
 

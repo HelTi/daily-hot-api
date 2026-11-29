@@ -18,6 +18,7 @@ import {
   ScheduledTaskKey,
   isScheduledTaskKey,
 } from '../../task-runs/task.registry';
+import { computeNextRunAt } from './cron-next-run';
 import type {
   AdminTaskRun,
   AdminTaskRunStatus,
@@ -80,6 +81,7 @@ export class AdminTasksService {
     limit?: number;
     taskKey?: ScheduledTaskKey;
     status?: AdminTaskRunStatus;
+    trigger?: 'cron' | 'manual';
   }): Promise<AdminTaskRunsResponse> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -89,6 +91,7 @@ export class AdminTasksService {
         limit,
         ...(query.taskKey ? { taskKey: query.taskKey } : {}),
         ...(query.status ? { status: query.status } : {}),
+        ...(query.trigger ? { trigger: query.trigger } : {}),
       }),
     );
 
@@ -249,6 +252,7 @@ export class AdminTasksService {
       running: lastRun?.status === 'running',
       cronExpression: live.cronExpression,
       timezone: live.timezone,
+      nextRunAt: live.nextRunAt,
       lastRun: lastRun ? toAdminTaskRun(lastRun) : null,
     };
   }
@@ -258,6 +262,7 @@ export class AdminTasksService {
     enabled: boolean;
     cronExpression: string | null;
     timezone: string | null;
+    nextRunAt: string | null;
   } {
     switch (key) {
       case 'hot-data-fetch': {
@@ -267,6 +272,9 @@ export class AdminTasksService {
           cronExpression: status.cronExpression ?? null,
           // 热榜调度器使用进程时区，没有独立 timezone 配置。
           timezone: null,
+          nextRunAt: status.schedulerEnabled
+            ? computeNextRunAt(status.cronExpression, null)
+            : null,
         };
       }
       case 'daily-brief': {
@@ -275,6 +283,9 @@ export class AdminTasksService {
           enabled: status.enabled,
           cronExpression: status.cronExpression ?? null,
           timezone: status.timezone ?? null,
+          nextRunAt: status.enabled
+            ? computeNextRunAt(status.cronExpression, status.timezone)
+            : null,
         };
       }
       case 'news-brief': {
@@ -283,6 +294,9 @@ export class AdminTasksService {
           enabled: status.enabled,
           cronExpression: status.cronExpression ?? null,
           timezone: status.timezone ?? null,
+          nextRunAt: status.enabled
+            ? computeNextRunAt(status.cronExpression, status.timezone)
+            : null,
         };
       }
       default: {

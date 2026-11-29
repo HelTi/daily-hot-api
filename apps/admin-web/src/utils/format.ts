@@ -41,9 +41,17 @@ export function formatDuration(durationMs: number | undefined): string {
   const safeMs = Math.max(0, durationMs);
   if (safeMs < 1000) return `${Math.round(safeMs)} 毫秒`;
   const totalSeconds = safeMs / 1000;
-  if (totalSeconds < 60) return `${totalSeconds.toFixed(1)} 秒`;
-  const totalMinutes = Math.floor(totalSeconds / 60);
-  const seconds = Math.round(totalSeconds - totalMinutes * 60);
+  if (totalSeconds < 60) {
+    // 59.96 秒这类值四舍五入会变成「60.0 秒」，直接进位成 1 分更好读。
+    return totalSeconds >= 59.95 ? '1 分' : `${totalSeconds.toFixed(1)} 秒`;
+  }
+  let totalMinutes = Math.floor(totalSeconds / 60);
+  let seconds = Math.round(totalSeconds - totalMinutes * 60);
+  // 秒数向上取整到 60 时进位到分钟，避免出现「2 分 60 秒」。
+  if (seconds === 60) {
+    totalMinutes += 1;
+    seconds = 0;
+  }
   if (totalMinutes < 60) {
     return seconds === 0
       ? `${totalMinutes} 分`
@@ -51,5 +59,15 @@ export function formatDuration(durationMs: number | undefined): string {
   }
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return minutes === 0 ? `${hours} 小时` : `${hours} 小时 ${minutes} 分`;
+  if (minutes === 0) return `${hours} 小时`;
+  return `${hours} 小时 ${minutes} 分`;
+}
+
+/** 距离某个未来时间点还有多久，用于「下次自动执行」的相对提示。 */
+export function formatRelativeToNow(iso: string): string {
+  const target = new Date(iso).getTime();
+  if (Number.isNaN(target)) return '';
+  const remaining = target - Date.now();
+  if (remaining <= 0) return '即将执行';
+  return `还有 ${formatDuration(remaining)}`;
 }

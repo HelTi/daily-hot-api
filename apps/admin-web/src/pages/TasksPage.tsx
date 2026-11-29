@@ -35,6 +35,7 @@ import type {
   AdminTaskKey,
   AdminTaskRun,
   AdminTaskRunStatus,
+  AdminTaskRunTrigger,
   AdminTaskSummary,
 } from '@contracts';
 import {
@@ -44,7 +45,11 @@ import {
   getTasks,
   triggerTask,
 } from '../api/admin';
-import { formatDateTime, formatDuration } from '../utils/format';
+import {
+  formatDateTime,
+  formatDuration,
+  formatRelativeToNow,
+} from '../utils/format';
 
 /**
  * 定时任务中心。
@@ -61,6 +66,11 @@ const STATUS_OPTIONS: { value: AdminTaskRunStatus; label: string }[] = [
   { value: 'running', label: '执行中' },
   { value: 'success', label: '成功' },
   { value: 'failed', label: '失败' },
+];
+
+const TRIGGER_OPTIONS: { value: AdminTaskRunTrigger; label: string }[] = [
+  { value: 'cron', label: 'Cron 自动' },
+  { value: 'manual', label: '手动' },
 ];
 
 /** 任务列表接口未返回前先用注册表兜底，保证筛选框可用。 */
@@ -97,6 +107,7 @@ interface RunsQueryState {
   limit: number;
   taskKey?: AdminTaskKey;
   status?: AdminTaskRunStatus;
+  trigger?: AdminTaskRunTrigger;
 }
 
 function RunStatusTag({ status }: { status: AdminTaskRunStatus }) {
@@ -196,6 +207,28 @@ function RunDetail({ run }: { run: AdminTaskRun }) {
   );
 }
 
+/**
+ * 「下次自动执行」的展示：
+ * - 任务停用：明确说明不会自动执行（不再显示可能引起误解的时间）；
+ * - 表达式非法/暂无计划：显示 —
+ * - 正常：绝对时间 + 相对剩余时间。
+ */
+function NextRunText({ task }: { task: AdminTaskSummary }) {
+  if (!task.enabled) {
+    return (
+      <Typography.Text type="secondary">已停用，不会自动执行</Typography.Text>
+    );
+  }
+  if (!task.nextRunAt) return <>—</>;
+  const relative = formatRelativeToNow(task.nextRunAt);
+  return (
+    <>
+      {formatDateTime(task.nextRunAt)}
+      {relative ? `（${relative}）` : ''}
+    </>
+  );
+}
+
 interface TaskCardProps {
   task: AdminTaskSummary;
   /** 当前任务的手动触发请求正在提交。 */
@@ -253,6 +286,10 @@ function TaskCard({
           <Typography.Text type="secondary">
             时区：{task.timezone ?? '进程时区'}
           </Typography.Text>
+          <Typography.Text type="secondary">
+            下次自动执行：
+            <NextRunText task={task} />
+          </Typography.Text>
         </Flex>
 
         <Flex vertical gap={4}>
@@ -260,6 +297,7 @@ function TaskCard({
           {task.lastRun ? (
             <Space size={8} wrap>
               <RunStatusTag status={task.lastRun.status} />
+              <TriggerTag trigger={task.lastRun.trigger} />
               <Typography.Text>
                 {formatDateTime(task.lastRun.startedAt)}
               </Typography.Text>
@@ -340,6 +378,7 @@ export function TasksPage() {
           limit: nextQuery.limit,
           ...(nextQuery.taskKey ? { taskKey: nextQuery.taskKey } : {}),
           ...(nextQuery.status ? { status: nextQuery.status } : {}),
+          ...(nextQuery.trigger ? { trigger: nextQuery.trigger } : {}),
         });
         setRuns(response.items);
         setRunsTotal(response.total);
@@ -498,6 +537,29 @@ export function TasksPage() {
     }));
   };
 
+  /**
+   * 自动执行记录从任务中心上线后才开始产生，筛选 cron 且为空时容易误以为功能坏了，
+   * 这里换成解释性文案，而不是通用的「暂无执行记录」。
+   */
+  const emptyText =
+    query.trigger === 'cron' ? (
+      <Empty
+        description={
+          <Flex vertical gap={4} align="center">
+            <Typography.Text strong>没有自动执行记录</Typography.Text>
+            <Typography.Text
+              type="secondary"
+              style={{ maxWidth: 480, textAlign: 'center' }}
+            >
+              自动执行记录从本功能上线后开始产生；任务停用或还没到「下次自动执行」时间时不会出现自动记录。
+            </Typography.Text>
+          </Flex>
+        }
+      />
+    ) : (
+      <Empty description="暂无执行记录" />
+    );
+
   return (
     <Flex vertical gap={16}>
       <Flex justify="space-between" align="flex-start" gap={16} wrap>
@@ -515,10 +577,14 @@ export function TasksPage() {
           </Space>
           <Typography.Paragraph
             type="secondary"
-            style={{ margin: '8px 0 0', maxWidth: 820 }}
+            style={{ margin: '8px 0 0', maxWidth: 860 }}
           >
-            热榜抓取、每日简报、新闻简报共三个任务。Cron
-            自动调度与手动触发共用同一把 执行锁，执行记录保留 30 天。
+            {
+              '热榜抓取、每日简报、新闻简报共三个任务。Cron 自动调度与手动触发共用同一把执行锁，执行记录保留 30 天。'
+            }
+            {
+              '自动执行记录从本功能上线后开始产生；任务停用或未到下次执行时间时不会出现自动记录。'
+            }
           </Typography.Paragraph>
         </div>
         <Button
@@ -607,6 +673,20 @@ export function TasksPage() {
                 }))
               }
             />
+            <Select<AdminTaskRunTrigger>
+              allowClear
+              placeholder="全部触发方式"
+              style={{ width: 160 }}
+              value={query.trigger}
+              options={TRIGGER_OPTIONS}
+              onChange={(value) =>
+                setQuery((previous) => ({
+                  ...previous,
+                  page: 1,
+                  trigger: value,
+                }))
+              }
+            />
             <Button
               icon={<ReloadOutlined />}
               disabled={runsLoading}
@@ -638,7 +718,7 @@ export function TasksPage() {
           loading={runsLoading}
           size="middle"
           scroll={{ x: 900 }}
-          locale={{ emptyText: <Empty description="暂无执行记录" /> }}
+          locale={{ emptyText }}
           pagination={{
             current: query.page,
             pageSize: query.limit,

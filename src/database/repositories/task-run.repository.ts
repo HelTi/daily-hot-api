@@ -45,6 +45,7 @@ export interface ListTaskRunsInput {
   limit: number;
   taskKey?: string;
   status?: TaskRunStatus;
+  trigger?: TaskRunTrigger;
 }
 
 /**
@@ -136,6 +137,7 @@ export class TaskRunRepository {
     const filter: Record<string, unknown> = {};
     if (input.taskKey) filter.taskKey = input.taskKey;
     if (input.status) filter.status = input.status;
+    if (input.trigger) filter.trigger = input.trigger;
 
     const skip = (input.page - 1) * input.limit;
     const [docs, total] = await Promise.all([

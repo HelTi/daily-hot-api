@@ -428,6 +428,7 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 - 写请求（含登录、退出）Origin 必须与 `ADMIN_ORIGIN` 完全一致，带请求体时必须是 JSON；登录后额外校验 `X-CSRF-Token`。登录限流 10 次/15 分钟/IP。
 - CORS 按路径分派：公开 API 用 `ALLOWED_DOMAIN`，`/api/admin` 不下发任何 CORS 头（仅同源）。`/admin` 静态资源只在 `manage` 模式挂载。
 - **定时任务执行记录与并发锁**：三个调度器的 Cron 与后台手动触发都走 `TaskRunsService.startRun()` → 执行 → `finishRun()`，记录写进 `task_runs`。`taskKey + status='running'` 的唯一部分索引是**全集群唯一锁**（Cron 与手动触发共用）：抢不到时 Cron 记 warn 跳过本轮，手动触发返回 `409`（`code: "task_running"`）。进程崩溃留下的 running 记录在读取任务概览（`getTasks`）或该任务下次 `startRun` 前按 `staleAfterMinutes`（热榜 15 / 每日简报 30 / 新闻简报 30）回收为 failed（读时回收是为了不让「执行中」永久禁用手动触发），`finishRun` 只更新仍为 running 的记录（迟到的收尾不会覆盖已回收记录）。执行记录写不进去（Mongo 不可用）时 Cron 跳过本轮，不在无记录的情况下执行任务。记录 TTL 30 天（按 `startedAt`），后台分页只覆盖这段时间。
+- **执行记录没有历史回填**：`task_runs` 从本功能上线后开始记录，上线前的 Cron 执行无法补记；热榜 Cron 还需 `SCHEDULER_AUTO_START=true`（默认 false）才会注册。任务概览返回 `nextRunAt`（用与调度器相同的 `cron` 库/时区计算，停用时为 null），记录列表支持 `trigger=cron|manual` 过滤——排查「为什么没有自动记录」时先看这两项。
 - **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。调度器启停仍是运维行为（`/api/scheduler/*`、`/api/briefs/scheduler/*`、`/api/news-briefs/scheduler/*`），后台只展示实时状态，不提供启停。
 
 环境变量：

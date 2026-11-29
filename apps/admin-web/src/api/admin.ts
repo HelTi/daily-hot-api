@@ -302,6 +302,7 @@ export function getTaskRuns(
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.taskKey) params.set('taskKey', query.taskKey);
   if (query.status) params.set('status', query.status);
+  if (query.trigger) params.set('trigger', query.trigger);
   const search = params.toString();
   return request<AdminTaskRunsResponse>(
     `/tasks/runs${search ? `?${search}` : ''}`,

@@ -282,11 +282,20 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 
 ### 7.1 页面与用户可见行为
 
-- **任务概览**：每个任务一张卡片，显示展示名与说明、**实时启用状态**（读进程内调度器实例，能反映运行期 `start`/`stop`）、Cron 表达式、时区，以及最近一次执行的状态、开始时间、耗时和错误。
-- **执行记录表格**：服务端分页（默认每页 20 条，可选 10/20/50，上限 100），可按任务和状态筛选，按开始时间倒序；每行含任务、触发方式（`cron`/`manual`）、状态、开始/结束时间、耗时、操作者，点开可看摘要与错误的详情。
+- **任务概览**：每个任务一张卡片，显示展示名与说明、**实时启用状态**（读进程内调度器实例，能反映运行期 `start`/`stop`）、Cron 表达式、时区、**下次自动执行时间**，以及最近一次执行的状态、触发方式、开始时间、耗时和错误。`nextRunAt` 由服务端用与调度器相同的 `cron` 库和时区算出；任务停用时为 `null`（页面显示「已停用，不会自动执行」）。
+- **执行记录表格**：服务端分页（默认每页 20 条，可选 10/20/50，上限 100），可按任务、状态、**触发方式（Cron / 手动）**筛选，按开始时间倒序；每行含任务、触发方式、状态、开始/结束时间、耗时、操作者，点开可看摘要与错误的详情。
 - **手动触发**：每个任务卡片上的「手动触发」按钮会先弹确认框（确认按钮文案「立即执行」），提交 `POST /api/admin/tasks/:taskKey/run`。拿到 `202` 后该任务进入执行中状态，页面在**有 running 任务（或正在提交）时每 5 秒轮询**概览与执行记录，全部结束后自动停止。失败按错误码提示：`409` 已有执行中（页面提示「任务正在执行中，请等待本次结束」）、`404` 未知任务、`503` 存储不可用。
 
 任务卡片上的「启用」和「正在执行」是两个独立状态：前者来自当前进程的调度器实例，后者来自数据库里的 `running` 记录（跨实例）。
+
+#### 为什么可能「只有手动记录、没有自动记录」
+
+执行记录**不做历史回填**：本功能上线前的 Cron 执行没有落库，无法补记。上线后是否会出现自动记录，取决于两件事：
+
+1. **任务是否启用自动调度**。热榜抓取由 `SCHEDULER_AUTO_START` 控制（默认 `false`，此时 Cron 根本不会注册，只能手动触发）；每日/新闻简报分别由 `BRIEF_ENABLED`、`NEWS_BRIEF_ENABLED` 控制，默认 `false`。`/api/scheduler/*`、`/api/briefs/scheduler/*`、`/api/news-briefs/scheduler/*` 的运行期 `start`/`stop` 也会改变实时状态。
+2. **是否已经到达下一次执行时间**。卡片上的「下次自动执行」就是答案；例如 `0 12 * * *` 在 12:00 之后打开页面会显示第二天 12:00，在到点前不会产生记录。
+
+想快速验证 Cron 记录链路：把对应 Cron 临时改成临近表达式（例如 `*/2 * * * *`）或用运行期 `start` 接口启用热榜调度，等一轮后再打开「定时任务」；验证完记得改回。**不要**为了看记录去触发简报任务（会消耗 AI 额度）。
 
 ### 7.2 三个任务
 
@@ -403,7 +412,7 @@ task_runs（running） ──> 执行任务 ──> finishRun(success/failed, su
 | 方法与路径 | 认证 | 结果 |
 | --- | --- | --- |
 | `GET /api/admin/tasks` | 会话 Cookie | `200`，`{ tasks: [{ key, label, description, enabled, running, cronExpression, timezone, lastRun }] }` |
-| `GET /api/admin/tasks/runs?page=&limit=&taskKey=&status=` | 会话 Cookie | `200`，`{ items, total, page, limit }`；`limit` 1–100，默认 20 |
+| `GET /api/admin/tasks/runs?page=&limit=&taskKey=&status=&trigger=` | 会话 Cookie | `200`，`{ items, total, page, limit }`；`limit` 1–100，默认 20；`trigger` 为 `cron`/`manual` |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`）；`503` 存储不可用 |
 
 curl 示例（登录与 `$COOKIE` / `$CSRF` / `$ORIGIN` / `$BASE` 见[第 10.2 节](#_10-2-登录并取-csrf)）。下面前三类检查不会触发任何真实任务：
@@ -414,6 +423,9 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/tasks"
 
 # 分页 + 过滤：只看每日简报的成功记录
 curl -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?page=1&limit=10&taskKey=daily-brief&status=success"
+
+# 只看自动执行（Cron）记录
+curl -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?trigger=cron&limit=10"
 
 # 400：查询参数不在白名单（不会触发任务）
 curl -i -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?status=running-forever"
@@ -441,7 +453,7 @@ curl -i -sS -b "$COOKIE" -X POST \
 curl -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?taskKey=hot-data-fetch&limit=5"
 ```
 
-手工验证要点：`GET /api/admin/tasks` 的 `enabled` 应与当前调度器状态一致（例如 `SCHEDULER_AUTO_START=false` 时 `hot-data-fetch` 显示未启用）；手动触发后记录先出现 `running`，结束后变为 `success`/`failed` 并带 `durationMs`；`daily-brief` 当天已有成功记录时触发应快速返回 `success` 且不新增 AI 调用。
+手工验证要点：`GET /api/admin/tasks` 的 `enabled` 应与当前调度器状态一致（例如 `SCHEDULER_AUTO_START=false` 时 `hot-data-fetch` 显示未启用），`nextRunAt` 在启用时应为未来时间、停用时应为 `null`，并与 Cron 表达式/时区对得上；手动触发后记录先出现 `running`，结束后变为 `success`/`failed` 并带 `durationMs`；`daily-brief` 当天已有成功记录时触发应快速返回 `success` 且不新增 AI 调用。
 
 ## 8. 本地开发
 

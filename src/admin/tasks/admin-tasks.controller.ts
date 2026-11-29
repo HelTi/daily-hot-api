@@ -52,6 +52,7 @@ export class AdminTasksController {
       limit: query.limit,
       ...(query.taskKey ? { taskKey: query.taskKey as AdminTaskKey } : {}),
       ...(query.status ? { status: query.status as AdminTaskRunStatus } : {}),
+      ...(query.trigger ? { trigger: query.trigger as 'cron' | 'manual' } : {}),
     });
   }
 
