@@ -498,7 +498,7 @@ pnpm run dev:admin
 
 前端是 React 19 + **Ant Design 6** 的单页应用，运行依赖只有 `react`、`react-dom`、`antd`、`@ant-design/icons`。整体是正式后台形态：左侧固定 Sider 菜单（运行时配置 / 变更记录 / 定时任务）+ 右侧 Header/Content。
 
-- **布局与组件**：`src/routes.tsx` 用 antd `Layout`（Sider 宽 220、可折叠、窄屏自动收起）+ Header（折叠按钮、面包屑、用户下拉退出）+ Content（最大宽度 1200 居中）；页面使用 `Card` / `Table` / `Form` / `InputNumber` / `Switch` / `Select` / `Radio` / `Tag` / `Popconfirm` / `Alert` / `Skeleton` / `Result`。`src/main.tsx` 全局包 `ConfigProvider`（`zh_CN` 语言包 + 主题 token）与 antd `App`，站内反馈统一用 `App.useApp()` 的 `message` / `modal`（不使用静态方法）。
+- **布局与组件**：`src/routes.tsx` 用 antd `Layout`（Sider 宽 220、可折叠、窄屏自动收起；底部是当前用户、退出和 GitHub 仓库入口）+ Header（折叠按钮、面包屑、用户下拉退出）+ Content（最大宽度 1200 居中）；页面使用 `Card` / `Table` / `Form` / `InputNumber` / `Switch` / `Select` / `Radio` / `Tag` / `Popconfirm` / `Alert` / `Skeleton` / `Result`。`src/main.tsx` 全局包 `ConfigProvider`（`zh_CN` 语言包 + 主题 token）与 antd `App`，站内反馈统一用 `App.useApp()` 的 `message` / `modal`（不使用静态方法）。
 - **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/history`、`/admin/#/tasks`。
 - **交互**：设置页的「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、`409` 时行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承；定时任务页展示三个任务的实时状态与最近执行、服务端分页的记录表格（任务/状态筛选、详情弹窗）、触发确认，并在有 running 记录期间每 5 秒轮询（结束自动停止），`409`/`404` 分别提示「任务正在执行中」与未知任务。
 - **契约**：通过 `apps/admin-web/tsconfig.json` 的路径别名 `@contracts` 引用 `src/admin/contracts.ts`，**只能 `import type`**；`contracts.ts` 不允许引入任何运行时依赖（否则服务端依赖会被打进浏览器包）。请求客户端在 `apps/admin-web/src/api/admin.ts`，统一处理同源 Cookie、内存中的 CSRF 令牌和错误映射。

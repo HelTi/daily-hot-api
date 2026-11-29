@@ -14,6 +14,7 @@ import {
   type MenuProps,
 } from 'antd';
 import {
+  GithubOutlined,
   HistoryOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
@@ -31,6 +32,9 @@ import { LoginPage } from './pages/LoginPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TasksPage } from './pages/TasksPage';
 import { navigate, useRoute } from './router';
+
+/** 项目仓库地址：侧边栏底部的 GitHub 入口。 */
+const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
 
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
@@ -225,6 +229,18 @@ function AppLayout({ children }: { children: ReactNode }) {
             >
               {!collapsed && '退出'}
             </Button>
+            {/* 折叠时只留图标，展开时图标 + 文字；新标签页打开，不打断后台操作。 */}
+            <a
+              className={`sider-github-link${collapsed ? ' is-collapsed' : ''}`}
+              href={GITHUB_REPOSITORY}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="在 GitHub 上查看 daily-hot-api"
+              title="在 GitHub 上查看 daily-hot-api"
+            >
+              <GithubOutlined aria-hidden />
+              {!collapsed && <span>GitHub</span>}
+            </a>
           </div>
         </div>
       </Layout.Sider>

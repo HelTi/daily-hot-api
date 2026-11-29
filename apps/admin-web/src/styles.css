@@ -45,3 +45,29 @@ body {
   overflow-y: auto;
   padding-top: 8px;
 }
+
+/* 侧边栏底部的 GitHub 入口；折叠时只显示图标并居中 */
+.sider-github-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px;
+  border-radius: 8px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1;
+  text-decoration: none;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.sider-github-link:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #1e293b;
+}
+
+.sider-github-link.is-collapsed {
+  justify-content: center;
+}
