@@ -1,4 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  App as AntdApp,
+  Button,
+  Card,
+  Empty,
+  Flex,
+  Popconfirm,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
+import type { TableColumnsType } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
 import type { AdminHistoryItem, AdminSettingsResponse } from '@contracts';
 import {
   AdminApiError,
@@ -7,7 +22,7 @@ import {
   getSettings,
   updateSettings,
 } from '../api/admin';
-import { Banner, ErrorState, LoadingState } from '../components/Feedback';
+import { ErrorState } from '../components/Feedback';
 import { formatDateTime } from '../utils/format';
 
 const HISTORY_LIMIT = 20;
@@ -30,6 +45,7 @@ async function fetchHistoryData(): Promise<HistoryData> {
 }
 
 export function HistoryPage() {
+  const { message } = AntdApp.useApp();
   const [items, setItems] = useState<AdminHistoryItem[]>([]);
   const [settings, setSettings] = useState<AdminSettingsResponse | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
@@ -37,7 +53,6 @@ export function HistoryPage() {
   );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [restoringKey, setRestoringKey] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -51,6 +66,7 @@ export function HistoryPage() {
     setLoadError(null);
     try {
       applyData(await fetchHistoryData());
+      setActionError(null);
       setStatus('ready');
     } catch (error) {
       setLoadError(describeAdminError(error));
@@ -62,6 +78,7 @@ export function HistoryPage() {
     void load();
   }, [load]);
 
+  // 恢复继承后的静默刷新：不覆盖表格主加载态，失败交给调用方提示。
   const refreshSilently = useCallback(async () => {
     applyData(await fetchHistoryData());
   }, [applyData]);
@@ -105,30 +122,27 @@ export function HistoryPage() {
     if (!settings || restoringKey !== null) return;
     const label = labelOf(key);
     setActionError(null);
-    setNotice(null);
     setRestoringKey(key);
     const baseRevision = settings.revision;
     void (async () => {
       try {
-        const updated = await updateSettings({
-          baseRevision,
-          reset: [key],
-        });
+        const updated = await updateSettings({ baseRevision, reset: [key] });
         setSettings(updated);
-        setNotice(
+        message.success(
           `已将「${label}」恢复为继承启动配置，当前版本 v${updated.revision}。`,
         );
         const history = await getHistory(HISTORY_LIMIT);
         setItems(sortByRevisionDesc(history.items));
       } catch (error) {
         if (error instanceof AdminApiError && error.status === 409) {
+          const currentRevision =
+            error.currentRevision === undefined
+              ? '未知'
+              : `v${error.currentRevision}`;
           setActionError(
-            `恢复失败：配置已被其他管理员修改（您基于版本 v${baseRevision}，服务器当前版本 ${
-              error.currentRevision === undefined
-                ? '未知'
-                : `v${error.currentRevision}`
-            }）。正在重新加载最新配置，请确认后重试。`,
+            `恢复失败：配置已被其他管理员修改（您基于版本 v${baseRevision}，服务器当前版本 ${currentRevision}）。正在重新加载最新配置，请确认后重试。`,
           );
+          message.warning('配置已被其他管理员修改，正在重新加载最新数据。');
           try {
             await refreshSilently();
           } catch (refreshError) {
@@ -139,7 +153,9 @@ export function HistoryPage() {
             );
           }
         } else {
-          setActionError(`恢复失败：${describeAdminError(error)}`);
+          const text = describeAdminError(error);
+          setActionError(`恢复失败：${text}`);
+          message.error(`恢复失败：${text}`);
         }
       } finally {
         setRestoringKey(null);
@@ -147,12 +163,109 @@ export function HistoryPage() {
     })();
   };
 
-  if (status === 'loading') {
-    return <LoadingState text="正在加载变更记录…" />;
-  }
+  const columns: TableColumnsType<AdminHistoryItem> = [
+    {
+      title: '版本',
+      dataIndex: 'revision',
+      width: 100,
+      render: (revision: number) => <Tag color="blue">v{revision}</Tag>,
+    },
+    {
+      title: '时间',
+      dataIndex: 'at',
+      width: 190,
+      render: (at: string) => formatDateTime(at),
+    },
+    {
+      title: '操作人',
+      dataIndex: 'actor',
+      width: 120,
+    },
+    {
+      title: '设置',
+      dataIndex: 'setKeys',
+      render: (keys: string[]) =>
+        keys.length === 0 ? (
+          <Typography.Text type="secondary">—</Typography.Text>
+        ) : (
+          <Space size={[4, 4]} wrap>
+            {keys.map((key) => (
+              <Tag key={key}>
+                {labelOf(key)}
+                <Typography.Text
+                  type="secondary"
+                  style={{ fontSize: 11, marginInlineStart: 4 }}
+                >
+                  {key}
+                </Typography.Text>
+              </Tag>
+            ))}
+          </Space>
+        ),
+    },
+    {
+      title: '恢复继承',
+      dataIndex: 'resetKeys',
+      render: (keys: string[]) =>
+        keys.length === 0 ? (
+          <Typography.Text type="secondary">—</Typography.Text>
+        ) : (
+          <Space size={[4, 4]} wrap>
+            {keys.map((key) => (
+              <Tag key={key}>
+                {labelOf(key)}
+                <Typography.Text
+                  type="secondary"
+                  style={{ fontSize: 11, marginInlineStart: 4 }}
+                >
+                  {key}
+                </Typography.Text>
+              </Tag>
+            ))}
+          </Space>
+        ),
+    },
+    {
+      title: '操作',
+      key: 'action',
+      width: 240,
+      render: (_, record) => {
+        const restorable = record.setKeys.filter((key) =>
+          overriddenKeys.has(key),
+        );
+        if (restorable.length === 0) {
+          return <Typography.Text type="secondary">—</Typography.Text>;
+        }
+        return (
+          <Space size={[4, 4]} wrap>
+            {restorable.map((key) => (
+              <Popconfirm
+                key={key}
+                title="恢复继承"
+                description={`确定将「${labelOf(key)}」恢复为继承启动配置吗？`}
+                okText="恢复"
+                cancelText="取消"
+                onConfirm={() => handleRestore(key)}
+              >
+                <Button
+                  type="link"
+                  size="small"
+                  disabled={restoringKey !== null}
+                >
+                  {restoringKey === key ? '恢复中…' : `恢复「${labelOf(key)}」`}
+                </Button>
+              </Popconfirm>
+            ))}
+          </Space>
+        );
+      },
+    },
+  ];
+
   if (status === 'error') {
     return (
       <ErrorState
+        title="加载变更记录失败"
         message={loadError ?? '加载变更记录失败。'}
         onRetry={() => void load()}
       />
@@ -160,111 +273,61 @@ export function HistoryPage() {
   }
 
   return (
-    <div className="history-page">
-      <section className="page-head">
-        <div className="page-head-text">
-          <h1>变更记录</h1>
-          <p className="hint">
-            最近 {HISTORY_LIMIT} 次配置变更，按版本倒序。服务器当前版本{' '}
-            <strong>
-              {settings === null ? '未知' : `v${settings.revision}`}
-            </strong>
-            。「恢复继承」会以当前版本为基准提交，可能因他人修改而冲突。
-          </p>
-        </div>
-        <div className="page-head-actions">
-          <button
-            type="button"
-            className="button secondary"
-            onClick={handleRefresh}
-            disabled={refreshing}
+    <Flex vertical gap={16}>
+      <Flex justify="space-between" align="flex-start" gap={16} wrap>
+        <div style={{ minWidth: 280, flex: '1 1 560px' }}>
+          <Space size={[8, 8]} wrap align="center">
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              变更记录
+            </Typography.Title>
+            {settings && <Tag color="blue">当前版本 v{settings.revision}</Tag>}
+          </Space>
+          <Typography.Paragraph
+            type="secondary"
+            style={{ margin: '8px 0 0', maxWidth: 780 }}
           >
-            {refreshing ? '刷新中…' : '刷新'}
-          </button>
+            最近 {HISTORY_LIMIT}{' '}
+            次配置变更，按版本倒序。恢复继承会以服务器当前版本为基准提交，
+            可能因他人修改而冲突。
+          </Typography.Paragraph>
         </div>
-      </section>
-
-      {notice && <Banner tone="success">{notice}</Banner>}
-      {actionError && (
-        <Banner
-          tone="error"
-          actions={
-            <button
-              type="button"
-              className="button secondary"
-              onClick={handleRefresh}
-              disabled={refreshing}
-            >
-              重新加载
-            </button>
-          }
+        <Button
+          icon={<ReloadOutlined />}
+          loading={refreshing}
+          onClick={handleRefresh}
         >
-          {actionError}
-        </Banner>
+          刷新
+        </Button>
+      </Flex>
+
+      {actionError && (
+        <Alert
+          type="error"
+          showIcon
+          closable
+          message="操作失败"
+          description={actionError}
+          onClose={() => setActionError(null)}
+          action={
+            <Button size="small" onClick={() => void load()}>
+              重新加载
+            </Button>
+          }
+        />
       )}
 
-      {items.length === 0 ? (
-        <div className="empty-state">
-          <p>暂无变更记录。提交过一次配置修改后，这里会按版本列出历史。</p>
-        </div>
-      ) : (
-        <ol className="history-list">
-          {items.map((item) => (
-            <li key={item.revision} className="history-card">
-              <header className="history-head">
-                <span className="history-revision">版本 v{item.revision}</span>
-                <time className="history-time" dateTime={item.at}>
-                  {formatDateTime(item.at)}
-                </time>
-                <span className="history-actor">操作人：{item.actor}</span>
-              </header>
-
-              {item.setKeys.length === 0 && item.resetKeys.length === 0 ? (
-                <p className="hint">该版本没有字段变更。</p>
-              ) : (
-                <div className="history-keys">
-                  {item.setKeys.length > 0 && (
-                    <div className="key-group">
-                      <span className="key-group-title">设置</span>
-                      <ul className="chips">
-                        {item.setKeys.map((key) => (
-                          <li key={key} className="chip">
-                            <span>{labelOf(key)}</span>
-                            <code className="chip-key">{key}</code>
-                            {overriddenKeys.has(key) && (
-                              <button
-                                type="button"
-                                className="chip-action"
-                                disabled={restoringKey !== null}
-                                onClick={() => handleRestore(key)}
-                              >
-                                {restoringKey === key ? '恢复中…' : '恢复继承'}
-                              </button>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  {item.resetKeys.length > 0 && (
-                    <div className="key-group">
-                      <span className="key-group-title">恢复继承</span>
-                      <ul className="chips">
-                        {item.resetKeys.map((key) => (
-                          <li key={key} className="chip muted">
-                            {labelOf(key)}
-                            <code className="chip-key">{key}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
+      <Card styles={{ body: { padding: 0 } }}>
+        <Table<AdminHistoryItem>
+          rowKey="revision"
+          columns={columns}
+          dataSource={items}
+          loading={status === 'loading'}
+          pagination={false}
+          size="middle"
+          scroll={{ x: 1000 }}
+          locale={{ emptyText: <Empty description="暂无变更记录" /> }}
+        />
+      </Card>
+    </Flex>
   );
 }

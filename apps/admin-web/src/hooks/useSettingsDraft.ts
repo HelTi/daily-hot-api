@@ -93,8 +93,7 @@ function rawFromValue(value: AdminSettingValue): DraftRaw {
  * 提前校验只是为了让保存按钮和错误定位更及时，最终仍以服务端校验为准。
  */
 export type ParsedDraft =
-  | { ok: true; value: AdminSettingValue }
-  | { ok: false; message: string };
+  { ok: true; value: AdminSettingValue } | { ok: false; message: string };
 
 export function parseDraftRaw(
   field: AdminSettingField,
@@ -292,7 +291,9 @@ export function formatDraftValue(
     return `继承启动配置（${formatFieldValue(field, field.baselineValue)}）`;
   }
   const parsed = parseDraftRaw(field, entry.raw);
-  return parsed.ok ? formatFieldValue(field, parsed.value) : '（输入不完整）';
+  return parsed.ok
+    ? `自定义（${formatFieldValue(field, parsed.value)}）`
+    : '自定义（输入不完整）';
 }
 
 function omitKey(

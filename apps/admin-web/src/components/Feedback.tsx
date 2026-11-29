@@ -1,56 +1,49 @@
-import type { ReactNode } from 'react';
+import { Alert, Button, Flex, Spin, Typography } from 'antd';
 
 /**
- * 页面级反馈组件：加载态、错误态与顶部提示横幅。
- * 三个页面共用，保持错误样式和可访问性属性一致。
+ * 页面级反馈组件：加载态与错误态。
+ * 具体页面用 antd 的 Spin / Alert / Skeleton 组合，这里只保留跨页面复用的两种形态。
  */
 
 export function LoadingState({ text = '加载中…' }: { text?: string }) {
   return (
-    <div className="page-status" role="status" aria-live="polite">
-      <span className="spinner" aria-hidden="true" />
-      <span>{text}</span>
-    </div>
+    <Flex
+      vertical
+      align="center"
+      justify="center"
+      gap={12}
+      style={{ minHeight: '50vh', padding: 48 }}
+      role="status"
+      aria-live="polite"
+    >
+      <Spin size="large" />
+      <Typography.Text type="secondary">{text}</Typography.Text>
+    </Flex>
   );
 }
 
 export function ErrorState({
+  title = '加载失败',
   message,
   onRetry,
 }: {
+  title?: string;
   message: string;
   onRetry?: () => void;
 }) {
   return (
-    <div className="page-status error" role="alert">
-      <p>{message}</p>
-      {onRetry && (
-        <button type="button" className="button secondary" onClick={onRetry}>
-          重试
-        </button>
-      )}
-    </div>
-  );
-}
-
-export type BannerTone = 'error' | 'warning' | 'success' | 'info';
-
-export function Banner({
-  tone,
-  children,
-  actions,
-}: {
-  tone: BannerTone;
-  children: ReactNode;
-  actions?: ReactNode;
-}) {
-  return (
-    <div
-      className={`banner ${tone}`}
-      role={tone === 'error' ? 'alert' : 'status'}
-    >
-      <div className="banner-text">{children}</div>
-      {actions && <div className="banner-actions">{actions}</div>}
-    </div>
+    <Alert
+      type="error"
+      showIcon
+      message={title}
+      description={message}
+      action={
+        onRetry ? (
+          <Button size="small" onClick={onRetry}>
+            重试
+          </Button>
+        ) : undefined
+      }
+    />
   );
 }

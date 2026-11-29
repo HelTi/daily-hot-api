@@ -9,19 +9,19 @@ import {
 /**
  * 「离开前拦截」上下文。
  *
- * 设置页有未保存草稿时注册一个 guard，顶部导航和退出按钮在跳转前调用
- * `confirmLeave`，由页面自己决定要不要弹窗确认；这样路由层不需要知道
- * 草稿状态，也不会在刷新页面时触发（那是 beforeunload 的职责）。
+ * 这里只登记「当前页面是否有未保存修改」的判断函数，不负责弹窗：
+ * 站内跳转由布局层用 antd `Modal.confirm`（异步）确认，刷新/关页由各页面
+ * 自己注册 beforeunload。这样路由层与表单状态保持解耦。
  */
 
-/** 返回 true 表示允许离开当前页面。 */
+/** 返回 true 表示当前页面还有未保存的修改。 */
 type LeaveGuard = () => boolean;
 
 interface LeaveGuardContextValue {
   /** 传 null 注销；页面卸载时务必清理。 */
   setGuard: (guard: LeaveGuard | null) => void;
-  /** 没有注册 guard，或 guard 返回 true 时放行。 */
-  confirmLeave: () => boolean;
+  /** 没有注册 guard 时视为没有未保存修改。 */
+  isDirty: () => boolean;
 }
 
 const LeaveGuardContext = createContext<LeaveGuardContextValue | null>(null);
@@ -33,7 +33,7 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
       setGuard: (guard) => {
         guardRef.current = guard;
       },
-      confirmLeave: () => (guardRef.current ? guardRef.current() : true),
+      isDirty: () => (guardRef.current ? guardRef.current() : false),
     }),
     [],
   );

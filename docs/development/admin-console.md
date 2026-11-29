@@ -298,11 +298,13 @@ pnpm run dev:admin
 
 ### 7.1 前端实现（apps/admin-web）
 
-前端包 `apps/admin-web` 的运行依赖只有 `react` 和 `react-dom`，**没有引入 react-router，也没有新增任何 npm 依赖**（本环境给 workspace 执行 `pnpm add` 会重写整份 `pnpm-lock.yaml`、把大量包升到最新，为保持锁文件稳定刻意避免）。
+前端是 React 19 + **Ant Design 6** 的单页应用，运行依赖只有 `react`、`react-dom`、`antd`、`@ant-design/icons`。整体是正式后台形态：左侧固定 Sider 菜单 + 右侧 Header/Content。
 
-- **路由**：`apps/admin-web/src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态仍与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/history`。
-- **交互**：设置页的「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动、`409` 时并列展示服务器当前值与本地草稿、离开页面未保存提示、登录页刷新恢复会话、历史页按版本倒序展示，全部由自写组件实现，没有引入 UI 组件库、状态库或表单库。
+- **布局与组件**：`src/routes.tsx` 用 antd `Layout`（Sider 宽 220、可折叠、窄屏自动收起）+ Header（折叠按钮、面包屑、用户下拉退出）+ Content（最大宽度 1200 居中）；页面使用 `Card` / `Table` / `Form` / `InputNumber` / `Switch` / `Select` / `Radio` / `Tag` / `Popconfirm` / `Alert` / `Skeleton` / `Result`。`src/main.tsx` 全局包 `ConfigProvider`（`zh_CN` 语言包 + 主题 token）与 antd `App`，站内反馈统一用 `App.useApp()` 的 `message` / `modal`（不使用静态方法）。
+- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态仍与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/history`。
+- **交互**：设置页的「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、`409` 时行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承。
 - **契约**：通过 `apps/admin-web/tsconfig.json` 的路径别名 `@contracts` 引用 `src/admin/contracts.ts`，**只能 `import type`**；`contracts.ts` 不允许引入任何运行时依赖（否则服务端依赖会被打进浏览器包）。请求客户端在 `apps/admin-web/src/api/admin.ts`，统一处理同源 Cookie、内存中的 CSRF 令牌和错误映射。
+- **产物体积**：antd 打入单个 chunk 后约 1.17 MB（gzip ≈ 377 KB），CSS 约 3.4 KB。当前未做代码分割；需要进一步优化时可加 `manualChunks` 或按页动态 import。
 - 设计稿 `admin-console-design.md` 是实施前草案，其中「前端声明 react-router / 使用 React Router HashRouter」等描述与最终实现不同；前端实现以本节为准。
 
 ### 7.2 其他约定

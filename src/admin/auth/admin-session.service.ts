@@ -119,7 +119,7 @@ export class AdminSessionService {
       await this.revokeById(id);
       return null;
     }
-    return record as AdminSessionRecord;
+    return record;
   }
 
   /** 退出：先删记录，再清浏览器 Cookie（控制器负责后者）。 */

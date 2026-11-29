@@ -1,7 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
+import { Alert, Button, Card, Flex, Form, Input, Typography } from 'antd';
+import { LockOutlined, UserOutlined } from '@ant-design/icons';
 import { AdminApiError } from '../api/admin';
-import { Banner } from '../components/Feedback';
 import { useSession } from '../hooks/useSession';
+
+interface LoginFormValues {
+  username: string;
+  password: string;
+}
 
 /** 登录失败提示：401 一律给同一条文案，避免暴露用户名是否存在。 */
 function loginErrorMessage(error: unknown): string {
@@ -35,28 +41,21 @@ function loginErrorMessage(error: unknown): string {
 
 export function LoginPage() {
   const { status, error: sessionError, login, retryRestore } = useSession();
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [form] = Form.useForm<LoginFormValues>();
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleFinish = (values: LoginFormValues) => {
     if (submitting) return;
-    const trimmedUsername = username.trim();
-    const submittedPassword = password;
+    const submittedPassword = values.password;
     // 密码只用于这一次请求：先读走再清空输入框，失败时也不回填。
-    setPassword('');
+    form.setFieldValue('password', '');
     setFormError(null);
-    if (!trimmedUsername || !submittedPassword) {
-      setFormError('请输入用户名和密码。');
-      return;
-    }
     setSubmitting(true);
     void (async () => {
       try {
-        await login(trimmedUsername, submittedPassword);
-        // 登录成功后 SessionProvider 会切到 authenticated，App 自动跳到设置页。
+        await login(values.username.trim(), submittedPassword);
+        // 登录成功后 SessionProvider 切到 authenticated，App 自动跳到设置页。
       } catch (error) {
         setFormError(loginErrorMessage(error));
       } finally {
@@ -67,79 +66,99 @@ export function LoginPage() {
 
   return (
     <div className="login-page">
-      <form className="card login-card" onSubmit={handleSubmit} noValidate>
-        <div className="login-brand">
-          <h1>Daily Hot API</h1>
-          <p className="hint">管理后台</p>
-        </div>
-        <p className="hint">
-          登录后可修改运行时配置。每次变更都会记录版本与操作人，便于核对。
-        </p>
+      <Card
+        style={{
+          width: '100%',
+          maxWidth: 400,
+          boxShadow: '0 12px 32px rgba(15, 23, 42, 0.08)',
+        }}
+      >
+        <Flex
+          vertical
+          align="center"
+          gap={2}
+          style={{ marginBottom: 24, textAlign: 'center' }}
+        >
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            Daily Hot API
+          </Typography.Title>
+          <Typography.Text type="secondary">管理后台登录</Typography.Text>
+        </Flex>
 
         {status === 'error' && sessionError && (
-          <Banner
-            tone="warning"
-            actions={
-              <button
-                type="button"
-                className="button ghost"
-                onClick={retryRestore}
-              >
+          <Alert
+            type="warning"
+            showIcon
+            message="无法确认登录状态"
+            description={sessionError}
+            action={
+              <Button size="small" onClick={retryRestore}>
                 重试
-              </button>
+              </Button>
             }
-          >
-            无法确认登录状态：{sessionError}
-          </Banner>
+            style={{ marginBottom: 16 }}
+          />
         )}
-
-        <div className="form-field">
-          <label className="field-label" htmlFor="admin-username">
-            用户名
-          </label>
-          <input
-            id="admin-username"
-            className="input"
-            type="text"
-            name="username"
-            autoComplete="username"
-            value={username}
-            disabled={submitting}
-            autoFocus
-            onChange={(event) => setUsername(event.target.value)}
-          />
-        </div>
-
-        <div className="form-field">
-          <label className="field-label" htmlFor="admin-password">
-            密码
-          </label>
-          <input
-            id="admin-password"
-            className="input"
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            value={password}
-            disabled={submitting}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </div>
 
         {formError && (
-          <Banner tone="error">
-            <span role="alert">{formError}</span>
-          </Banner>
+          <Alert
+            type="error"
+            showIcon
+            message={formError}
+            style={{ marginBottom: 16 }}
+          />
         )}
 
-        <button
-          type="submit"
-          className="button primary block"
+        <Form
+          form={form}
+          layout="vertical"
+          requiredMark={false}
+          onFinish={handleFinish}
           disabled={submitting}
         >
-          {submitting ? '登录中…' : '登录'}
-        </button>
-      </form>
+          <Form.Item
+            label="用户名"
+            name="username"
+            rules={[{ required: true, message: '请输入用户名' }]}
+          >
+            <Input
+              size="large"
+              prefix={<UserOutlined />}
+              autoComplete="username"
+              autoFocus
+              placeholder="请输入管理员用户名"
+            />
+          </Form.Item>
+          <Form.Item
+            label="密码"
+            name="password"
+            rules={[{ required: true, message: '请输入密码' }]}
+          >
+            <Input.Password
+              size="large"
+              prefix={<LockOutlined />}
+              autoComplete="current-password"
+              placeholder="请输入密码"
+            />
+          </Form.Item>
+          <Button
+            type="primary"
+            htmlType="submit"
+            size="large"
+            block
+            loading={submitting}
+          >
+            登录
+          </Button>
+        </Form>
+
+        <Typography.Paragraph
+          type="secondary"
+          style={{ margin: '16px 0 0', fontSize: 12, textAlign: 'center' }}
+        >
+          登录后可修改运行时配置，变更会记录版本与操作人。
+        </Typography.Paragraph>
+      </Card>
     </div>
   );
 }

@@ -1,4 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import {
+  Alert,
+  Button,
+  Flex,
+  Input,
+  InputNumber,
+  Radio,
+  Select,
+  Space,
+  Switch,
+  Tag,
+  Typography,
+} from 'antd';
+import { ArrowDownOutlined, ArrowUpOutlined } from '@ant-design/icons';
 import type { AdminSettingField, AdminSettingOption } from '@contracts';
 import type {
   DraftEntry,
@@ -41,111 +55,103 @@ export function SettingField({
   onModeChange,
   onValueChange,
 }: SettingFieldProps) {
-  const mode = entry.mode;
-  const overrideDisabled = disabled;
+  const baseline = entry.mode === 'baseline';
 
   return (
-    <article
-      className={`setting-row${dirty ? ' dirty' : ''}${error ? ' has-error' : ''}`}
-      aria-labelledby={`setting-${field.key}-label`}
-    >
-      <header className="setting-head">
-        <div className="setting-title">
-          <h3 id={`setting-${field.key}-label`} className="setting-label">
-            {field.label}
-          </h3>
-          <code className="setting-key">{field.key}</code>
+    <Flex vertical gap={12}>
+      <Flex justify="space-between" align="flex-start" gap={12} wrap>
+        <div style={{ minWidth: 260, flex: '1 1 320px' }}>
+          <Space size={[8, 4]} wrap>
+            <Typography.Text strong style={{ fontSize: 15 }}>
+              {field.label}
+            </Typography.Text>
+            <Tag style={{ fontFamily: 'ui-monospace, monospace' }}>
+              {field.key}
+            </Tag>
+            <Tag color={field.source === 'override' ? 'blue' : undefined}>
+              来源：
+              {field.source === 'override' ? '后台覆盖' : '继承启动配置'}
+            </Tag>
+            {dirty && <Tag color="gold">未保存</Tag>}
+          </Space>
+          {field.description && (
+            <div style={{ marginTop: 4 }}>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                {field.description}
+              </Typography.Text>
+            </div>
+          )}
         </div>
-        <div className="setting-badges">
-          {dirty && <span className="badge draft">未保存</span>}
-          <span className={`badge source ${field.source}`}>
-            {field.source === 'override' ? '后台覆盖' : '继承启动配置'}
-          </span>
-        </div>
-      </header>
-
-      {field.description && <p className="setting-desc">{field.description}</p>}
-
-      <dl className="setting-meta">
-        <div className="setting-meta-item">
-          <dt>当前生效值</dt>
-          <dd>{formatFieldValue(field, field.effectiveValue)}</dd>
-        </div>
-        <div className="setting-meta-item">
-          <dt>启动值</dt>
-          <dd>{formatFieldValue(field, field.baselineValue)}</dd>
-        </div>
-        <div className="setting-meta-item wide">
-          <dt>生效时机</dt>
-          <dd>{field.appliesOn}</dd>
-        </div>
-      </dl>
-
-      <div
-        className="mode-switch"
-        role="radiogroup"
-        aria-label={`${field.label} 的取值方式`}
-      >
-        <label
-          className={`mode-option${mode === 'baseline' ? ' selected' : ''}`}
+        <Radio.Group
+          value={entry.mode}
+          disabled={disabled}
+          onChange={(event) => onModeChange(event.target.value as DraftMode)}
         >
-          <input
-            type="radio"
-            name={`setting-mode-${field.key}`}
-            value="baseline"
-            checked={mode === 'baseline'}
-            disabled={disabled}
-            onChange={() => onModeChange('baseline')}
-          />
-          <span>继承启动配置</span>
-        </label>
-        <label
-          className={`mode-option${mode === 'override' ? ' selected' : ''}`}
-        >
-          <input
-            type="radio"
-            name={`setting-mode-${field.key}`}
-            value="override"
-            checked={mode === 'override'}
-            disabled={disabled}
-            onChange={() => onModeChange('override')}
-          />
-          <span>自定义（后台覆盖）</span>
-        </label>
-      </div>
+          <Radio.Button value="baseline">继承启动配置</Radio.Button>
+          <Radio.Button value="override">自定义（后台覆盖）</Radio.Button>
+        </Radio.Group>
+      </Flex>
 
-      <div className="setting-control">
-        {mode === 'baseline' ? (
-          <p className="control-note">
+      <Flex wrap gap={16} style={{ fontSize: 13 }}>
+        <Typography.Text type="secondary">
+          当前生效值：
+          <Typography.Text strong style={{ fontSize: 13 }}>
+            {formatFieldValue(field, field.effectiveValue)}
+          </Typography.Text>
+        </Typography.Text>
+        <Typography.Text type="secondary">
+          启动值：{formatFieldValue(field, field.baselineValue)}
+        </Typography.Text>
+        <Typography.Text type="secondary">
+          生效时机：{field.appliesOn}
+        </Typography.Text>
+      </Flex>
+
+      <div>
+        {baseline ? (
+          <Typography.Text type="secondary">
             保存后使用启动值：
-            <strong>{formatFieldValue(field, field.baselineValue)}</strong>
+            <Typography.Text strong>
+              {formatFieldValue(field, field.baselineValue)}
+            </Typography.Text>
             {field.source === 'override' && '（将删除现有覆盖项）'}
-          </p>
+          </Typography.Text>
         ) : (
           <OverrideControl
             field={field}
             raw={entry.raw}
-            disabled={overrideDisabled}
+            disabled={disabled}
             onChange={onValueChange}
           />
         )}
       </div>
 
       {conflict && (
-        <div className="conflict-compare" role="note">
-          <span className="conflict-label">服务器值</span>
-          <span>{conflict.serverValue}</span>
-          <span className="conflict-label">你的草稿</span>
-          <span>{conflict.draftValue}</span>
-        </div>
+        <Alert
+          type="warning"
+          showIcon
+          message="服务器状态与你的草稿不一致"
+          description={
+            <Space wrap size={16}>
+              <span>
+                服务器值：
+                <Typography.Text strong>{conflict.serverValue}</Typography.Text>
+              </span>
+              <span>
+                你的草稿：
+                <Typography.Text strong>{conflict.draftValue}</Typography.Text>
+              </span>
+            </Space>
+          }
+        />
       )}
 
       {error && (
-        <p className="field-error" role="alert">
+        <Typography.Text type="danger" style={{ fontSize: 13 }}>
           {error}
-        </p>
+        </Typography.Text>
       )}
-    </article>
+    </Flex>
   );
 }
 
@@ -163,57 +169,68 @@ function OverrideControl({
   onChange,
 }: OverrideControlProps) {
   switch (field.type) {
-    case 'integer':
+    case 'integer': {
+      const numeric =
+        typeof raw === 'string' &&
+        raw.trim() !== '' &&
+        Number.isFinite(Number(raw))
+          ? Number(raw)
+          : null;
       return (
-        <div className="input-with-unit">
-          <input
-            className="input"
-            type="number"
-            inputMode="numeric"
-            step={1}
+        <Space wrap align="center">
+          <InputNumber
+            value={numeric}
             min={field.min}
             max={field.max}
-            value={typeof raw === 'string' ? raw : ''}
+            precision={0}
+            step={1}
             disabled={disabled}
-            onChange={(event) => onChange(event.target.value)}
             aria-label={field.label}
+            onChange={(value) => onChange(value === null ? '' : String(value))}
+            style={{ width: 200 }}
           />
-          {field.unit && <span className="unit">{field.unit}</span>}
-          {(field.min !== undefined || field.max !== undefined) && (
-            <span className="control-hint">
-              范围 {field.min ?? '—'} ~ {field.max ?? '—'}
-            </span>
+          {field.unit && (
+            <Typography.Text type="secondary">{field.unit}</Typography.Text>
           )}
-        </div>
+          {(field.min !== undefined || field.max !== undefined) && (
+            <Typography.Text type="secondary">
+              范围 {field.min ?? '—'} ~ {field.max ?? '—'}
+            </Typography.Text>
+          )}
+        </Space>
       );
+    }
     case 'boolean':
       return (
-        <label className="toggle">
-          <input
-            type="checkbox"
+        <Space align="center">
+          <Switch
             checked={raw === true}
+            checkedChildren="开启"
+            unCheckedChildren="关闭"
             disabled={disabled}
-            onChange={(event) => onChange(event.target.checked)}
+            onChange={(checked) => onChange(checked)}
           />
-          <span>{raw === true ? '开启' : '关闭'}</span>
-        </label>
+          <Typography.Text type="secondary">
+            当前草稿：{raw === true ? '开启' : '关闭'}
+          </Typography.Text>
+        </Space>
       );
     case 'string':
       return (
-        <div className="text-control">
-          <input
-            className="input"
-            type="text"
+        <Flex vertical gap={4} style={{ maxWidth: 480 }}>
+          <Input
             value={typeof raw === 'string' ? raw : ''}
             maxLength={field.maxLength}
             disabled={disabled}
-            onChange={(event) => onChange(event.target.value)}
             aria-label={field.label}
+            onChange={(event) => onChange(event.target.value)}
           />
           {field.maxLength !== undefined && (
-            <span className="control-hint">最多 {field.maxLength} 个字符</span>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              最多 {field.maxLength} 个字符
+            </Typography.Text>
           )}
-        </div>
+        </Flex>
       );
     case 'list':
       return (
@@ -225,7 +242,11 @@ function OverrideControl({
         />
       );
     default:
-      return <p className="control-note">该类型暂不支持在线编辑。</p>;
+      return (
+        <Typography.Text type="secondary">
+          该类型暂不支持在线编辑。
+        </Typography.Text>
+      );
   }
 }
 
@@ -237,33 +258,21 @@ interface ListControlProps {
 }
 
 function ListControl({ field, value, disabled, onChange }: ListControlProps) {
-  const [search, setSearch] = useState('');
-
   const options: AdminSettingOption[] = field.options ?? [];
   const optionMap = useMemo(
     () => new Map(options.map((option) => [option.value, option.label])),
     [options],
   );
-
-  const filteredOptions = useMemo(() => {
-    const keyword = search.trim().toLowerCase();
-    if (!keyword) return options;
-    return options.filter(
-      (option) =>
-        option.label.toLowerCase().includes(keyword) ||
-        option.value.toLowerCase().includes(keyword),
-    );
-  }, [options, search]);
-
+  const selected = new Set(value);
+  const available = options.filter((option) => !selected.has(option.value));
   const labelOf = (item: string) => optionMap.get(item) ?? item;
 
-  const toggle = (optionValue: string, checked: boolean) => {
-    if (checked) {
-      if (value.includes(optionValue)) return;
-      onChange([...value, optionValue]);
-      return;
-    }
-    onChange(value.filter((item) => item !== optionValue));
+  const remove = (item: string) => {
+    onChange(value.filter((current) => current !== item));
+  };
+
+  const add = (item: string) => {
+    if (!value.includes(item)) onChange([...value, item]);
   };
 
   const move = (index: number, offset: number) => {
@@ -279,118 +288,120 @@ function ListControl({ field, value, disabled, onChange }: ListControlProps) {
   // 契约保证列表字段带 options；没有时退化成一个逗号分隔输入框，至少不丢功能。
   if (options.length === 0) {
     return (
-      <div className="text-control">
-        <input
-          className="input"
-          type="text"
-          value={value.join(',')}
+      <Input
+        value={value.join(',')}
+        disabled={disabled}
+        placeholder="用英文逗号分隔"
+        aria-label={field.label}
+        onChange={(event) =>
+          onChange(
+            event.target.value
+              .split(',')
+              .map((item) => item.trim())
+              .filter(Boolean),
+          )
+        }
+        style={{ maxWidth: 480 }}
+      />
+    );
+  }
+
+  if (!field.ordered) {
+    return (
+      <Flex vertical gap={4} style={{ maxWidth: 720 }}>
+        <Select<string[]>
+          mode="multiple"
+          showSearch
+          allowClear
+          optionFilterProp="label"
+          value={value}
           disabled={disabled}
-          placeholder="用英文逗号分隔"
-          onChange={(event) =>
-            onChange(
-              event.target.value
-                .split(',')
-                .map((item) => item.trim())
-                .filter(Boolean),
-            )
-          }
+          placeholder="搜索并选择"
           aria-label={field.label}
+          options={options.map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+          onChange={(next) => onChange(next)}
+          style={{ width: '100%' }}
         />
-      </div>
+        {value.length === 0 && !field.allowEmpty && (
+          <Typography.Text type="danger" style={{ fontSize: 12 }}>
+            至少需要选择一项
+          </Typography.Text>
+        )}
+      </Flex>
     );
   }
 
   return (
-    <div className="list-control">
-      <div className="selected-block">
-        <span className="control-label">
-          已选{field.ordered ? '（顺序即生效顺序）' : ''}
-        </span>
-        {value.length === 0 ? (
-          <p className="control-hint">
-            {field.allowEmpty ? '未选择任何项' : '至少需要选择一项'}
-          </p>
-        ) : (
-          <ul className="selected-list">
-            {value.map((item, index) => (
-              <li key={item} className="selected-item">
-                {field.ordered && (
-                  <span className="selected-index">{index + 1}</span>
-                )}
-                <span className="selected-label">{labelOf(item)}</span>
-                {field.ordered && (
-                  <span className="move-buttons">
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={`上移 ${labelOf(item)}`}
-                      disabled={disabled || index === 0}
-                      onClick={() => move(index, -1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={`下移 ${labelOf(item)}`}
-                      disabled={disabled || index === value.length - 1}
-                      onClick={() => move(index, 1)}
-                    >
-                      ↓
-                    </button>
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="icon-button danger"
-                  aria-label={`移除 ${labelOf(item)}`}
-                  disabled={disabled}
-                  onClick={() => toggle(item, false)}
-                >
-                  ✕
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <div className="available-block">
-        <span className="control-label">可选值</span>
-        <input
-          className="input compact"
-          type="search"
-          value={search}
-          disabled={disabled}
-          placeholder="搜索可选值…"
-          aria-label={`搜索${field.label}的可选值`}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        <div className="option-grid">
-          {filteredOptions.length === 0 ? (
-            <p className="control-hint">没有匹配的可选值。</p>
-          ) : (
-            filteredOptions.map((option) => (
-              <label
-                key={option.value}
-                className={`option-chip${
-                  value.includes(option.value) ? ' checked' : ''
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={value.includes(option.value)}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    toggle(option.value, event.target.checked)
-                  }
+    <Flex vertical gap={8} style={{ maxWidth: 820 }}>
+      {value.length === 0 ? (
+        <Typography.Text
+          type={field.allowEmpty ? 'secondary' : 'danger'}
+          style={{ fontSize: 13 }}
+        >
+          {field.allowEmpty ? '未选择任何项' : '至少需要选择一项'}
+        </Typography.Text>
+      ) : (
+        <Flex wrap gap={8}>
+          {value.map((item, index) => (
+            <Tag
+              key={item}
+              closable={!disabled}
+              onClose={(event) => {
+                event.preventDefault();
+                remove(item);
+              }}
+              style={{ margin: 0, padding: '2px 4px 2px 8px' }}
+            >
+              <Space size={2}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {index + 1}
+                </Typography.Text>
+                <span>{labelOf(item)}</span>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<ArrowUpOutlined />}
+                  disabled={disabled || index === 0}
+                  aria-label={`上移 ${labelOf(item)}`}
+                  onClick={() => move(index, -1)}
+                  style={{ width: 20, minWidth: 20, height: 20 }}
                 />
-                <span>{option.label}</span>
-              </label>
-            ))
-          )}
-        </div>
-      </div>
-    </div>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<ArrowDownOutlined />}
+                  disabled={disabled || index === value.length - 1}
+                  aria-label={`下移 ${labelOf(item)}`}
+                  onClick={() => move(index, 1)}
+                  style={{ width: 20, minWidth: 20, height: 20 }}
+                />
+              </Space>
+            </Tag>
+          ))}
+        </Flex>
+      )}
+      <Space wrap align="center">
+        <Select<string>
+          showSearch
+          value={undefined}
+          optionFilterProp="label"
+          placeholder="搜索并添加…"
+          disabled={disabled || available.length === 0}
+          aria-label={`添加${field.label}`}
+          options={available.map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+          onChange={(next) => add(next)}
+          style={{ width: 260 }}
+        />
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          顺序即生效顺序，可用 ↑ / ↓ 调整
+        </Typography.Text>
+      </Space>
+    </Flex>
   );
 }

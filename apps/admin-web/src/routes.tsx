@@ -1,12 +1,45 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import {
+  App as AntdApp,
+  Avatar,
+  Breadcrumb,
+  Button,
+  Dropdown,
+  Flex,
+  Layout,
+  Menu,
+  Result,
+  Typography,
+  theme,
+  type MenuProps,
+} from 'antd';
+import {
+  HistoryOutlined,
+  LogoutOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  SettingOutlined,
+  UserOutlined,
+} from '@ant-design/icons';
 import { describeAdminError } from './api/admin';
-import { Banner, LoadingState } from './components/Feedback';
+import { LoadingState } from './components/Feedback';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
 import { useSession } from './hooks/useSession';
 import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { Link, navigate, useRoute } from './router';
+import { navigate, useRoute } from './router';
+
+/** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
+const PAGE_TITLES: Record<string, string> = {
+  '/settings': '运行时配置',
+  '/history': '变更记录',
+};
+
+const MENU_ITEMS: MenuProps['items'] = [
+  { key: '/settings', icon: <SettingOutlined />, label: '运行时配置' },
+  { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
+];
 
 function Redirect({ to }: { to: string }) {
   useEffect(() => {
@@ -15,86 +48,230 @@ function Redirect({ to }: { to: string }) {
   return <LoadingState text="正在跳转…" />;
 }
 
-/** 需要登录的页面外壳：顶部导航、当前用户与退出入口。 */
+/** 登录后的应用外壳：固定 Sider + Header + 内容区。 */
 function AppLayout({ children }: { children: ReactNode }) {
+  const { token } = theme.useToken();
+  const { message, modal } = AntdApp.useApp();
   const { session, logout } = useSession();
-  const { confirmLeave } = useLeaveGuard();
+  const { isDirty } = useLeaveGuard();
   const path = useRoute();
+  const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [logoutError, setLogoutError] = useState<string | null>(null);
 
-  // 所有站内导航都先问一遍设置页的未保存 guard；取消则阻止默认跳转。
-  const guardNavigation = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (!confirmLeave()) event.preventDefault();
+  const siderWidth = collapsed ? 64 : 220;
+  const pageTitle = PAGE_TITLES[path] ?? '管理后台';
+  const username = session?.username ?? '管理员';
+
+  /**
+   * 所有会离开当前页面的动作（站内跳转、退出）都经过这里。
+   * 有未保存草稿时用 antd Modal.confirm 异步确认，确认后才执行动作。
+   */
+  const requestLeave = (action: () => void, content?: string) => {
+    if (!isDirty()) {
+      action();
+      return;
+    }
+    modal.confirm({
+      title: '有未保存的修改',
+      content: content ?? '离开当前页面将丢失未保存的配置草稿，确定继续吗？',
+      okText: '放弃修改并继续',
+      cancelText: '留在本页',
+      okButtonProps: { danger: true },
+      onOk: () => {
+        action();
+      },
+    });
   };
 
   const handleLogout = () => {
     if (loggingOut) return;
-    if (!confirmLeave()) return;
-    setLoggingOut(true);
-    setLogoutError(null);
-    void (async () => {
-      try {
-        await logout();
-        navigate('/login');
-      } catch (error) {
-        // 退出失败（例如存储 503）时保留会话，提示后由用户决定重试。
-        setLogoutError(`退出失败：${describeAdminError(error)}`);
-      } finally {
-        setLoggingOut(false);
-      }
-    })();
+    requestLeave(() => {
+      setLoggingOut(true);
+      void (async () => {
+        try {
+          await logout();
+          message.success('已退出登录');
+          navigate('/login');
+        } catch (error) {
+          // 退出失败（例如存储 503）时保留会话，提示后由用户决定重试。
+          message.error(`退出失败：${describeAdminError(error)}`);
+        } finally {
+          setLoggingOut(false);
+        }
+      })();
+    }, '退出登录将丢失未保存的配置草稿，确定退出吗？');
+  };
+
+  const handleMenuClick = (key: string) => {
+    if (key === path) return;
+    requestLeave(() => navigate(key));
+  };
+
+  const userMenu: MenuProps = {
+    items: [
+      {
+        key: 'logout',
+        icon: <LogoutOutlined />,
+        label: '退出登录',
+        danger: true,
+      },
+    ],
+    onClick: ({ key }) => {
+      if (key === 'logout') handleLogout();
+    },
   };
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="app-header-inner">
-          <div className="brand">
-            Daily Hot API<span className="brand-sub">管理后台</span>
+    <Layout style={{ minHeight: '100vh' }}>
+      <Layout.Sider
+        theme="light"
+        width={220}
+        collapsedWidth={64}
+        collapsible
+        collapsed={collapsed}
+        onCollapse={setCollapsed}
+        trigger={null}
+        breakpoint="lg"
+        onBreakpoint={(broken) => setCollapsed(broken)}
+        style={{
+          position: 'fixed',
+          insetInlineStart: 0,
+          top: 0,
+          bottom: 0,
+          zIndex: 20,
+          overflow: 'hidden',
+          borderInlineEnd: `1px solid ${token.colorBorderSecondary}`,
+        }}
+      >
+        <div className="sider-inner">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              height: 64,
+              padding: '0 16px',
+              overflow: 'hidden',
+              borderBottom: `1px solid ${token.colorBorderSecondary}`,
+            }}
+          >
+            <Avatar
+              shape="square"
+              size={32}
+              style={{
+                flexShrink: 0,
+                background: token.colorPrimary,
+                fontWeight: 600,
+              }}
+            >
+              DH
+            </Avatar>
+            {!collapsed && (
+              <div style={{ minWidth: 0, lineHeight: 1.25 }}>
+                <Typography.Text strong ellipsis style={{ display: 'block' }}>
+                  Daily Hot API
+                </Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  管理后台
+                </Typography.Text>
+              </div>
+            )}
           </div>
-          <nav className="app-nav" aria-label="后台导航">
-            <Link
-              to="/settings"
-              className={`nav-link${path === '/settings' ? ' active' : ''}`}
-              current={path === '/settings'}
-              onClick={guardNavigation}
+
+          <div className="sider-menu">
+            <Menu
+              mode="inline"
+              selectedKeys={[path]}
+              items={MENU_ITEMS}
+              onClick={({ key }) => handleMenuClick(key)}
+              style={{ borderInlineEnd: 0 }}
+            />
+          </div>
+
+          <div
+            style={{
+              padding: 12,
+              borderTop: `1px solid ${token.colorBorderSecondary}`,
+            }}
+          >
+            <Flex
+              align="center"
+              gap={8}
+              style={{ marginBottom: 8, paddingInline: 4, minWidth: 0 }}
             >
-              运行时配置
-            </Link>
-            <Link
-              to="/history"
-              className={`nav-link${path === '/history' ? ' active' : ''}`}
-              current={path === '/history'}
-              onClick={guardNavigation}
-            >
-              变更记录
-            </Link>
-          </nav>
-          <div className="app-user">
-            {session && <span className="user-name">{session.username}</span>}
-            <button
-              type="button"
-              className="button ghost"
+              <Avatar
+                size="small"
+                icon={<UserOutlined />}
+                style={{ flexShrink: 0 }}
+              />
+              {!collapsed && (
+                <Typography.Text ellipsis style={{ minWidth: 0 }}>
+                  {username}
+                </Typography.Text>
+              )}
+            </Flex>
+            <Button
+              block={!collapsed}
+              type="text"
+              danger
+              icon={<LogoutOutlined />}
+              loading={loggingOut}
+              aria-label="退出登录"
               onClick={handleLogout}
-              disabled={loggingOut}
             >
-              {loggingOut ? '退出中…' : '退出'}
-            </button>
+              {!collapsed && '退出'}
+            </Button>
           </div>
         </div>
-        {logoutError && (
-          <div className="app-header-banner">
-            <Banner tone="error">{logoutError}</Banner>
-          </div>
-        )}
-      </header>
-      <main className="app-main">{children}</main>
-    </div>
+      </Layout.Sider>
+
+      <Layout
+        style={{
+          marginInlineStart: siderWidth,
+          transition: 'margin-inline-start 0.2s',
+        }}
+      >
+        <Layout.Header
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 10,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            height: 64,
+            padding: '0 24px',
+            background: token.colorBgContainer,
+            borderBottom: `1px solid ${token.colorBorderSecondary}`,
+          }}
+        >
+          <Flex align="center" gap={12}>
+            <Button
+              type="text"
+              icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              aria-label={collapsed ? '展开菜单' : '折叠菜单'}
+              onClick={() => setCollapsed((value) => !value)}
+            />
+            <Breadcrumb items={[{ title: '管理后台' }, { title: pageTitle }]} />
+          </Flex>
+          <Dropdown menu={userMenu} trigger={['click']} placement="bottomRight">
+            <Button type="text" icon={<UserOutlined />}>
+              {username}
+            </Button>
+          </Dropdown>
+        </Layout.Header>
+
+        <Layout.Content
+          style={{ padding: 24, minHeight: 'calc(100vh - 64px)' }}
+        >
+          <div style={{ maxWidth: 1200, margin: '0 auto' }}>{children}</div>
+        </Layout.Content>
+      </Layout>
+    </Layout>
   );
 }
 
-export function App() {
+export function AdminApp() {
   const { status, error, retryRestore } = useSession();
   const path = useRoute();
 
@@ -111,17 +288,16 @@ export function App() {
     if (status === 'error') {
       return (
         <div className="login-page">
-          <div className="card login-card">
-            <h1>暂时无法连接管理后台</h1>
-            <p className="hint">{error ?? '无法确认登录状态。'}</p>
-            <button
-              type="button"
-              className="button primary block"
-              onClick={retryRestore}
-            >
-              重试
-            </button>
-          </div>
+          <Result
+            status="warning"
+            title="暂时无法连接管理后台"
+            subTitle={error ?? '无法确认登录状态。'}
+            extra={
+              <Button type="primary" onClick={retryRestore}>
+                重试
+              </Button>
+            }
+          />
         </div>
       );
     }

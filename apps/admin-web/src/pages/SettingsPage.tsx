@@ -1,10 +1,23 @@
 import { useEffect, useMemo, useRef } from 'react';
+import {
+  Alert,
+  App as AntdApp,
+  Button,
+  Card,
+  Divider,
+  Flex,
+  Skeleton,
+  Space,
+  Tag,
+  Typography,
+} from 'antd';
+import { ReloadOutlined, SaveOutlined } from '@ant-design/icons';
 import type {
   AdminSettingField,
   AdminSettingGroup,
   AdminSettingGroupView,
 } from '@contracts';
-import { Banner, ErrorState, LoadingState } from '../components/Feedback';
+import { ErrorState } from '../components/Feedback';
 import {
   SettingField,
   type ConflictComparison,
@@ -34,21 +47,18 @@ function fallbackGroups(fields: AdminSettingField[]): AdminSettingGroupView[] {
 export function SettingsPage() {
   const draft = useSettingsDraft();
   const { setGuard } = useLeaveGuard();
+  const { message } = AntdApp.useApp();
 
-  // guard 只注册一次，用 ref 读取最新草稿状态，避免每次编辑都重新注册。
+  // guard 只注册一次，用 ref 读取最新草稿状态，避免每次编辑都重新登记。
   const dirtyCountRef = useRef(draft.dirtyCount);
   dirtyCountRef.current = draft.dirtyCount;
 
   useEffect(() => {
-    setGuard(() =>
-      dirtyCountRef.current === 0
-        ? true
-        : window.confirm('有未保存的配置修改，确定离开当前页面吗？'),
-    );
+    setGuard(() => dirtyCountRef.current > 0);
     return () => setGuard(null);
   }, [setGuard]);
 
-  // beforeunload 只负责浏览器级拦截（刷新/关闭标签页）；应用内切页由上面的 guard 处理。
+  // 刷新/关页仍用浏览器原生确认；站内跳转由布局层用 antd Modal.confirm 处理。
   useEffect(() => {
     if (draft.dirtyCount === 0) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -59,34 +69,62 @@ export function SettingsPage() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [draft.dirtyCount]);
 
+  // 保存结果用 antd message 反馈；用 ref 去重，避免同一结果重复弹提示。
+  const lastNoticeRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (draft.saveNotice && draft.saveNotice !== lastNoticeRef.current) {
+      lastNoticeRef.current = draft.saveNotice;
+      message.success(draft.saveNotice);
+    }
+  }, [draft.saveNotice, message]);
+
+  const lastErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (draft.saveError && draft.saveError !== lastErrorRef.current) {
+      lastErrorRef.current = draft.saveError;
+      message.error(draft.saveError);
+    }
+    if (!draft.saveError) lastErrorRef.current = null;
+  }, [draft.saveError, message]);
+
   const dirtyKeySet = useMemo(
     () => new Set(draft.dirtyKeys),
     [draft.dirtyKeys],
   );
 
   const handleReload = () => {
-    if (
-      draft.dirtyCount > 0 &&
-      !window.confirm('放弃当前未保存的修改，并重新加载服务器配置？')
-    ) {
-      return;
-    }
     draft.load();
   };
 
   if (draft.status === 'loading') {
-    return <LoadingState text="正在加载运行时配置…" />;
+    return (
+      <Flex vertical gap={16}>
+        <Card>
+          <Skeleton active paragraph={{ rows: 2 }} />
+        </Card>
+        <Card>
+          <Skeleton active paragraph={{ rows: 8 }} />
+        </Card>
+      </Flex>
+    );
   }
   if (draft.status === 'error') {
     return (
       <ErrorState
+        title="加载运行时配置失败"
         message={draft.loadError ?? '加载运行时配置失败。'}
         onRetry={draft.load}
       />
     );
   }
   if (!draft.server) {
-    return <ErrorState message="没有加载到配置数据。" onRetry={draft.load} />;
+    return (
+      <ErrorState
+        title="没有配置数据"
+        message="没有加载到配置数据。"
+        onRetry={draft.load}
+      />
+    );
   }
 
   const server = draft.server;
@@ -97,154 +135,161 @@ export function SettingsPage() {
   const disabled = draft.saving || (draft.conflict?.refreshing ?? false);
 
   return (
-    <div className="settings-page">
-      <section className="page-head">
-        <div className="page-head-text">
-          <h1>运行时配置</h1>
-          <p className="hint">
-            共 {server.fields.length} 个可在线修改的字段，当前版本{' '}
-            <strong>v{server.revision}</strong>。保存只写入后台覆盖项，各进程按
-            「生效时机」读取新值。
-          </p>
+    <Flex vertical gap={16}>
+      <Flex justify="space-between" align="flex-start" gap={16} wrap>
+        <div style={{ minWidth: 280, flex: '1 1 560px' }}>
+          <Space size={[8, 8]} wrap align="center">
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              运行时配置
+            </Typography.Title>
+            <Tag color="blue">当前版本 v{server.revision}</Tag>
+            {draft.dirtyCount > 0 && (
+              <Tag color="gold">未保存 {draft.dirtyCount} 项</Tag>
+            )}
+          </Space>
+          <Typography.Paragraph
+            type="secondary"
+            style={{ margin: '8px 0 0', maxWidth: 780 }}
+          >
+            共 {server.fields.length} 个可在线修改的字段。保存只写入后台覆盖项，
+            各进程按「生效时机」读取新值；覆盖项与启动值分别记录，恢复继承即删除覆盖。
+          </Typography.Paragraph>
         </div>
-        <div className="page-head-actions">
-          <button
-            type="button"
-            className="button secondary"
+        <Space wrap>
+          <Button
             onClick={handleReload}
             disabled={draft.saving || draft.dirtyCount === 0}
           >
             放弃修改
-          </button>
-          <button
-            type="button"
-            className="button primary"
-            onClick={() => void draft.save()}
+          </Button>
+          <Button
+            type="primary"
+            icon={<SaveOutlined />}
+            loading={draft.saving}
             disabled={!draft.canSave}
+            onClick={() => void draft.save()}
           >
-            {draft.saving
-              ? '保存中…'
-              : draft.dirtyCount > 0
-                ? `保存修改（${draft.dirtyCount} 项）`
-                : '保存修改'}
-          </button>
-        </div>
-      </section>
+            保存修改{draft.dirtyCount > 0 ? `（${draft.dirtyCount}）` : ''}
+          </Button>
+        </Space>
+      </Flex>
 
-      {draft.saveNotice && <Banner tone="success">{draft.saveNotice}</Banner>}
+      {draft.dirtyCount > 0 && (
+        <Alert
+          type="info"
+          showIcon
+          message={`未保存修改 ${draft.dirtyCount} 项：提交设置 ${setCount} 项、恢复继承 ${resetCount} 项。`}
+        />
+      )}
+
+      {draft.validationErrorCount > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message="部分输入未通过本地校验"
+          description="请先修正标红的字段，校验通过后才能保存。"
+        />
+      )}
 
       {draft.conflict && (
-        <Banner
-          tone="warning"
-          actions={
-            draft.conflict.refreshError ? (
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => void draft.refreshServer()}
-                disabled={draft.conflict.refreshing}
-              >
-                重试获取最新值
-              </button>
-            ) : undefined
+        <Alert
+          type="warning"
+          showIcon
+          message="配置已被其他管理员修改（409 版本冲突）"
+          description={
+            <Flex vertical gap={4}>
+              <span>
+                您基于版本 v{draft.conflict.expectedRevision}{' '}
+                编辑，服务器当前版本{' '}
+                {draft.conflict.currentRevision === null
+                  ? '未知'
+                  : `v${draft.conflict.currentRevision}`}
+                。
+              </span>
+              <span>
+                {draft.conflict.refreshing
+                  ? '正在获取服务器最新值…'
+                  : draft.dirtyCount === 0
+                    ? '服务器最新配置已包含您的修改，无需再次保存。'
+                    : '草稿已保留，请核对标出的差异后重新保存（会使用最新 revision）。'}
+              </span>
+              {draft.conflict.refreshError && (
+                <Typography.Text type="danger">
+                  获取服务器最新值失败：{draft.conflict.refreshError}
+                </Typography.Text>
+              )}
+            </Flex>
           }
-        >
-          <strong>配置版本冲突。</strong>您基于版本 v
-          {draft.conflict.expectedRevision} 编辑，服务器当前版本{' '}
-          {draft.conflict.currentRevision === null
-            ? '未知'
-            : `v${draft.conflict.currentRevision}`}
-          。
-          {draft.conflict.refreshing
-            ? '正在获取服务器最新值…'
-            : draft.dirtyCount === 0
-              ? '服务器最新配置已包含您的修改，无需再次保存。'
-              : '草稿已保留，请核对标注「服务器最新值」的字段后重新保存。'}
-          {draft.conflict.refreshError && (
-            <span className="block">
-              获取服务器最新值失败：{draft.conflict.refreshError}
-            </span>
-          )}
-        </Banner>
+          action={
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              loading={draft.conflict.refreshing}
+              onClick={() => void draft.refreshServer()}
+            >
+              重新加载服务器值
+            </Button>
+          }
+        />
       )}
 
       {draft.saveError && (
-        <Banner
-          tone="error"
-          actions={
-            <button
-              type="button"
-              className="button secondary"
-              onClick={handleReload}
-            >
+        <Alert
+          type="error"
+          showIcon
+          message="保存失败"
+          description={draft.saveError}
+          action={
+            <Button size="small" onClick={handleReload}>
               重新加载配置
-            </button>
+            </Button>
           }
+        />
+      )}
+
+      {groups.map((group) => (
+        <Card
+          key={group.group}
+          title={group.label}
+          extra={<Tag>{group.fields.length} 项</Tag>}
         >
-          {draft.saveError}
-        </Banner>
-      )}
-
-      {draft.dirtyCount > 0 && (
-        <p className="toolbar-note" role="status">
-          未保存修改 {draft.dirtyCount} 项：提交设置 {setCount} 项、恢复继承{' '}
-          {resetCount} 项。
-          {draft.validationErrorCount > 0 && (
-            <span className="field-error"> 请先修正标红的输入。</span>
-          )}
-        </p>
-      )}
-
-      <div className="settings-groups">
-        {groups.map((group) => (
-          <section
-            key={group.group}
-            className="settings-group"
-            aria-labelledby={`group-${group.group}`}
-          >
-            <h2 id={`group-${group.group}`} className="group-title">
-              {group.label}
-            </h2>
-            <div className="group-fields">
-              {group.fields.map((field) => {
-                const entry = draft.entries[field.key];
-                if (!entry) return null;
-                const dirty = dirtyKeySet.has(field.key);
-                const conflict: ConflictComparison | null =
-                  dirty && draft.conflict
-                    ? {
-                        serverValue: `${formatFieldValue(
-                          field,
-                          field.effectiveValue,
-                        )}（${
-                          field.source === 'override'
-                            ? '后台覆盖'
-                            : '继承启动配置'
-                        }）`,
-                        draftValue: formatDraftValue(field, entry),
-                      }
-                    : null;
-                return (
-                  <SettingField
-                    key={field.key}
-                    field={field}
-                    entry={entry}
-                    dirty={dirty}
-                    disabled={disabled}
-                    error={
-                      draft.fieldErrors[field.key] ??
-                      draft.validationErrors[field.key]
-                    }
-                    conflict={conflict}
-                    onModeChange={(mode) => draft.setMode(field, mode)}
-                    onValueChange={(raw) => draft.setRaw(field, raw)}
-                  />
-                );
-              })}
-            </div>
-          </section>
-        ))}
-      </div>
-    </div>
+          {group.fields.map((field, index) => {
+            const entry = draft.entries[field.key];
+            if (!entry) return null;
+            const dirty = dirtyKeySet.has(field.key);
+            const conflict: ConflictComparison | null =
+              dirty && draft.conflict
+                ? {
+                    serverValue: `${formatFieldValue(
+                      field,
+                      field.effectiveValue,
+                    )}（${
+                      field.source === 'override' ? '后台覆盖' : '继承启动配置'
+                    }）`,
+                    draftValue: formatDraftValue(field, entry),
+                  }
+                : null;
+            return (
+              <div key={field.key}>
+                {index > 0 && <Divider style={{ margin: '12px 0' }} />}
+                <SettingField
+                  field={field}
+                  entry={entry}
+                  dirty={dirty}
+                  disabled={disabled}
+                  error={
+                    draft.fieldErrors[field.key] ??
+                    draft.validationErrors[field.key]
+                  }
+                  conflict={conflict}
+                  onModeChange={(mode) => draft.setMode(field, mode)}
+                  onValueChange={(raw) => draft.setRaw(field, raw)}
+                />
+              </div>
+            );
+          })}
+        </Card>
+      ))}
+    </Flex>
   );
 }

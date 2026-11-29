@@ -26,10 +26,7 @@ import {
  */
 
 export type SessionStatus =
-  | 'checking'
-  | 'authenticated'
-  | 'anonymous'
-  | 'error';
+  'checking' | 'authenticated' | 'anonymous' | 'error';
 
 interface SessionContextValue {
   status: SessionStatus;
