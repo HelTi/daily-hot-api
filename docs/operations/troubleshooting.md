@@ -5,20 +5,20 @@
 先检查构建和配置：
 
 ```bash
-npm run build
+pnpm run build
 ```
 
 常见原因：
 
-- Node.js 版本低于 20。
+- Node.js 版本低于 24。
 - `.env` 中数字或布尔值不符合配置 Schema。
 - 端口已被占用。
-- `dist` 尚未构建却直接运行了 `npm run start:prod`。
+- `dist` 尚未构建却直接运行了 `pnpm run start:prod`。
 
 临时换端口验证：
 
 ```bash
-PORT=6699 BRIEF_ENABLED=false npm run start:prod
+PORT=6699 BRIEF_ENABLED=false pnpm run start:prod
 ```
 
 ## 健康检查 degraded

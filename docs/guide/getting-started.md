@@ -5,7 +5,7 @@
 ## 环境要求
 
 - Node.js 24 或更高版本（仓库 `.nvmrc` 固定 24，CI 与 Docker 镜像同版本）
-- npm
+- 从源码开发用 pnpm（版本由根目录 `package.json` 固定），安装已发布 CLI 用 npm 11 或以上
 - MongoDB（历史热点、调度持久化和每日简报需要）
 - Redis（可选；不可用时部分缓存会降级到进程内存）
 
@@ -18,7 +18,8 @@
 ```bash
 git clone https://github.com/HelTi/daily-hot-api.git
 cd daily-hot-api
-npm install
+corepack enable pnpm
+pnpm install --frozen-lockfile
 cp .env.example .env
 ```
 
@@ -40,7 +41,7 @@ BRIEF_ENABLED=false
 开发模式会监听源码变化并自动重启：
 
 ```bash
-npm run dev
+pnpm run dev
 ```
 
 服务默认监听 `http://localhost:6689`。如果 `.env` 中将 `PORT` 设置为其他值，请同步替换后续示例的端口。
@@ -114,8 +115,8 @@ curl 'http://localhost:6689/hot-lists/zhihu?limit=10'
 先构建再启动：
 
 ```bash
-npm run build
-npm run start:prod
+pnpm run build
+pnpm run start:prod
 ```
 
 生产环境还应确认 MongoDB 持久化、Redis 连接、CORS、任务开关以及 API Key 均已正确配置。部署方式可参考 [Docker 部署](/operations/docker)和 [PM2 部署](/operations/pm2)。

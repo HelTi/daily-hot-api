@@ -4,7 +4,12 @@ import { closeSync, mkdirSync, openSync, writeSync } from 'fs';
 import { join } from 'path';
 import type { CliOptions } from '../args';
 import type { CommandContext } from '../context';
-import { applyEnvFile, resolveHost, resolvePort } from '../env';
+import {
+  applyEnvFile,
+  resolveAdminModeFromEnvFile,
+  resolveHost,
+  resolvePort,
+} from '../env';
 import { CliError, EXIT_CODES } from '../errors';
 import { checkHealth } from '../health';
 import { rotateLogFile, tailFile } from '../log-file';
@@ -67,6 +72,9 @@ export async function startCommand(
   });
   if (envResolution) {
     applyEnvFile(envResolution.path, env);
+    // 管理模式以选定文件为准（缺省 off）：父进程导出的 ADMIN_MODE 不应泄漏进
+    // Skill 的最小实例，否则会尝试加载文件里并不存在的管理员凭据而启动失败。
+    env.ADMIN_MODE = resolveAdminModeFromEnvFile(envResolution.path);
   }
 
   const port = resolvePort(options.port, env);
@@ -197,7 +205,8 @@ async function startForeground(
   const { bootstrap } = await import('../../main');
   let app: Awaited<ReturnType<typeof bootstrap>>;
   try {
-    app = await bootstrap();
+    // 管理模式要从这份文件里读管理员凭据，不能让它回退到进程变量。
+    app = await bootstrap({ envFile: target.envFile });
   } catch (error) {
     clearStateFile();
     const reason = error instanceof Error ? error.message : String(error);

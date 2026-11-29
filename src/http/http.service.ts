@@ -4,7 +4,7 @@ import { CacheData, CacheService } from '../cache/cache.service';
 import { firstValueFrom, retry, catchError, throwError, timer } from 'rxjs';
 import { AxiosError } from 'axios';
 import { createHash } from 'crypto';
-import { ConfigService } from '@nestjs/config';
+import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
 
 type ResponseData<T> = {
   fromCache: boolean;
@@ -74,12 +74,7 @@ export interface BaseHttpRequestOptions {
 export interface HttpGetOptions extends BaseHttpRequestOptions {
   params?: Record<string | number, string | number | boolean | undefined>;
   responseType?:
-    | 'json'
-    | 'text'
-    | 'arraybuffer'
-    | 'blob'
-    | 'document'
-    | 'stream';
+    'json' | 'text' | 'arraybuffer' | 'blob' | 'document' | 'stream';
 }
 
 // POST request options
@@ -95,7 +90,7 @@ export class HttpClientService {
   constructor(
     private readonly httpService: HttpService,
     private readonly cacheService: CacheService,
-    private readonly configService: ConfigService,
+    private readonly runtimeSettings: RuntimeSettingsService,
   ) {}
 
   private stableSerialize(value: unknown): string {
@@ -179,7 +174,7 @@ export class HttpClientService {
     if (current !== undefined) return current as Promise<ResponseData<T>>;
 
     const pending = fetcher();
-    this.inFlight.set(key, pending as Promise<ResponseData<unknown>>);
+    this.inFlight.set(key, pending);
     try {
       return await pending;
     } finally {
@@ -238,7 +233,8 @@ export class HttpClientService {
       params,
       noCache,
       ttl,
-      timeout = this.configService.getOrThrow<number>('REQUEST_TIMEOUT'),
+      // 缺省超时来自运行时配置快照，后台可随时修改；单次请求显式传入的优先。
+      timeout = this.runtimeSettings.get('REQUEST_TIMEOUT'),
       retries = 2,
       responseType = 'json',
     } = options;
@@ -313,7 +309,8 @@ export class HttpClientService {
       data = {},
       noCache,
       ttl,
-      timeout = this.configService.getOrThrow<number>('REQUEST_TIMEOUT'),
+      // 同 get：缺省超时读取当前快照，单次请求显式传入的优先。
+      timeout = this.runtimeSettings.get('REQUEST_TIMEOUT'),
       retries = 2,
     } = options;
     const cacheKey = this.cacheKey('POST', options);

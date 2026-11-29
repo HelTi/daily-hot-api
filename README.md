@@ -18,7 +18,9 @@
 - 🤖 AI分析数据生成深度简报
 - 📰 通用新闻简报：按财经、综合新闻、科技、体育板块生成统一结构的新闻条目（标题、简介、内容、来源），支持多板块聚合、历史分页查询和可选搜索增强（默认关闭）
 - 🖥️ 支持 npm 全局安装的 CLI，一条命令启动/停止热点服务
-- 🧠 提供 Agent Skill，Claude Code、Codex、Cursor 等 agent 可直接查询热榜/历史/简报
+- 🛠️ 可选管理后台（`/admin/`）：运行时调整 12 个配置项、查看变更记录、查看定时任务概览与执行记录并手动触发；
+  需要 MongoDB，默认关闭（`ADMIN_MODE=off`），详见[管理后台文档](./docs/development/admin-console.md)
+🧠 提供 Agent Skill，Claude Code、Codex、Cursor 等 agent 可直接查询热榜/历史/简报
 
 ## 支持的站点
 
@@ -102,8 +104,10 @@
 ```bash
 # clone项目
 git clone https://github.com/HelTi/daily-hot-api.git
-# 安装依赖
-$ npm install
+cd daily-hot-api
+# 启用 package.json 固定的 pnpm，安装前后端依赖
+corepack enable pnpm
+pnpm install --frozen-lockfile
 
 # 环境配置
 # 复制并修改环境配置文件
@@ -114,13 +118,14 @@ $ cp .env.example .env
  
 ```bash
 # 开发模式
-$ npm run dev
+$ pnpm run dev
 
-# 监听模式
-$ npm run start:dev
+# 管理前端开发入口（另开终端，访问 http://127.0.0.1:5173/admin/）
+$ pnpm run dev:admin
 
 # 生产模式
-$ npm run start:prod
+$ pnpm run build
+$ pnpm run start:prod
 ```
 
 ## 命令行工具（CLI）
@@ -141,7 +146,7 @@ daily-hot-api stop               # 停止服务
 从源码调试时，也可以构建后直接使用等价入口：
 
 ```bash
-npm run build
+pnpm run build
 node bin/daily-hot-api.js --help
 node bin/daily-hot-api.js start -d --config .env
 ```

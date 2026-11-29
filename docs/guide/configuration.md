@@ -39,6 +39,25 @@ NEWS_BRIEF_ENABLED=false
 
 生产环境应另外配置真实的 `OPENAI_API_KEY` 和 `TAVILY_API_KEY`。不要把 `.env` 或密钥提交到 Git。
 
+## 管理后台
+
+管理后台相关变量默认关闭，只有需要在线修改运行时配置时才配置：
+
+```dotenv
+ADMIN_MODE=manage
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=<至少 16 个字符>
+ADMIN_ORIGIN=https://ops.example.com
+# 生成方式：openssl rand -base64 48 | tr '+/' '-_' | tr -d '='
+ADMIN_SESSION_SECRET=<生成结果>
+```
+
+- `ADMIN_MODE=off`（默认）完全使用启动配置；`read` 读取后台覆盖但不开放管理页面与接口；`manage` 额外开放登录页与 `/api/admin`。
+- 管理员账号密码**只从服务端 `.env` 文件读取**，进程环境变量里的同名值不生效；`manage` 缺配置时会在监听端口前启动失败。
+- `ADMIN_ORIGIN` 必须与浏览器地址栏的 Origin 一致；生产使用 HTTPS，本地回环地址允许 HTTP（如 `http://127.0.0.1:5173`）。
+- 修改 `.env` 后需要重启才更新启动值；已被后台覆盖的键继续使用后台值，「恢复继承」后取当前进程的启动值。
+- 完整的开发、部署、验证与回退说明见[管理后台与运行时配置](../development/admin-console.md)。
+
 ## 配置生效规则
 
 - 修改 `.env` 后需要重启服务。

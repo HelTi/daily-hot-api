@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
 import {
   NewsCategoryProfile,
   NewsCategorySummary,
@@ -11,6 +12,20 @@ import {
 } from './categories/news-category.registry';
 
 /**
+ * 一次生成运行期间使用的只读参数快照。
+ *
+ * 显式传给候选抽取、模型调用与结果落库，并放进已有的 `GenerationRun`：
+ * 运行中途保存配置不影响正在跑的这次，记录的模型与实际请求保持一致。
+ */
+export interface NewsBriefRuntimeParams {
+  categories: string[];
+  topItemsPerSource: number;
+  maxItemsPerCategory: number;
+  aiModel: string;
+  aiMaxRetries: number;
+}
+
+/**
  * 通用新闻简报读取配置的统一入口。
  *
  * 默认值只存在于 `src/config/validation.schema.ts`，这里一律用
@@ -18,7 +33,30 @@ import {
  */
 @Injectable()
 export class NewsBriefConfigService {
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly runtimeSettings: RuntimeSettingsService,
+  ) {}
+
+  /** 捕获本次生成使用的运行时参数；未就绪时 get() 抛 503，即任务入口检查。 */
+  captureRuntimeParams(): NewsBriefRuntimeParams {
+    return {
+      categories: [...this.runtimeSettings.get('NEWS_BRIEF_CATEGORIES')],
+      topItemsPerSource: this.runtimeSettings.get(
+        'NEWS_BRIEF_TOP_ITEMS_PER_SOURCE',
+      ),
+      maxItemsPerCategory: this.runtimeSettings.get(
+        'NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY',
+      ),
+      aiModel: this.runtimeSettings.get('AI_MODEL'),
+      aiMaxRetries: this.runtimeSettings.get('AI_MAX_RETRIES'),
+    };
+  }
+
+  /** 调度器在任务入口用：未就绪时跳过本次，而不是在未知配置下开跑。 */
+  isRuntimeReady(): boolean {
+    return this.runtimeSettings.isReady();
+  }
 
   get enabled(): boolean {
     return this.configService.getOrThrow<boolean>('NEWS_BRIEF_ENABLED');
@@ -32,13 +70,9 @@ export class NewsBriefConfigService {
     return this.configService.getOrThrow<string>('NEWS_BRIEF_TIMEZONE');
   }
 
-  /** 逗号分隔的板块 code，已去空白并过滤空项。 */
+  /** 生效的板块 code 列表：启动值是逗号串，后台覆盖是数组，边界统一成数组。 */
   get categoryCodes(): string[] {
-    return this.configService
-      .getOrThrow<string>('NEWS_BRIEF_CATEGORIES')
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
+    return this.runtimeSettings.get('NEWS_BRIEF_CATEGORIES');
   }
 
   /** 启用板块的 profile 列表（未知 code 抛错，启动阶段 fail fast）。 */
@@ -51,9 +85,7 @@ export class NewsBriefConfigService {
   }
 
   get topItemsPerSource(): number {
-    return this.configService.getOrThrow<number>(
-      'NEWS_BRIEF_TOP_ITEMS_PER_SOURCE',
-    );
+    return this.runtimeSettings.get('NEWS_BRIEF_TOP_ITEMS_PER_SOURCE');
   }
 
   get maxCandidates(): number {
@@ -61,9 +93,7 @@ export class NewsBriefConfigService {
   }
 
   get maxItemsPerCategory(): number {
-    return this.configService.getOrThrow<number>(
-      'NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY',
-    );
+    return this.runtimeSettings.get('NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY');
   }
 
   get sourceConcurrency(): number {
@@ -129,7 +159,7 @@ export class NewsBriefConfigService {
   }
 
   get aiModel(): string {
-    return this.configService.getOrThrow<string>('AI_MODEL');
+    return this.runtimeSettings.get('AI_MODEL');
   }
 
   get aiTimeoutMs(): number {
@@ -137,7 +167,7 @@ export class NewsBriefConfigService {
   }
 
   get aiMaxRetries(): number {
-    return this.configService.getOrThrow<number>('AI_MAX_RETRIES');
+    return this.runtimeSettings.get('AI_MAX_RETRIES');
   }
 
   get openaiApiKey(): string {

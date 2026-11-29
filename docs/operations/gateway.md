@@ -30,4 +30,28 @@ location / {
 
 特别检查 `POST /api/briefs/generate`、两个简报 `DELETE` 路由、`/api/briefs/scheduler/*` 和 `/api/scheduler/*`。数据库与 Redis 在 Compose 网络内仍可访问；不要把不可信容器加入该网络。若确实需要远程数据库访问，应另行配置数据库认证与受限网络，不要直接改成 `0.0.0.0` 发布端口。
 
-验证：在宿主机运行 `docker compose ps` 和 `curl http://127.0.0.1:6689/health`；在外部主机检查 27017、6380、6689 均不可直连，并确认网关的受限写入请求被拒绝。
+## 管理后台入口（仅 manage 模式）
+
+管理后台只支持**同源**访问：浏览器打开 `/admin/`，页面通过 `/api/admin/...` 读写，会话 Cookie 的 `Path` 为 `/api/admin`。网关需要把这两个前缀一起反代到同一个应用实例，并保持浏览器地址不变：
+
+```nginx
+location /admin/ {
+    proxy_pass http://127.0.0.1:6689;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+
+location /api/admin/ {
+    proxy_pass http://127.0.0.1:6689;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+- `ADMIN_ORIGIN` 必须等于浏览器地址栏里的 Origin，例如经该网关访问 `https://ops.example.com/admin/` 时填 `https://ops.example.com`（不要填内网地址或端口）。
+- 不要给 `/api/admin` 下发 `Access-Control-Allow-Origin`：应用有意让管理接口只允许同源，写请求另有 `Origin` 与 `X-CSRF-Token` 两层校验。
+- 建议在网关层继续限制 `/admin/` 与 `/api/admin/` 的来源网段（或叠加已有的 VPN / SSO），并保留上面针对生成、删除、调度写接口的限制。
+- 登录限流按连接对端地址计（应用未配置 Express `trust proxy`），经过网关时所有客户端共享同一个 10 次/15 分钟窗口。多管理员或密码输错的客户端会一起被限流，必要时在网关层另加登录限流。
+- 后台只读取 MongoDB 中的覆盖集，网关不需要为它额外开数据库访问；可访问性验收用 `curl -i https://ops.example.com/ready`。
+
+验证：在宿主机运行 `docker compose ps` 和 `curl http://127.0.0.1:6689/health`；在外部主机检查 27017、6380、6689 均不可直连，并确认网关的受限写入请求被拒绝。启用管理后台后，再从管理网段确认 `/admin/` 可打开、`/api/admin/settings` 未登录返回 401。

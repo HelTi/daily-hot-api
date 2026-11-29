@@ -8,7 +8,7 @@ This file gives Codex and other coding agents project-specific guidance for `dai
 
 Core stack:
 
-- Node.js >= 24（CI、Dockerfile、.nvmrc 一致；npm >= 11，lockfile 由 npm 11 生成）
+- Node.js >= 24（CI、Dockerfile、.nvmrc 一致；根 package.json 固定 pnpm 版本，workspace 共用 pnpm-lock.yaml，npm >= 11 负责打包和发布）
 - NestJS 11
 - TypeScript
 - MongoDB with Mongoose
@@ -21,6 +21,7 @@ Core stack:
 ```text
 bin/
   daily-hot-api.js        npm bin shim (requires dist/cli/index.js)
+apps/admin-web/           Private React + Vite workspace, bundled into dist/admin-web/
 src/
   app.module.ts
   config/                 App configuration and validation
@@ -44,24 +45,26 @@ docs/
 ## Common Commands
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
-npm run format
-npm run start:prod
-npm run dev
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
+pnpm run format
+pnpm run start:prod
+pnpm run dev
 ```
 
 Notes:
 
-- `npm run lint` runs ESLint over `src` and `test`; the repository has had an existing e2e lint issue in `test/app.e2e-spec.ts`. Prefer `npx eslint "src/**/*.ts"` when validating source-only changes unless the task explicitly touches tests.
-- `npm run format` formats all `src/**/*.ts` and `test/**/*.ts`.
+- `pnpm run lint` checks the server, tests and React workspace. Use `pnpm exec eslint "src/**/*.ts"` for a server-only check.
+- `pnpm run format` formats all `src/**/*.ts` and `test/**/*.ts`.
 - If a dev/prod server is already using the configured port, run temporary verification with a different port, for example:
 
 ```bash
-PORT=6699 BRIEF_ENABLED=false npm run start:prod
+PORT=6699 BRIEF_ENABLED=false pnpm run start:prod
 ```
 
-CLI（先 `npm run build`，再用 `node bin/daily-hot-api.js` 等价于全局命令）：
+CLI（先 `pnpm run build`，再用 `node bin/daily-hot-api.js` 等价于全局命令）：
 
 ```bash
 node bin/daily-hot-api.js --help
@@ -72,7 +75,7 @@ DAILY_HOT_API_HOME=/tmp/dha-home node bin/daily-hot-api.js stop
 
 ## CLI（npm 包）
 
-`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。当前已发布 `0.1.5`。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
+`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。当前已发布 `0.1.5`，本次准备发布 `0.2.0`（新增管理后台）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
 
 代码结构：
 
@@ -96,12 +99,12 @@ src/cli/commands/          start / stop / status / restart / logs
 - PID 通过 `ps` 校验是否仍是 daily-hot-api 进程，避免 PID 复用误杀。校验只匹配状态文件记录的 `entry` 与包内 `bin/dist` 入口路径（`processLooksLikeService(pid, { entry })`），**不要**把裸包名加回 markers：仓库目录、状态目录、日志路径里都含 `daily-hot-api`，任何在这些路径上工作的进程都会被误判。PS 不可用（Windows、受限沙箱）时退化为「存活即信任」。PID 存活但确认不属于本服务时，`stop` 会保留状态文件并提示用 `--force`，`status` 也保留状态文件；只有进程已退出或状态文件损坏时才自动清理。
 - `restart` 在旧实例停止失败时直接中止，不会继续启动新进程。
 - 后台日志写入 `<home>/logs/daily-hot-api.log`；前台模式标准输出到终端，不写日志文件。日志超过 10 MB 时在下一次 `start -d` 打开日志前轮转为 `.log.1` ~ `.log.3`（后台进程继承 fd，运行期间换不了文件）；`logs --clear` 原地清空。
-- 配置优先级：`--config` > `DAILY_HOT_API_ENV_FILE` > `<cwd>/.env` > `<home>/.env`；端口优先级：`--port` > `PORT` > 6689；监听地址优先级：`--host` > `HOST` > 0.0.0.0。绑定到具体地址时，端口检查和 `/health` 探测都要用 `probeHost()` 换算出的地址，否则会假阴性。
+- 配置优先级：`--config` > `DAILY_HOT_API_ENV_FILE` > `<cwd>/.env` > `<home>/.env`；端口优先级：`--port` > `PORT` > 6689；监听地址优先级：`--host` > `HOST` > 0.0.0.0。**例外：`ADMIN_MODE` 只认 CLI 选定的配置文件**（缺省或留空即 `off`），父进程导出的同名变量不会生效——避免运维 shell 里的 `ADMIN_MODE=manage` 泄漏进 Agent Skill 的最小实例；直接 `node dist/main` 启动时仍按正常优先级。绑定到具体地址时，端口检查和 `/health` 探测都要用 `probeHost()` 换算出的地址，否则会假阴性。
 - 不要使用 `--env-file`：Node.js 24 会抢先解析该参数（即使位于脚本路径之后），文件不存在时直接以退出码 9 失败。帮助和文档统一使用 `--config`，args 解析器保留 `--env-file` 作为兼容别名。
 - `/health` 判定不只看状态码：`checkHealth` 会校验响应体形状（`status` + `checks`），避免端口被其他服务占用时误判健康。
 - `src/main.ts` 导出 `bootstrap()` 与 `resolveViewsDir()`，仅在 `require.main === module` 时自动启动，供 CLI 复用；`app.listen(port, host)` 的 host 来自 `HOST`；模板目录优先从包根目录 `views/` 解析，兼容全局安装后在任意 cwd 运行，`cwd/views` 作为兜底。
 - 退出码：`0` 成功、`1` 运行错误、`2` 用法错误、`3` status 未运行。
-- 发布前：`npm run build`、`npm run pack:check`，确认 tarball 不含 `.env`、docs 缓存或测试文件；`prepublishOnly` 会自动构建。CLI 单元测试在 `src/cli/*.spec.ts`，真实生命周期冒烟测试在 `test/cli/lifecycle-smoke.mjs`（`npm run test:cli`，用临时状态目录和空闲端口，CI 会跑）。
+- 发布前：`pnpm run build`、`pnpm run pack:check`，确认 tarball 不含 `.env`、docs 缓存或测试文件；`prepublishOnly` 会自动构建。CLI 单元测试在 `src/cli/*.spec.ts`，真实生命周期冒烟测试在 `test/cli/lifecycle-smoke.mjs`（`pnpm run test:cli`，用临时状态目录和空闲端口，CI 会跑）。
 
 ## Agent Skill（skills/daily-hot-api）
 
@@ -137,7 +140,7 @@ evals/daily-hot-api/       # 触发评测集 + run-trigger-eval.mjs（catalog/cl
 - `description` 不要写死来源数量（加来源就会失真，而改 description 必须重跑触发评测），用「60+」。
 - 修改 `description` 后必须重跑触发评测：`node evals/daily-hot-api/run-trigger-eval.mjs --dry-run`（CI）；发布前用 catalog + 至少一个真实宿主各跑一次并达到阈值。
 - 新增/删除热榜来源要同步 `skills/daily-hot-api/references/sources.md`，skill CI 会对比来源注册表与该文档，不一致直接失败。
-- 验证：`npm run test:skill`（等价 `node --test test/skill/*.test.mjs`）、`node evals/daily-hot-api/run-trigger-eval.mjs --dry-run`、`agentskills validate skills/daily-hot-api`、`npx -y skills@1.7.4 add . --list`。
+- 验证：`pnpm run test:skill`（等价 `node --test test/skill/*.test.mjs`）、`node evals/daily-hot-api/run-trigger-eval.mjs --dry-run`、`agentskills validate skills/daily-hot-api`、`npx -y skills@1.7.4 add . --list`。
 
 ## Configuration
 
@@ -365,10 +368,10 @@ curl -X DELETE 'http://localhost:6689/api/news-briefs/1900-01-01?category=tech&p
 curl -X DELETE 'http://localhost:6689/api/news-briefs/history?beforeDate=1900-01-01'
 ```
 
-Verification after `npm run build`:
+Verification after `pnpm run build`:
 
 ```bash
-PORT=6699 BRIEF_ENABLED=false NEWS_BRIEF_ENABLED=false npm run start:prod
+PORT=6699 BRIEF_ENABLED=false NEWS_BRIEF_ENABLED=false pnpm run start:prod
 curl http://localhost:6699/api/news-briefs/config
 curl http://localhost:6699/api/news-briefs/categories
 curl http://localhost:6699/api/news-briefs/scheduler/status
@@ -376,6 +379,83 @@ curl 'http://localhost:6699/api/news-briefs/digest?categories=finance,tech'
 curl 'http://localhost:6699/api/news-briefs?page=1&limit=20'
 curl 'http://localhost:6699/api/news-briefs/latest?category=tech'     # 200, empty body
 curl -X POST http://localhost:6699/api/news-briefs/generate           # 403 while disabled
+```
+
+## Admin Console / Runtime Settings
+
+管理后台（`/admin/`）与运行时配置覆盖。设计稿：`docs/development/admin-console-design.md`；操作文档：`docs/development/admin-console.md`。
+
+代码结构：
+
+```text
+src/runtime-settings/
+  settings.registry.ts            可编辑键白名单、范围、启动值转换、校验、表单行组装
+  runtime-settings.service.ts     只读快照、版本、15 秒轮询、就绪/不兼容状态
+  runtime-settings.bootstrap.ts   在来源发现完成后初始化（AppModule provider）
+  runtime-settings.module.ts      只依赖 DatabaseModule，禁止反向依赖业务模块
+src/admin/
+  contracts.ts                    服务端与前端共用的纯类型（不得引入运行时依赖）
+  admin-http.ts                   分路径 CORS、/admin 静态资源与跳转
+  admin-exception.filter.ts       管理 API 统一错误体 {code,message,fieldErrors?,currentRevision?}
+  auth/                           凭据文件加载、scrypt、会话、限流、Origin/CSRF Guard、Cookie
+  settings/                       GET/PATCH /settings 与 GET /settings/history
+  tasks/                          GET /api/admin/tasks、GET /api/admin/tasks/runs、
+                                  POST /api/admin/tasks/:taskKey/run（202 + 进程内异步执行）
+  dto/task.dto.ts                 执行记录查询参数（page/limit/taskKey/status 白名单）
+src/task-runs/
+  task.registry.ts                三个可管理任务的注册表（键、展示名、staleAfterMinutes）；键不可改名
+  task-runs.service.ts            执行记录：抢占（先 reclaimStale 再 insert running）、收尾、分页查询
+  task-runs.module.ts             只依赖 DatabaseModule，供三个调度器与 AdminModule 导入
+src/database/schemas/task-run.schema.ts
+                                  task_runs：唯一 running 部分索引、TTL 30 天、任务/状态过滤
+src/database/repositories/task-run.repository.ts
+                                  insertRunning / finish / list / findLatestByTaskKeys / reclaimStale
+apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router；
+                                  页面：登录 / 运行时配置 / 变更记录 / 定时任务）
+```
+
+三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。`read`/`manage` 依赖 MongoDB（会话、覆盖、执行记录）；没有数据库的 npm 用户应保持 `off`，此时启动日志会提示、前端 503 文案也会说明需要 MongoDB。
+
+关键不变量：
+
+- **快照是每次请求的配置来源**。业务代码不要在构造函数里缓存可编辑配置；读取走 `RuntimeSettingsService.get()`（缓存/HTTP）或 `requireSnapshot()`（请求入口，未就绪返回 503）。Cron 回调在 `isReady()` 为 false 时跳过本轮。
+- 可编辑键只有 `settings.registry.ts` 里的 12 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`AI_MAX_RETRIES`。供应商密钥、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
+- 覆盖集按「键是否存在」判断：`false`、`0`、`[]`、与启动值相同的显式值都算覆盖；`reset` 才删除键。覆盖集没变化时不写库也不递增版本；恢复最后一个键仍保留文档并递增版本。
+- 版本语义：文档缺失 = 版本 0；首次修改 `insertOne` 写版本 1；之后 `findOneAndUpdate({revision: baseRevision})` 原子替换并 `$push` 审计（`$slice: -100`）；版本不匹配一律 `409` + `currentRevision`。
+- 配置读取失败**不清空**已有快照（断连时业务继续用最后一份）；首次成功前依赖快照的请求 503。文档 `schemaVersion` 不兼容时设置接口 503 且禁止写入。
+- 每日/新闻简报在**生成入口捕获一次参数快照**并显式传进候选抽取、模型调用与落库（新闻简报放进已有 `GenerationRun`），运行中途保存配置不影响本轮，记录里的模型与实际请求一致。
+- 凭据只从部署者选定的 `.env` 文件读取（`bootstrap({ envFile })`，CLI 传 `--config`）。启动失败只列字段名、不回显值。会话 Cookie `dha_admin_session`（HttpOnly、SameSite=Strict、Path=/api/admin，HTTPS 时 Secure），会话摘要存 Mongo，凭据版本标签用 HMAC 绑定账号+密码+会话密钥，换密码/换密钥后旧会话立即失效。
+- 写请求（含登录、退出）Origin 必须与 `ADMIN_ORIGIN` 完全一致，带请求体时必须是 JSON；登录后额外校验 `X-CSRF-Token`。登录限流 10 次/15 分钟/IP。
+- CORS 按路径分派：公开 API 用 `ALLOWED_DOMAIN`，`/api/admin` 不下发任何 CORS 头（仅同源）。`/admin` 静态资源只在 `manage` 模式挂载。
+- **定时任务执行记录与并发锁**：三个调度器的 Cron 与后台手动触发都走 `TaskRunsService.startRun()` → 执行 → `finishRun()`，记录写进 `task_runs`。`taskKey + status='running'` 的唯一部分索引是**全集群唯一锁**（Cron 与手动触发共用）：抢不到时 Cron 记 warn 跳过本轮，手动触发返回 `409`（`code: "task_running"`）。进程崩溃留下的 running 记录在读取任务概览（`getTasks`）或该任务下次 `startRun` 前按 `staleAfterMinutes`（热榜 15 / 每日简报 30 / 新闻简报 30）回收为 failed（读时回收是为了不让「执行中」永久禁用手动触发），`finishRun` 只更新仍为 running 的记录（迟到的收尾不会覆盖已回收记录）。执行记录写不进去（Mongo 不可用）时 Cron 跳过本轮，不在无记录的情况下执行任务。记录 TTL 30 天（按 `startedAt`），后台分页只覆盖这段时间。
+- **执行记录没有历史回填**：`task_runs` 从本功能上线后开始记录，上线前的 Cron 执行无法补记；热榜 Cron 还需 `SCHEDULER_AUTO_START=true`（默认 false）才会注册。任务概览返回 `nextRunAt`（用与调度器相同的 `cron` 库/时区计算，停用时为 null），记录列表支持 `trigger=cron|manual` 过滤——排查「为什么没有自动记录」时先看这两项。
+- **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。调度器启停仍是运维行为（`/api/scheduler/*`、`/api/briefs/scheduler/*`、`/api/news-briefs/scheduler/*`），后台只展示实时状态，不提供启停。
+
+环境变量：
+
+```bash
+ADMIN_MODE=off              # off | read | manage
+ADMIN_USERNAME=             # manage 必填，1–64 字符，仅从 .env 文件读取
+ADMIN_PASSWORD=             # manage 必填，16–128 字符，仅从 .env 文件读取
+ADMIN_ORIGIN=               # manage 必填，完整 Origin（非回环地址必须 https），如 https://ops.example.com
+ADMIN_SESSION_SECRET=       # manage 必填，≥32 随机字节的 Base64URL（43 字符起）
+```
+
+验证（构建后，建议用独立 Mongo 库与端口）：
+
+```bash
+ADMIN_MODE=manage pnpm run start:prod   # 需要 .env 里配好四个 ADMIN_ 值
+curl -i http://localhost:6689/api/admin/settings            # 401
+curl -i http://localhost:6689/admin/                        # 200 index.html
+curl -i http://localhost:6689/ready                         # checks.runtimeSettings
+# off 模式：/admin/ 与 /api/admin/* 都应是 404，/health 仍是 200
+
+# 定时任务中心（manage 模式，先登录拿 Cookie/CSRF；写法见 docs/development/admin-console.md）
+curl -i http://localhost:6689/api/admin/tasks                           # 未登录 401
+curl -i -b "$COOKIE" http://localhost:6689/api/admin/tasks/runs?taskKey=daily-brief
+curl -i -b "$COOKIE" -X POST -H "Origin: $ORIGIN" -H "X-CSRF-Token: $CSRF" \
+  http://localhost:6689/api/admin/tasks/no-such-task/run                # 404，不会触发任务
+# 409 验证用 hot-data-fetch 连点两次（只抓热榜、不消耗 AI）；不要用简报任务连点
 ```
 
 ## Hot List Sources
@@ -416,7 +496,9 @@ There are three scheduler areas:
 - `src/daily-brief/daily-brief.scheduler.ts`: AI daily brief generation.
 - `src/news-brief/news-brief.scheduler.ts`: generic news brief generation.
 
-All use `SchedulerRegistry` and cron jobs.
+All use `SchedulerRegistry` and cron jobs, and all three cron entries record runs through
+`TaskRunsService` (`src/task-runs/`) — see the Admin Console section for the lock/stale rules;
+do not add a second, per-scheduler run-history implementation.
 
 Avoid adding another `ScheduleModule.forRoot()` unless necessary. If refactoring scheduler modules, ensure cron registration still works at app startup.
 
@@ -446,14 +528,14 @@ If the feature changes an existing documented area, update the existing doc inst
 For source changes:
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
 ```
 
 For daily brief route verification, after building:
 
 ```bash
-PORT=6699 BRIEF_ENABLED=false npm run start:prod
+PORT=6699 BRIEF_ENABLED=false pnpm run start:prod
 curl http://localhost:6699/api/briefs/config
 curl http://localhost:6699/api/briefs/latest
 ```
@@ -461,12 +543,13 @@ curl http://localhost:6699/api/briefs/latest
 For CLI / npm packaging changes:
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
-npm test
-npm run test:cli
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
+pnpm test
+pnpm run test:cli
 node bin/daily-hot-api.js --help
-npm run pack:check
+pnpm run pack:check
+pnpm run test:package
 ```
 
 For manual CLI lifecycle checks, use an isolated state directory and port so the developer's own instance is not touched:
@@ -486,6 +569,16 @@ curl -X DELETE 'http://localhost:6699/api/briefs/history?beforeDate=1900-01-01'
 ```
 
 Expected result should include `deletedCount: 0`.
+
+## 依赖版本约束（改 package.json 前先看）
+
+在 workspace 里执行 `pnpm add` / 改依赖声明时，pnpm 会重解析整份 `pnpm-lock.yaml`，把 `^` 范围内的依赖升到最新（本项目实测一次 `pnpm add` 会带上几十个包的小版本升级）。因此：
+
+- 改依赖后必须跑 `pnpm run build`、`pnpm test`、`pnpm run test:e2e`、`pnpm run test:cli`、`pnpm run lint`、`pnpm run docs:build`、`npm pack --dry-run`，不要只看前端构建。
+- prettier 升级后格式规则可能变化，跑一次 `pnpm exec eslint --fix "src/**/*.ts" "test/**/*.ts"`（只改格式）。
+- `cron` 必须与 `@nestjs/schedule` 依赖的 cron 版本**完全一致**（当前两边都是 `4.4.0`，根包精确锁定）。不一致会装两份 `cron`，`CronJob` 类型来自不同包，`nest build` 报 TS2345。
+- `@nestjs-modules/ioredis` 固定 `2.0.2`：2.3.x 会引入 ESM-only 的 `@nestjs/terminus`，Jest（CJS + ts-jest）解析 `export` 失败。要升级需先给 Jest 配 `transformIgnorePatterns` 或等上游改 CJS。
+- `apps/admin-web` 使用 antd 6 + `@ant-design/icons`（React 19 兼容）。前端只允许 `import type` 引用 `src/admin/contracts.ts`；不要引入 react-router（hash 路由是自写的 `src/router.tsx`）。
 
 ## Editing Guidelines
 

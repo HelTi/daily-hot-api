@@ -1,0 +1,243 @@
+import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import {
+  TaskRun,
+  TaskRunDocument,
+  TaskRunStatus,
+  TaskRunTrigger,
+} from '../schemas/task-run.schema';
+
+export type { TaskRunStatus, TaskRunTrigger } from '../schemas/task-run.schema';
+
+/** 业务层使用的执行记录（不含 Mongo 的 `__v`）。 */
+export interface TaskRunRecord {
+  id: string;
+  taskKey: string;
+  trigger: TaskRunTrigger;
+  status: TaskRunStatus;
+  startedAt: Date;
+  finishedAt?: Date;
+  durationMs?: number;
+  actor?: string;
+  summary?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface StartTaskRunInput {
+  id: string;
+  taskKey: string;
+  trigger: TaskRunTrigger;
+  actor?: string;
+  startedAt: Date;
+}
+
+export interface FinishTaskRunInput {
+  status: 'success' | 'failed';
+  finishedAt: Date;
+  durationMs: number;
+  summary?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface ListTaskRunsInput {
+  page: number;
+  limit: number;
+  taskKey?: string;
+  status?: TaskRunStatus;
+  trigger?: TaskRunTrigger;
+}
+
+/**
+ * 并发触发同一任务时的冲突。
+ *
+ * 来源是 `taskKey + status='running'` 的唯一部分索引：Cron 与手动触发、
+ * 多实例部署共用同一把锁。调用方通常把它转成 409 或「跳过本轮」。
+ */
+export class TaskRunConflictError extends Error {
+  constructor() {
+    super('该任务已有执行中的记录');
+    this.name = 'TaskRunConflictError';
+  }
+}
+
+@Injectable()
+export class TaskRunRepository {
+  constructor(
+    @InjectModel(TaskRun.name)
+    private readonly taskRunModel: Model<TaskRunDocument>,
+  ) {}
+
+  /** 创建 running 记录；并发触发时抛 `TaskRunConflictError`。 */
+  async insertRunning(input: StartTaskRunInput): Promise<TaskRunRecord> {
+    try {
+      await this.taskRunModel.create({
+        _id: input.id,
+        taskKey: input.taskKey,
+        trigger: input.trigger,
+        status: 'running',
+        startedAt: input.startedAt,
+        actor: input.actor,
+      });
+    } catch (error) {
+      if (isDuplicateKeyError(error)) throw new TaskRunConflictError();
+      throw error;
+    }
+
+    return {
+      id: input.id,
+      taskKey: input.taskKey,
+      trigger: input.trigger,
+      status: 'running',
+      startedAt: input.startedAt,
+      actor: input.actor,
+    };
+  }
+
+  /**
+   * 结束一次执行。
+   *
+   * 只更新仍处于 running 的记录：被超时回收（或进程重启后重算）的记录不会被
+   * 迟到的回调覆盖成成功。未匹配返回 null。
+   */
+  async finish(
+    id: string,
+    input: FinishTaskRunInput,
+  ): Promise<TaskRunRecord | null> {
+    const doc = await this.taskRunModel
+      .findOneAndUpdate(
+        { _id: id, status: 'running' },
+        {
+          $set: {
+            status: input.status,
+            finishedAt: input.finishedAt,
+            durationMs: input.durationMs,
+            ...(input.summary !== undefined ? { summary: input.summary } : {}),
+            ...(input.error !== undefined ? { error: input.error } : {}),
+          },
+        },
+        { new: true },
+      )
+      .lean();
+
+    return doc ? toTaskRunRecord(doc) : null;
+  }
+
+  findById(id: string): Promise<TaskRunRecord | null> {
+    return this.taskRunModel
+      .findOne({ _id: id })
+      .lean()
+      .then((doc) => (doc ? toTaskRunRecord(doc) : null));
+  }
+
+  /** 后台分页列表：任务、状态过滤 + 时间倒序。 */
+  async list(
+    input: ListTaskRunsInput,
+  ): Promise<{ items: TaskRunRecord[]; total: number }> {
+    const filter: Record<string, unknown> = {};
+    if (input.taskKey) filter.taskKey = input.taskKey;
+    if (input.status) filter.status = input.status;
+    if (input.trigger) filter.trigger = input.trigger;
+
+    const skip = (input.page - 1) * input.limit;
+    const [docs, total] = await Promise.all([
+      this.taskRunModel
+        .find(filter)
+        .sort({ startedAt: -1 })
+        .skip(skip)
+        .limit(input.limit)
+        .lean(),
+      this.taskRunModel.countDocuments(filter),
+    ]);
+
+    return { items: docs.map(toTaskRunRecord), total };
+  }
+
+  /** 当前是否有执行中的记录（跨实例）。 */
+  findRunning(taskKey: string): Promise<TaskRunRecord | null> {
+    return this.taskRunModel
+      .findOne({ taskKey, status: 'running' })
+      .lean()
+      .then((doc) => (doc ? toTaskRunRecord(doc) : null));
+  }
+
+  /** 每个任务最近一条记录（含 running），用于任务卡片。 */
+  async findLatestByTaskKeys(
+    taskKeys: readonly string[],
+  ): Promise<Map<string, TaskRunRecord>> {
+    const entries = await Promise.all(
+      taskKeys.map(async (taskKey): Promise<[string, TaskRunRecord] | null> => {
+        const doc = await this.taskRunModel
+          .findOne({ taskKey })
+          .sort({ startedAt: -1 })
+          .lean();
+        return doc ? [taskKey, toTaskRunRecord(doc)] : null;
+      }),
+    );
+
+    return new Map(
+      entries.filter(
+        (entry): entry is [string, TaskRunRecord] => entry !== null,
+      ),
+    );
+  }
+
+  /**
+   * 回收卡在 running 的陈旧记录（进程崩溃、容器被 kill）。
+   *
+   * 返回被回收的条数；调用方随后可以重新抢占唯一索引。
+   */
+  async reclaimStale(
+    taskKey: string,
+    staleBefore: Date,
+    finishedAt: Date,
+  ): Promise<number> {
+    const result = await this.taskRunModel.updateMany(
+      { taskKey, status: 'running', startedAt: { $lt: staleBefore } },
+      {
+        $set: {
+          status: 'failed',
+          finishedAt,
+          error: '任务超时或进程中断，已自动标记为失败',
+        },
+      },
+    );
+    return result.modifiedCount ?? 0;
+  }
+}
+
+function toTaskRunRecord(
+  doc: Pick<
+    TaskRun,
+    | 'taskKey'
+    | 'trigger'
+    | 'status'
+    | 'startedAt'
+    | 'finishedAt'
+    | 'durationMs'
+    | 'actor'
+    | 'summary'
+    | 'error'
+  > & { _id: unknown },
+): TaskRunRecord {
+  return {
+    id: String(doc._id),
+    taskKey: doc.taskKey,
+    trigger: doc.trigger,
+    status: doc.status,
+    startedAt: doc.startedAt,
+    finishedAt: doc.finishedAt,
+    durationMs: doc.durationMs,
+    actor: doc.actor,
+    summary: doc.summary,
+    error: doc.error,
+  };
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: unknown }).code === 11000
+  );
+}

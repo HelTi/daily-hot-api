@@ -1,17 +1,18 @@
-# ---- Builder ----
-FROM node:24-alpine AS builder
-
+FROM node:24-alpine AS workspace
 WORKDIR /app
 
-COPY package*.json ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY apps/admin-web/package.json ./apps/admin-web/package.json
+RUN corepack enable pnpm
 
-RUN npm ci
-
+FROM workspace AS builder
+RUN pnpm install --frozen-lockfile
 COPY . .
+RUN pnpm run build
 
-RUN npm run build
+FROM workspace AS prod-deps
+RUN pnpm --filter @ttkit/daily-hot-api install --prod --frozen-lockfile
 
-# ---- Production ----
 FROM node:24-alpine AS production
 
 ENV NODE_ENV=production
@@ -22,9 +23,8 @@ RUN apk upgrade --no-cache && \
 
 WORKDIR /app
 
-COPY --chown=nestjs:nodejs package*.json ./
-
-RUN npm ci --omit=dev --no-audit && npm cache clean --force
+COPY --chown=nestjs:nodejs package.json ./
+COPY --from=prod-deps --chown=nestjs:nodejs /app/node_modules ./node_modules
 
 COPY --chown=nestjs:nodejs --from=builder /app/dist ./dist
 COPY --chown=nestjs:nodejs --from=builder /app/healthcheck.js .

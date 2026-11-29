@@ -1,8 +1,12 @@
+import OpenAI from 'openai';
 import {
   AiAnalysisClient,
   ANALYSIS_PARSE_ATTEMPTS,
 } from './ai-analysis.client';
 import { BriefAnalysis } from '../interfaces/daily-brief.interface';
+
+/** jest.mock 后的 OpenAI 构造函数，用来断言实例化参数。 */
+const OpenAIConstructor = OpenAI as unknown as jest.Mock;
 
 const mockCreate = jest.fn();
 jest.mock('openai', () => ({
@@ -97,7 +101,10 @@ describe('AiAnalysisClient parseAnalysis', () => {
 });
 
 describe('AiAnalysisClient DeepSeek JSON request', () => {
+  const options = { model: 'test-model', maxRetries: 0 };
+
   beforeEach(() => {
+    OpenAIConstructor.mockClear();
     mockCreate.mockReset().mockResolvedValue({
       choices: [
         {
@@ -120,16 +127,17 @@ describe('AiAnalysisClient DeepSeek JSON request', () => {
       openaiApiKey: 'sk-test',
       openaiBaseUrl: baseUrl,
       aiTimeoutMs: 1000,
-      aiMaxRetries: 0,
-      aiModel: 'test-model',
     } as never);
 
-    await client.analyzeDailyBrief({
-      briefDate: '2026-10-24',
-      sources: ['cls'],
-      items: [],
-      searchEvidence: [],
-    });
+    await client.analyzeDailyBrief(
+      {
+        briefDate: '2026-10-24',
+        sources: ['cls'],
+        items: [],
+        searchEvidence: [],
+      },
+      options,
+    );
 
     const request = mockCreate.mock.calls[0][0] as {
       thinking?: { type: string };
@@ -142,6 +150,35 @@ describe('AiAnalysisClient DeepSeek JSON request', () => {
     );
     expect(request.max_tokens).toBe(isDeepseek ? 16384 : undefined);
   });
+
+  it('takes the model and SDK retry count from the call options', async () => {
+    const client = new AiAnalysisClient({
+      openaiApiKey: 'sk-test',
+      openaiBaseUrl: 'https://api.deepseek.com',
+      aiTimeoutMs: 1000,
+      // 配置上的旧值不能被读：调用方传入的第二参数才算数。
+      aiModel: 'config-model',
+      aiMaxRetries: 9,
+    } as never);
+
+    await client.analyzeDailyBrief(
+      {
+        briefDate: '2026-10-24',
+        sources: ['cls'],
+        items: [],
+        searchEvidence: [],
+      },
+      { model: 'option-model', maxRetries: 3 },
+    );
+
+    expect((mockCreate.mock.calls[0][0] as { model: string }).model).toBe(
+      'option-model',
+    );
+    expect(OpenAIConstructor).toHaveBeenCalledWith(
+      expect.objectContaining({ maxRetries: 3 }),
+    );
+    expect(OpenAIConstructor.mock.calls[0][0].maxRetries).toBe(3);
+  });
 });
 
 describe('AiAnalysisClient content-level retries', () => {
@@ -149,8 +186,6 @@ describe('AiAnalysisClient content-level retries', () => {
     openaiApiKey: 'sk-test',
     openaiBaseUrl: 'https://api.deepseek.com',
     aiTimeoutMs: 1000,
-    aiMaxRetries: 0,
-    aiModel: 'test-model',
   };
 
   const input = {
@@ -159,6 +194,7 @@ describe('AiAnalysisClient content-level retries', () => {
     items: [],
     searchEvidence: [],
   };
+  const options = { model: 'test-model', maxRetries: 0 };
 
   const validContent = JSON.stringify({
     summary: '结论',
@@ -176,6 +212,7 @@ describe('AiAnalysisClient content-level retries', () => {
   });
 
   beforeEach(() => {
+    OpenAIConstructor.mockClear();
     mockCreate.mockReset();
   });
 
@@ -185,7 +222,7 @@ describe('AiAnalysisClient content-level retries', () => {
       .mockResolvedValueOnce(respond(validContent));
 
     const client = new AiAnalysisClient(config as never);
-    const result = await client.analyzeDailyBrief(input);
+    const result = await client.analyzeDailyBrief(input, options);
 
     expect(result.summary).toBe('结论');
     expect(mockCreate).toHaveBeenCalledTimes(2);
@@ -199,7 +236,7 @@ describe('AiAnalysisClient content-level retries', () => {
       .mockResolvedValueOnce(respond(validContent));
 
     const client = new AiAnalysisClient(config as never);
-    const result = await client.analyzeDailyBrief(input);
+    const result = await client.analyzeDailyBrief(input, options);
 
     expect(result.summary).toBe('结论');
     expect(mockCreate).toHaveBeenCalledTimes(2);
@@ -211,7 +248,7 @@ describe('AiAnalysisClient content-level retries', () => {
       .mockResolvedValueOnce(respond(validContent));
 
     const client = new AiAnalysisClient(config as never);
-    const result = await client.analyzeDailyBrief(input);
+    const result = await client.analyzeDailyBrief(input, options);
 
     expect(result.summary).toBe('结论');
     expect(mockCreate).toHaveBeenCalledTimes(2);
@@ -221,7 +258,7 @@ describe('AiAnalysisClient content-level retries', () => {
     mockCreate.mockResolvedValueOnce(respond(repairableContent));
 
     const client = new AiAnalysisClient(config as never);
-    const result = await client.analyzeDailyBrief(input);
+    const result = await client.analyzeDailyBrief(input, options);
 
     expect(result.topics).toHaveLength(1);
     expect(mockCreate).toHaveBeenCalledTimes(1);
@@ -232,7 +269,7 @@ describe('AiAnalysisClient content-level retries', () => {
 
     const client = new AiAnalysisClient(config as never);
 
-    await expect(client.analyzeDailyBrief(input)).rejects.toThrow(
+    await expect(client.analyzeDailyBrief(input, options)).rejects.toThrow(
       /invalid JSON/,
     );
     expect(mockCreate).toHaveBeenCalledTimes(ANALYSIS_PARSE_ATTEMPTS);
@@ -243,7 +280,7 @@ describe('AiAnalysisClient content-level retries', () => {
 
     const client = new AiAnalysisClient(config as never);
 
-    await expect(client.analyzeDailyBrief(input)).rejects.toThrow(
+    await expect(client.analyzeDailyBrief(input, options)).rejects.toThrow(
       /connection reset/,
     );
     expect(mockCreate).toHaveBeenCalledTimes(1);

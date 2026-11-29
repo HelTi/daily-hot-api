@@ -22,11 +22,11 @@ log "开始部署..."
 
 # 安装依赖
 log "正在安装依赖..."
-npm ci || handle_error "npm ci 失败"
+pnpm install --frozen-lockfile --prod=false || handle_error "pnpm 安装工作区依赖失败"
 
 # 构建项目
 log "正在构建项目..."
-npm run build || handle_error "构建失败"
+pnpm run build || handle_error "构建失败"
 
 # ecosystem.config.cjs 带 NODE_ENV=production，此时 MONGODB_URI 必填。
 # 缺失时应用会在启动阶段反复崩溃，pm2 重试到上限后置为 errored，

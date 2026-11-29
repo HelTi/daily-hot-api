@@ -90,8 +90,8 @@ export class ExampleSource implements HotListSource {
 ## 5. 验证
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
 npx jest --runInBand src/host-lists/sources/index.spec.ts
 ```
 

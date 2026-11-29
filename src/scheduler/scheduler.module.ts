@@ -6,6 +6,8 @@ import { FetchHotDataTask } from './tasks/fetch-hot-data.task';
 import { DatabaseModule } from '../database/database.module';
 import { HotListsModule } from '../host-lists/hot-lists.module';
 import { CacheModule } from '../cache/cache.module';
+import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
+import { TaskRunsModule } from '../task-runs/task-runs.module';
 
 @Module({
   imports: [
@@ -13,6 +15,10 @@ import { CacheModule } from '../cache/cache.module';
     DatabaseModule,
     HotListsModule,
     CacheModule,
+    // 调度器在快照未就绪时跳过 Cron、手动触发返回 503
+    RuntimeSettingsModule,
+    // Cron 执行记录（与任务中心共用）
+    TaskRunsModule,
   ],
   controllers: [SchedulerController],
   providers: [SchedulerService, FetchHotDataTask],

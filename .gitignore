@@ -1,6 +1,6 @@
 # compiled output
 /dist
-/node_modules
+node_modules/
 /build
 
 # npm pack artifacts
@@ -49,7 +49,7 @@ lerna-debug.log*
 .env.production.local
 .env.local
 
-pnpm-lock.yaml
+/apps/admin-web/dist/
 
 # temp directory
 .temp

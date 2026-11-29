@@ -1,8 +1,10 @@
 # 依赖目录
-node_modules
+**/node_modules
 npm-debug.log*
 
 # 构建输出
+**/dist
+docs/.vitepress/cache
 build
 data
 

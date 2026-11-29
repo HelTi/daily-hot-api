@@ -1,0 +1,72 @@
+/*
+ * 只保留 antd 覆盖不到的布局微调。
+ * 组件外观、间距、配色优先走 ConfigProvider token 与 antd 的 Space/Card/Divider。
+ */
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #f5f7fa;
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* 登录页需要全屏居中；应用内页面由 Layout 负责布局 */
+.login-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 18% 18%, #eef4ff 0, transparent 45%),
+    radial-gradient(circle at 82% 0%, #f0f7ff 0, transparent 42%),
+    #f5f7fa;
+}
+
+/* Sider 内部：Logo / 菜单 / 底部用户区三段式，只让菜单区滚动 */
+.sider-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.sider-menu {
+  flex: 1;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-top: 8px;
+}
+
+/* 侧边栏底部的 GitHub 入口；折叠时只显示图标并居中 */
+.sider-github-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1;
+  text-decoration: none;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.sider-github-link:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #1e293b;
+}
+
+.sider-github-link.is-collapsed {
+  justify-content: center;
+}

@@ -1,6 +1,22 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
 import { SearchProviderName } from './interfaces/search-provider.interface';
+
+/**
+ * 一次生成运行期间使用的只读参数快照。
+ *
+ * 生成中途管理员保存配置不能改变正在跑的这次：候选条数、主题上限和模型
+ * 都在入口读一次，随后显式传进候选抽取、模型调用与结果落库，保证同一次
+ * 运行里「记录的模型」与「实际请求的模型」一致。
+ */
+export interface DailyBriefRuntimeParams {
+  sources: string[];
+  topItemsPerSource: number;
+  maxTopics: number;
+  aiModel: string;
+  aiMaxRetries: number;
+}
 
 /**
  * 每日简报模块读取配置的统一入口。
@@ -13,7 +29,31 @@ import { SearchProviderName } from './interfaces/search-provider.interface';
  */
 @Injectable()
 export class DailyBriefConfigService {
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly runtimeSettings: RuntimeSettingsService,
+  ) {}
+
+  /**
+   * 捕获本次生成使用的运行时参数。
+   *
+   * 快照未就绪（读写模式首次向主库读取成功之前）时 `get()` 会抛 503，
+   * 这就是任务入口的「配置未就绪则不开始」检查。
+   */
+  captureRuntimeParams(): DailyBriefRuntimeParams {
+    return {
+      sources: [...this.runtimeSettings.get('BRIEF_SOURCES')],
+      topItemsPerSource: this.runtimeSettings.get('BRIEF_TOP_ITEMS_PER_SOURCE'),
+      maxTopics: this.runtimeSettings.get('BRIEF_MAX_TOPICS'),
+      aiModel: this.runtimeSettings.get('AI_MODEL'),
+      aiMaxRetries: this.runtimeSettings.get('AI_MAX_RETRIES'),
+    };
+  }
+
+  /** 调度器在任务入口用：未就绪时跳过本次，而不是在未知配置下开跑。 */
+  isRuntimeReady(): boolean {
+    return this.runtimeSettings.isReady();
+  }
 
   get enabled(): boolean {
     return this.configService.getOrThrow<boolean>('BRIEF_ENABLED');
@@ -27,13 +67,9 @@ export class DailyBriefConfigService {
     return this.configService.getOrThrow<string>('BRIEF_TIMEZONE');
   }
 
-  /** 逗号分隔的源名称，已去空白并过滤空项。 */
+  /** 生效的来源列表：启动值是逗号串，后台覆盖是数组，边界统一成数组。 */
   get sources(): string[] {
-    return this.configService
-      .getOrThrow<string>('BRIEF_SOURCES')
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
+    return this.runtimeSettings.get('BRIEF_SOURCES');
   }
 
   get lookbackHours(): number {
@@ -41,11 +77,11 @@ export class DailyBriefConfigService {
   }
 
   get topItemsPerSource(): number {
-    return this.configService.getOrThrow<number>('BRIEF_TOP_ITEMS_PER_SOURCE');
+    return this.runtimeSettings.get('BRIEF_TOP_ITEMS_PER_SOURCE');
   }
 
   get maxTopics(): number {
-    return this.configService.getOrThrow<number>('BRIEF_MAX_TOPICS');
+    return this.runtimeSettings.get('BRIEF_MAX_TOPICS');
   }
 
   get stockRankingCacheTtl(): number {
@@ -78,7 +114,7 @@ export class DailyBriefConfigService {
   }
 
   get aiModel(): string {
-    return this.configService.getOrThrow<string>('AI_MODEL');
+    return this.runtimeSettings.get('AI_MODEL');
   }
 
   get aiTimeoutMs(): number {
@@ -86,7 +122,7 @@ export class DailyBriefConfigService {
   }
 
   get aiMaxRetries(): number {
-    return this.configService.getOrThrow<number>('AI_MAX_RETRIES');
+    return this.runtimeSettings.get('AI_MAX_RETRIES');
   }
 
   get openaiApiKey(): string {

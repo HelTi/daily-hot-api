@@ -71,7 +71,7 @@ export class HotListsService implements OnModuleInit {
       instance !== null &&
       typeof instance === 'object' &&
       'getList' in instance &&
-      typeof (instance as { getList: unknown }).getList === 'function'
+      typeof instance.getList === 'function'
     );
   }
 

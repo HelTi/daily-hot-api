@@ -16,7 +16,10 @@ import {
 import { StockRankingQueryDto } from './dto/stock-ranking-query.dto';
 import { mapWithConcurrency } from './utils/concurrency';
 import { endOfBriefDate, formatBriefDate } from './utils/brief-date';
-import { DailyBriefConfigService } from './daily-brief.config';
+import {
+  DailyBriefConfigService,
+  DailyBriefRuntimeParams,
+} from './daily-brief.config';
 import { createHash, randomUUID } from 'crypto';
 import { SearchOutcome } from './interfaces/search-provider.interface';
 
@@ -52,9 +55,11 @@ export class DailyBriefService {
   ) {}
 
   async generateBrief(options: GenerateBriefOptions = {}) {
+    // 入口捕获只读快照：未就绪时 get() 抛 503，早于认领生成记录与任何上游请求。
+    const runtime = this.config.captureRuntimeParams();
     const period = options.period || 'daily';
     const briefDate = options.date || this.formatDate(new Date());
-    const sources = this.resolveSources(options.sources);
+    const sources = this.resolveSources(options.sources, runtime.sources);
     const inputWindow = this.resolveInputWindow(
       briefDate,
       this.config.lookbackHours,
@@ -75,7 +80,7 @@ export class DailyBriefService {
       period,
       sources,
       inputWindow,
-      model: this.aiAnalysisClient.getModel(),
+      model: runtime.aiModel,
       generationId,
       staleBefore: new Date(Date.now() - timeoutMs),
     });
@@ -106,6 +111,7 @@ export class DailyBriefService {
           generationId,
           sources,
           inputWindow,
+          runtime,
         ),
         new Promise<never>((_, reject) => {
           timeout = setTimeout(
@@ -142,23 +148,26 @@ export class DailyBriefService {
     generationId: string,
     sources: string[],
     inputWindow: { start: Date; end: Date; lookbackHours: number },
+    runtime: DailyBriefRuntimeParams,
   ) {
-    const fetchedItems = await this.fetchLatestSourceItems(sources);
+    const fetchedItems = await this.fetchLatestSourceItems(sources, runtime);
     const historyItems = await this.loadHistoryItems(
       sources,
       inputWindow.start.getTime(),
       inputWindow.end.getTime(),
+      runtime,
     );
     const inputItems = this.mergeAndLimitItems(
       [...fetchedItems, ...historyItems],
       sources.length,
+      runtime,
     );
 
     if (inputItems.length === 0) {
       throw new Error('No hot items available for brief generation');
     }
 
-    const searchEvidence = await this.buildSearchEvidence(inputItems);
+    const searchEvidence = await this.buildSearchEvidence(inputItems, runtime);
     const searchProvidersUsed = [
       ...new Set(
         searchEvidence
@@ -167,12 +176,15 @@ export class DailyBriefService {
           .filter((provider) => provider !== null),
       ),
     ];
-    const analysis = await this.aiAnalysisClient.analyzeDailyBrief({
-      briefDate,
-      sources,
-      items: inputItems,
-      searchEvidence,
-    });
+    const analysis = await this.aiAnalysisClient.analyzeDailyBrief(
+      {
+        briefDate,
+        sources,
+        items: inputItems,
+        searchEvidence,
+      },
+      { model: runtime.aiModel, maxRetries: runtime.aiMaxRetries },
+    );
 
     const brief = await this.dailyBriefRepository.markSuccess(
       briefDate,
@@ -183,7 +195,7 @@ export class DailyBriefService {
         markdown: analysis.markdown || this.buildFallbackMarkdown(analysis),
         rawInputItems: inputItems as unknown as Record<string, unknown>[],
         searchEvidence: searchEvidence as unknown as Record<string, unknown>[],
-        model: this.aiAnalysisClient.getModel(),
+        model: runtime.aiModel,
         tavilyUsed: searchProvidersUsed.includes('tavily'),
         searchProvidersUsed,
         sources,
@@ -328,7 +340,7 @@ export class DailyBriefService {
       topItemsPerSource: this.config.topItemsPerSource,
       maxTopics: this.config.maxTopics,
       stockRankingCacheTtl: this.config.stockRankingCacheTtl,
-      model: this.aiAnalysisClient.getModel(),
+      model: this.config.aiModel,
       tavilyConfigured: this.config.tavilyConfigured,
       deepseekSearchConfigured: this.config.deepseekSearchConfigured,
       searchProviders: this.config.searchProviders,
@@ -353,8 +365,9 @@ export class DailyBriefService {
 
   private async fetchLatestSourceItems(
     sources: string[],
+    runtime: DailyBriefRuntimeParams,
   ): Promise<BriefInputItem[]> {
-    const topItemsPerSource = this.config.topItemsPerSource;
+    const topItemsPerSource = runtime.topItemsPerSource;
 
     const results = await mapWithConcurrency(
       sources,
@@ -399,8 +412,9 @@ export class DailyBriefService {
     sources: string[],
     startTime: number,
     endTime: number,
+    runtime: DailyBriefRuntimeParams,
   ): Promise<BriefInputItem[]> {
-    const topItemsPerSource = this.config.topItemsPerSource;
+    const topItemsPerSource = runtime.topItemsPerSource;
     const results = await Promise.all(
       sources.map(async (source) => {
         // limit 下推到 Mongo：否则回看窗口会把该来源窗口内的全部文档读进内存
@@ -431,7 +445,11 @@ export class DailyBriefService {
     return results.flat();
   }
 
-  private mergeAndLimitItems(items: BriefInputItem[], sourceCount: number) {
+  private mergeAndLimitItems(
+    items: BriefInputItem[],
+    sourceCount: number,
+    runtime: DailyBriefRuntimeParams,
+  ) {
     const seen = new Set<string>();
     const bySource = new Map<string, BriefInputItem[]>();
 
@@ -459,19 +477,20 @@ export class DailyBriefService {
 
     // 每个来源先取自身前 N 条，再按轮次交错，防止一个来源占满提示词。
     const result: BriefInputItem[] = [];
-    for (let rank = 0; rank < this.config.topItemsPerSource; rank++) {
+    for (let rank = 0; rank < runtime.topItemsPerSource; rank++) {
       for (const sourceItems of bySource.values()) {
         if (sourceItems[rank]) result.push(sourceItems[rank]);
       }
     }
     return result.slice(
       0,
-      Math.max(1, sourceCount) * this.config.topItemsPerSource,
+      Math.max(1, sourceCount) * runtime.topItemsPerSource,
     );
   }
 
   private async buildSearchEvidence(
     items: BriefInputItem[],
+    runtime: DailyBriefRuntimeParams,
   ): Promise<BriefSearchEvidence[]> {
     const seenTitles = new Set<string>();
     const candidates = items
@@ -483,7 +502,7 @@ export class DailyBriefService {
         seenTitles.add(title);
         return true;
       })
-      .slice(0, Math.min(this.config.maxTopics, PROMPT_BUDGET.maxTopics));
+      .slice(0, Math.min(runtime.maxTopics, PROMPT_BUDGET.maxTopics));
 
     return mapWithConcurrency(
       candidates,
@@ -514,9 +533,11 @@ export class DailyBriefService {
     );
   }
 
-  private resolveSources(sources?: string[]) {
+  private resolveSources(sources?: string[], fallback?: string[]) {
     const configuredSources =
-      sources && sources.length > 0 ? sources : this.config.sources;
+      sources && sources.length > 0
+        ? sources
+        : (fallback ?? this.config.sources);
 
     return configuredSources.filter(Boolean);
   }

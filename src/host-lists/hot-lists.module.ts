@@ -7,6 +7,7 @@ import { HOT_LIST_SOURCES } from './sources';
 import { HttpClientModule } from '../http/http.module';
 import { TokenModule } from '../token/token.module';
 import { RssModule } from '../rss/rss.module';
+import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 
 @Module({
   imports: [
@@ -20,6 +21,8 @@ import { RssModule } from '../rss/rss.module';
     TokenModule,
     // 用于RSS生成
     RssModule,
+    // 热榜控制器从运行时配置快照读取禁止强刷来源与 RSS 默认值
+    RuntimeSettingsModule,
   ],
   controllers: [HotListsController],
   providers: [HotListsService, ...HOT_LIST_SOURCES],

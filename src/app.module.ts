@@ -11,6 +11,9 @@ import { HotListsModule } from './host-lists/hot-lists.module';
 import { HistoryModule } from './history/history.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { TokenModule } from './token/token.module';
+import { AdminModule } from './admin/admin.module';
+import { RuntimeSettingsModule } from './runtime-settings/runtime-settings.module';
+import { RuntimeSettingsBootstrap } from './runtime-settings/runtime-settings.bootstrap';
 
 @Module({
   imports: [
@@ -23,9 +26,13 @@ import { TokenModule } from './token/token.module';
     NewsBriefModule,
     SchedulerModule,
     TokenModule,
+    RuntimeSettingsModule,
+    AdminModule,
   ],
   controllers: [AppController],
-  providers: [AppService, LoggerMiddleware],
+  // RuntimeSettingsBootstrap 必须在来源发现完成后初始化运行时配置，
+  // 因此放在应用层：它需要 HotListsService 的完整来源表。
+  providers: [AppService, LoggerMiddleware, RuntimeSettingsBootstrap],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

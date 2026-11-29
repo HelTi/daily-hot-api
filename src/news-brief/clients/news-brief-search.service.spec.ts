@@ -106,10 +106,7 @@ describe('NewsBriefSearchService', () => {
     });
 
     it('skips unknown provider names instead of crashing', async () => {
-      config.searchProviders = [
-        'bing',
-        'tavily',
-      ] as unknown as typeof config.searchProviders;
+      config.searchProviders = ['bing', 'tavily'];
       tavily.search.mockResolvedValue(results);
 
       await expect(service.search('query')).resolves.toEqual({

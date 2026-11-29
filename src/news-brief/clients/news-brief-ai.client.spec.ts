@@ -1,3 +1,4 @@
+import OpenAI from 'openai';
 import {
   NewsBriefAiClient,
   P1_CONTENT_MAX_CHARS,
@@ -21,6 +22,9 @@ jest.mock('openai', () => ({
     },
   })),
 }));
+
+/** jest.mock 后的 OpenAI 构造函数，用来断言实例化参数。 */
+const OpenAIConstructor = OpenAI as unknown as jest.Mock;
 
 const techProfile = getNewsCategoryProfile('tech') as NewsCategoryProfile;
 
@@ -69,8 +73,6 @@ const buildClient = (overrides: Record<string, unknown> = {}) =>
     openaiApiKey: 'sk-test',
     openaiBaseUrl: 'https://api.deepseek.com',
     aiTimeoutMs: 1000,
-    aiMaxRetries: 0,
-    aiModel: 'test-model',
     ...overrides,
   } as never);
 
@@ -322,20 +324,27 @@ describe('NewsBriefAiClient OpenAI request', () => {
     ],
   });
 
+  // 模型与重试次数由调用方传入，构造器上的旧配置不参与。
+  const analysisOptions = { model: 'test-model', maxRetries: 0 };
+
   const analyze = (
     client: NewsBriefAiClient,
     items = [candidate('ref-a')],
     extra: Record<string, unknown> = {},
   ) =>
-    client.analyzeNewsBrief({
-      category: techProfile,
-      briefDate: '2026-11-08',
-      items,
-      outputItemCount: 8,
-      ...extra,
-    });
+    client.analyzeNewsBrief(
+      {
+        category: techProfile,
+        briefDate: '2026-11-08',
+        items,
+        outputItemCount: 8,
+        ...extra,
+      },
+      analysisOptions,
+    );
 
   beforeEach(() => {
+    OpenAIConstructor.mockClear();
     mockCreate.mockReset().mockResolvedValue({
       choices: [{ message: { content: aiResponse } }],
     });
@@ -356,6 +365,18 @@ describe('NewsBriefAiClient OpenAI request', () => {
     expect(request.response_format).toEqual({ type: 'json_object' });
     expect(request.thinking).toEqual({ type: 'disabled' });
     expect(request.max_tokens).toBe(8192);
+  });
+
+  it('takes the model and SDK retry count from the call options', async () => {
+    await analyze(
+      buildClient({ aiModel: 'config-model', aiMaxRetries: 9 }),
+      undefined,
+      undefined,
+    );
+    // analyze 固定传 test-model / 0，构造器上的 config-model / 9 不能被读。
+    const request = mockCreate.mock.calls[0][0] as { model: string };
+    expect(request.model).toBe('test-model');
+    expect(OpenAIConstructor.mock.calls[0][0].maxRetries).toBe(0);
   });
 
   it('omits DeepSeek-only flags for other OpenAI-compatible endpoints', async () => {

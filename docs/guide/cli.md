@@ -64,6 +64,22 @@ daily-hot-api --config /etc/daily-hot-api/prod.env
 `--env-file` 是 Node.js 自身的命令行参数。Node 会抢先解析它，文件不存在时直接以退出码 9 失败，CLI 来不及给出友好提示。请统一使用 `--config`。
 :::
 
+### 管理模式：`--config` 同时决定管理员凭据来源
+
+`ADMIN_MODE` 本身也**只从 CLI 实际选中的配置文件读取**（文件缺省或留空即 `off`，父进程导出的同名变量不生效）；`ADMIN_MODE=manage` 时，管理员账号和密码**只从 CLI 实际选中的配置文件里读取**（即上面 1–4 的解析结果，由服务端 `bootstrap({ envFile })` 直接解析该文件），进程环境变量里的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 不生效。因此用 systemd、PM2 或容器包装 CLI 时，要把 `--config`（或 `DAILY_HOT_API_ENV_FILE`）显式指向含凭据的那份文件：
+
+```bash
+daily-hot-api start -d --config /etc/daily-hot-api/prod.env
+```
+
+- 没传 `--config` 时，CLI 会按顺序回退到 `DAILY_HOT_API_ENV_FILE`、当前工作目录 `.env`、状态目录 `.env`，**实际选中的那份文件**就是凭据来源。
+- `restart` 默认沿用上次记录的配置文件；换文件请显式传 `--config`。
+- 直接 `node dist/main.js` 启动（不走 CLI）时没有 CLI 上下文，凭据加载器回退到工作目录的 `.env`。
+- `ADMIN_MODE=read` 只读取后台覆盖、不开放管理入口，不需要管理员凭据；`off`/`read` 下 `ADMIN_ORIGIN`、`ADMIN_SESSION_SECRET` 也可以留空。
+- 修改账号、密码或会话密钥后要重启所有管理实例。配置文件缺失或字段非法时，`manage` 会在监听端口前启动失败（错误只列字段名）。
+
+完整的后台开发、部署、验证与回退说明见[管理后台与运行时配置](../development/admin-console.md)。
+
 ## 启动服务
 
 ### 前台启动
@@ -276,14 +292,15 @@ CLI 管理的是自己启动的进程（通过状态目录里的 PID），不会
 
 ## 发布到 npm（维护者）
 
-当前已经以 `0.1.5` 发布。发布新版本前先更新版本号，并合并到 `main`：
+当前已发布 `0.1.5`；本次准备发布 `0.2.0`（新增可选管理后台）。发布新版本前先更新版本号，并合并到 `main`：
 
 ```bash
-npm version patch|minor|major --no-git-tag-version
+npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 major
 ```
 
 最近几个版本的变更：
 
+- `0.2.0`（待发布）：新增可选管理后台 `/admin/`——运行时配置覆盖（12 个键）、变更记录、定时任务中心（分页执行记录、手动触发、下次自动执行时间）；新增 `ADMIN_MODE` / `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_ORIGIN` / `ADMIN_SESSION_SECRET` 环境变量与 `task_runs` 执行记录（TTL 30 天）。管理后台依赖 MongoDB，没有数据库时保持 `ADMIN_MODE=off`；npm 包因前端静态资源增大到约 675 kB。
 - `0.1.5`：每日简报的 AI 响应出现坏 JSON（例如 `highlights` 之后提前闭合根对象）时自动修复并重试，最多请求 3 次，避免当天简报因单次坏响应直接失败。
 - `0.1.4`：新增通用新闻简报（`/api/news-briefs`，财经/综合/科技/体育四个板块，独立 collection 与调度器）。
 - `0.1.3`：新增 `HOST` / `--host` 监听地址、`logs --clear` 与后台日志轮转，收紧 `stop` 的 PID 校验（只认状态文件记录的入口与包内 `bin`/`dist` 路径），`/health` 判定增加响应体形状校验，`restart` 在旧实例停止失败时中止。
@@ -309,11 +326,11 @@ npm version patch|minor|major --no-git-tag-version
 1. 在 GitHub 创建 Release（发布 tag，例如 `v0.1.3`），触发 `Publish to npm` workflow；
 2. 在 GitHub Actions 页面手动运行 `Publish to npm`（`workflow_dispatch`）。
 
-workflow 依次执行 `npm ci` → `npm run build` → `npm test` → `npm publish --access public`。发布前请确认 `main` 上 `package.json` 的版本已更新，且与 Release tag 对应。
+workflow 用 `pnpm install --frozen-lockfile` 安装工作区依赖，构建并运行单元测试。`pnpm run test:package` 会用 npm 实际安装候选压缩包，验证 CLI 生命周期及 Skill 的启动、列出来源、停止。验证成功后，工作流通过 OIDC 执行 `npm publish <已验证的压缩包> --access public`。发布前请确认 `main` 上 `package.json` 的版本已更新，且与 Release tag 对应。
 
 ### 备选：本地 token 发布
 
-1. 本地验证：先 `npm run build`，再 `npm run pack:check`（`pack:check` 只打包现有 `dist`，不会自动构建），确认 tarball 只包含 `bin/`、`dist/`、`views/`、`.env.example` 和自动附带的 `package.json` / `README.md` / `LICENSE`，不包含 `.env`、`docs/.vitepress` 缓存或测试文件。
+1. 本地验证：先 `pnpm run build`，再 `pnpm run pack:check`（`pack:check` 只打包现有 `dist`，不会自动构建），确认 tarball 只包含 `bin/`、`dist/`、`views/`、`.env.example` 和自动附带的 `package.json` / `README.md` / `LICENSE`，不包含 `.env`、`docs/.vitepress` 缓存或测试文件。
 2. 登录并发布：
 
 ```bash
@@ -321,7 +338,7 @@ npm login
 npm publish --access public
 ```
 
-`prepublishOnly` 会自动执行 `npm run build`；`publishConfig.access` 为 `public`，`publishConfig.registry` 指向 `https://registry.npmjs.org/`，因此即使本机 registry 配置为镜像（例如 npmmirror），`npm publish` 也会发布到 npmjs。配置 Trusted Publisher 后仍然可以用 token 手动发布。
+`prepublishOnly` 会自动执行 `pnpm run build`；`publishConfig.access` 为 `public`，`publishConfig.registry` 指向 `https://registry.npmjs.org/`，因此即使本机 registry 配置为镜像（例如 npmmirror），`npm publish` 也会发布到 npmjs。配置 Trusted Publisher 后仍然可以用 token 手动发布。
 
 ::: tip 为什么用 @ttkit scope
 非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似，npm 不允许注册；因此使用 `@ttkit/daily-hot-api`，而终端命令保持 `daily-hot-api`。如果 npm 将新版本放入 staged 队列，需要维护者在 npmjs.com 的 **Staged Packages** 页面用 2FA 审批后版本才会真正可安装。
@@ -357,7 +374,7 @@ npm view @ttkit/daily-hot-api version --registry=https://registry.npmjs.org/
 
 如果上一个版本在文档里留了「某个特性要 CLI >= X 才生效」这类过渡说明，pin 升上去之后一并删掉（`SKILL.md`、`references/api.md`、`docs/guide/agent-skill.md`、`AGENTS.md`）。
 
-最后跑一遍 `npm run test:skill` 和 `node evals/daily-hot-api/run-trigger-eval.mjs --dry-run`。
+最后跑一遍 `pnpm run test:skill` 和 `node evals/daily-hot-api/run-trigger-eval.mjs --dry-run`。
 
 ## 故障排查
 
@@ -365,6 +382,11 @@ npm view @ttkit/daily-hot-api version --registry=https://registry.npmjs.org/
 | --- | --- |
 | `端口 X 已被其他进程占用` | 换 `--port`，或先执行 `daily-hot-api stop` / 找到占用进程 |
 | 启动失败并提示配置校验失败 | 检查 `.env` 或 `--config` 文件；`NODE_ENV=production` 时必须设置 `MONGODB_URI` |
+| 管理后台启动失败，提示无法读取凭据文件或凭据无效 | `manage` 模式只从 `--config`（或回退选中的那份）`.env` 读取 `ADMIN_USERNAME` / `ADMIN_PASSWORD`；检查路径是否正确、进程用户是否可读、字段长度是否满足 1–64 / 16–128 |
+| 管理 API `/api/admin/*` 返回 404 | 当前实例的 `ADMIN_MODE` 不是 `manage`（`off` / `read` 不挂载管理入口），改 `.env` 并重启 |
+| 登录或保存返回 403 | `ADMIN_ORIGIN` 与浏览器地址栏不一致，或写请求缺少 `Origin` / `X-CSRF-Token` |
+| 登录返回 429 | 同一来源地址在 15 分钟窗口内尝试超过 10 次，按 `Retry-After` 等待 |
+| `/ready` 返回 503 | MongoDB 不可用或运行时配置首次读取失败；`/health` 仍可能正常，属预期分工 |
 | 后台启动 60 秒后超时 | 先 `daily-hot-api logs -n 100` 查看配置校验 / bootstrap / 端口错误；MongoDB、Redis 故障通常只导致接口降级，不会阻止就绪 |
 | `status` 返回 3 | 服务未运行，或使用了不同的 `--home` 状态目录 |
 | 停止后 PID 仍存在 | 加 `--force`；或手动 `kill -9 <pid>` 后删除 `<home>/daily-hot-api.json` |

@@ -11,6 +11,75 @@ const envBoolean = (fallback: boolean) =>
     return value;
   }, z.boolean());
 
+/** 管理模式：off 完全使用启动配置；read 读取覆盖；manage 额外开放后台。 */
+export const adminModeSchema = z.enum(['off', 'read', 'manage']);
+export type AdminModeValue = z.infer<typeof adminModeSchema>;
+
+/** 回环地址允许本地开发用明文 HTTP；其余地址必须 HTTPS。 */
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
+
+/**
+ * 管理员凭据只允许来自部署者指定的服务端 `.env` 文件。
+ *
+ * 进程变量里可能残留同名的旧值（CLI 的 `applyEnvFile()` 不会覆盖已有变量），
+ * 因此这两个字段不进入 `configValidationSchema`，只由凭据加载器对文件原文校验。
+ */
+export const adminCredentialsSchema = z.object({
+  ADMIN_USERNAME: z.string().min(1).max(64),
+  ADMIN_PASSWORD: z.string().min(16).max(128),
+});
+
+/**
+ * `ADMIN_ORIGIN` 必须是浏览器访问后台的完整 Origin：协议 + 主机 + 端口，
+ * 不带路径、查询串、片段或用户信息。校验后统一规范化为 `URL.origin` 形态。
+ */
+export const adminOriginSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'ADMIN_ORIGIN must be an absolute http(s) URL')
+  .refine((value) => {
+    const url = new URL(value);
+    return (
+      url.pathname === '/' &&
+      url.search === '' &&
+      url.hash === '' &&
+      url.username === '' &&
+      url.password === ''
+    );
+  }, 'ADMIN_ORIGIN must not contain a path, query, fragment or credentials')
+  .refine((value) => {
+    const url = new URL(value);
+    return url.protocol === 'https:' || LOOPBACK_HOSTNAMES.has(url.hostname);
+  }, 'ADMIN_ORIGIN must use HTTPS unless it points at a loopback address')
+  .transform((value) => new URL(value).origin);
+
+/**
+ * 会话密钥：至少 32 个随机字节的 Base64URL 编码（43 个字符起）。
+ * 规范化回写校验可以挡住带 `=` 填充或标准 Base64 字符（`+`、`/`）的写法，
+ * 因为 HMAC 的输入编码不同会让多实例之间对不上。
+ */
+export const adminSessionSecretSchema = z
+  .string()
+  .trim()
+  .min(43)
+  .refine((value) => {
+    const decoded = Buffer.from(value, 'base64url');
+    return decoded.length >= 32 && decoded.toString('base64url') === value;
+  }, 'ADMIN_SESSION_SECRET must be canonical Base64URL of at least 32 bytes');
+
+export const adminDeploymentSchema = z.object({
+  ADMIN_ORIGIN: adminOriginSchema,
+  ADMIN_SESSION_SECRET: adminSessionSecretSchema,
+});
+
 export const configValidationSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(6689),
   // 监听地址。默认 0.0.0.0 保持既有行为（容器/反代需要）；
@@ -23,6 +92,11 @@ export const configValidationSchema = z.object({
     .refine((value) => !/\s/u.test(value), 'HOST must not contain whitespace'),
   CACHE_TTL: z.coerce.number().default(3600),
   REQUEST_TIMEOUT: z.coerce.number().int().min(1000).default(6000),
+  // 管理后台。默认 off：不读覆盖、不挂载页面/接口，无 Mongo 的 CLI 与 Skill 场景照常启动。
+  ADMIN_MODE: adminModeSchema.default('off'),
+  // 以下两项由管理模式的启动校验按需读取；off/read 下允许留空。
+  ADMIN_ORIGIN: z.string().trim().default(''),
+  ADMIN_SESSION_SECRET: z.string().trim().default(''),
   ALLOWED_DOMAIN: z.string().default('*'),
   RSS_MODE: envBoolean(false),
   REDIS_HOST: z.string().default('127.0.0.1'),

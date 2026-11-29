@@ -1,15 +1,15 @@
 import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { HotListsService } from './hot-lists.service';
-import { ConfigService } from '@nestjs/config';
 import { HotListQueryDto } from './dto/hot-list.dto';
-import { Response } from 'express';
+import type { Response } from 'express';
 import { RssService } from '../rss/rss.service';
+import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
 
 @Controller('hot-lists')
 export class HotListsController {
   constructor(
     private readonly hotListsService: HotListsService,
-    private readonly configService: ConfigService,
+    private readonly runtimeSettings: RuntimeSettingsService,
     private readonly rssService: RssService,
   ) {}
 
@@ -33,15 +33,14 @@ export class HotListsController {
     @Query() query: HotListQueryDto,
     @Res({ passthrough: true }) res: Response,
   ) {
+    // 快照决定「禁止强刷来源」与 RSS 默认值，必须在任何上游请求之前取到：
+    // 未就绪时由 requireSnapshot 直接抛 503，避免用未知配置发起抓取。
+    const snapshot = this.runtimeSettings.requireSnapshot();
     const { limit, rss, ...otherParams } = query;
     let { noCache = false } = query;
-    // 获取不允许手动刷新的源
-    const notAllowedRefreshSource = this.configService.get<string>(
-      'NOT_ALLOWED_REFRESH_SOURCE',
-      '',
-    );
-    // 判断是否不允许手动刷新
-    const hasNotRefresh = notAllowedRefreshSource.split(',').includes(source);
+    // 获取不允许手动刷新的源（运行时配置里已是 string[]，无需再按逗号拆分）
+    const hasNotRefresh =
+      snapshot.values.NOT_ALLOWED_REFRESH_SOURCE.includes(source);
 
     if (hasNotRefresh) {
       noCache = false;
@@ -64,8 +63,8 @@ export class HotListsController {
       listData.data = listData.data.slice(0, parseInt(limit));
     }
 
-    // RSS 输出
-    const rssEnabled = rss || this.configService.get('RSS_MODE');
+    // RSS 输出：请求显式指定 rss 时优先，否则读取运行时配置的默认值
+    const rssEnabled = rss || snapshot.values.RSS_MODE;
     if (rssEnabled) {
       const rssContent = this.rssService.generateRss(listData);
       res.header('Content-Type', 'application/xml; charset=utf-8');

@@ -5,6 +5,8 @@ import { DatabaseModule } from '../database/database.module';
 import { DailyBriefModule } from '../daily-brief/daily-brief.module';
 import { HotListsModule } from '../host-lists/hot-lists.module';
 import { SchedulerModule } from '../scheduler/scheduler.module';
+import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
+import { TaskRunsModule } from '../task-runs/task-runs.module';
 import { NewsBriefAiClient } from './clients/news-brief-ai.client';
 import { NewsBriefSearchService } from './clients/news-brief-search.service';
 import { NewsBriefConfigService } from './news-brief.config';
@@ -26,6 +28,9 @@ import { NewsBriefService } from './news-brief.service';
     SchedulerModule,
     // P1 搜索增强复用 daily-brief 已实现的搜索 client（只增 exports，无行为改动）
     DailyBriefModule,
+    RuntimeSettingsModule,
+    // Cron 执行记录（与任务中心共用）
+    TaskRunsModule,
   ],
   controllers: [NewsBriefController],
   providers: [
@@ -35,6 +40,7 @@ import { NewsBriefService } from './news-brief.service';
     NewsBriefAiClient,
     NewsBriefSearchService,
   ],
-  exports: [NewsBriefService],
+  // 管理后台的任务中心需要读取调度器的实时启停状态
+  exports: [NewsBriefService, NewsBriefScheduler],
 })
 export class NewsBriefModule {}

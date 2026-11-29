@@ -20,5 +20,5 @@
     "noFallthroughCasesInSwitch": false,
     "useUnknownInCatchVariables": false
   },
-  "exclude": ["healthcheck.js", "node_modules", "dist"]
+  "exclude": ["healthcheck.js", "apps/admin-web", "node_modules", "dist"]
 }

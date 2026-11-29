@@ -3,9 +3,12 @@ import { CacheService } from './cache.service';
 import { RedisModule as NestRedisModule } from '@nestjs-modules/ioredis';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { CacheModule as NestCacheModule } from '@nestjs/cache-manager';
+import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 
 @Module({
   imports: [
+    // 缓存默认时长读取运行时配置快照，因此需要运行时配置内核
+    RuntimeSettingsModule,
     NestRedisModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
