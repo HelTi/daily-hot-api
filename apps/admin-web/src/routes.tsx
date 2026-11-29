@@ -18,6 +18,7 @@ import {
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  ScheduleOutlined,
   SettingOutlined,
   UserOutlined,
 } from '@ant-design/icons';
@@ -28,17 +29,20 @@ import { useSession } from './hooks/useSession';
 import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { TasksPage } from './pages/TasksPage';
 import { navigate, useRoute } from './router';
 
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
   '/settings': '运行时配置',
   '/history': '变更记录',
+  '/tasks': '定时任务',
 };
 
 const MENU_ITEMS: MenuProps['items'] = [
   { key: '/settings', icon: <SettingOutlined />, label: '运行时配置' },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
+  { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
 ];
 
 function Redirect({ to }: { to: string }) {
@@ -316,6 +320,13 @@ export function AdminApp() {
     return (
       <AppLayout>
         <HistoryPage />
+      </AppLayout>
+    );
+  }
+  if (path === '/tasks') {
+    return (
+      <AppLayout>
+        <TasksPage />
       </AppLayout>
     );
   }

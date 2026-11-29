@@ -1,0 +1,143 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import {
+  TaskRunConflictError,
+  TaskRunRecord,
+  TaskRunRepository,
+  TaskRunStatus,
+} from '../database/repositories/task-run.repository';
+import { ScheduledTaskKey, getScheduledTaskDefinition } from './task.registry';
+
+export interface StartTaskRunOptions {
+  taskKey: ScheduledTaskKey;
+  trigger: 'cron' | 'manual';
+  /** `scheduler` 或 `admin`。 */
+  actor: string;
+}
+
+export interface FinishTaskRunOptions {
+  status: 'success' | 'failed';
+  summary?: Record<string, unknown>;
+  error?: string;
+}
+
+/**
+ * 定时任务执行记录的读写。
+ *
+ * 三个调度器（热榜 / 每日简报 / 新闻简报）和管理后台共用同一份实现，
+ * 保证「Cron 执行」与「手动触发」在记录口径、并发锁和超时回收上完全一致。
+ */
+@Injectable()
+export class TaskRunsService {
+  private readonly logger = new Logger(TaskRunsService.name);
+
+  constructor(private readonly repository: TaskRunRepository) {}
+
+  /**
+   * 抢占一次执行权。
+   *
+   * 1. 先回收超过 `staleAfterMinutes` 仍停在 running 的记录（进程崩溃留下的锁）；
+   * 2. 再插入新记录；唯一部分索引保证同一任务同时只有一次执行。
+   *
+   * 已被占用时返回 null（Cron 跳过本轮、手动触发返回 409），其他存储错误上抛。
+   */
+  async startRun(options: StartTaskRunOptions): Promise<TaskRunRecord | null> {
+    const definition = getScheduledTaskDefinition(options.taskKey);
+    const now = new Date();
+    const staleBefore = new Date(
+      now.getTime() - definition.staleAfterMinutes * 60_000,
+    );
+
+    const reclaimed = await this.repository.reclaimStale(
+      options.taskKey,
+      staleBefore,
+      now,
+    );
+    if (reclaimed > 0) {
+      this.logger.warn(
+        `回收 ${reclaimed} 条超时的 ${definition.label} 执行记录（进程中断或超时）`,
+      );
+    }
+
+    try {
+      return await this.repository.insertRunning({
+        id: randomUUID(),
+        taskKey: options.taskKey,
+        trigger: options.trigger,
+        actor: options.actor,
+        startedAt: now,
+      });
+    } catch (error) {
+      if (error instanceof TaskRunConflictError) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * 结束一次执行。
+   *
+   * 记录写入失败只记日志、不向上抛：任务本身已经跑完，不能因为审计写入失败
+   * 让调用方以为业务失败。
+   */
+  async finishRun(
+    run: TaskRunRecord,
+    options: FinishTaskRunOptions,
+  ): Promise<void> {
+    const now = new Date();
+    try {
+      const updated = await this.repository.finish(run.id, {
+        status: options.status,
+        finishedAt: now,
+        durationMs: Math.max(0, now.getTime() - run.startedAt.getTime()),
+        ...(options.summary !== undefined ? { summary: options.summary } : {}),
+        ...(options.error !== undefined ? { error: options.error } : {}),
+      });
+      if (!updated) {
+        this.logger.warn(
+          `执行记录 ${run.id}（${run.taskKey}）已不在 running 状态，跳过收尾写入`,
+        );
+      }
+    } catch (error) {
+      this.logger.error(
+        `写入任务执行结果失败（${run.taskKey}/${run.id}）: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * 主动回收某个任务的陈旧 running 记录。
+   *
+   * 任务卡片读取时调用：进程崩溃留下的 running 既会显示「执行中」，又会挡住
+   * 管理员的「手动触发」按钮，等到下一次 Cron 才恢复（热榜默认 12 小时一次）。
+   * 读时回收让状态在 15/30 分钟内自动恢复，也避免死锁。
+   */
+  async reclaimStaleRuns(taskKey: ScheduledTaskKey): Promise<number> {
+    const definition = getScheduledTaskDefinition(taskKey);
+    const now = new Date();
+    const staleBefore = new Date(
+      now.getTime() - definition.staleAfterMinutes * 60_000,
+    );
+    return this.repository.reclaimStale(taskKey, staleBefore, now);
+  }
+
+  listRuns(input: {
+    page: number;
+    limit: number;
+    taskKey?: string;
+    status?: TaskRunStatus;
+  }): Promise<{ items: TaskRunRecord[]; total: number }> {
+    return this.repository.list(input);
+  }
+
+  findLatestByTaskKeys(
+    taskKeys: readonly string[],
+  ): Promise<Map<string, TaskRunRecord>> {
+    return this.repository.findLatestByTaskKeys(taskKeys);
+  }
+
+  findRunning(taskKey: string): Promise<TaskRunRecord | null> {
+    return this.repository.findRunning(taskKey);
+  }
+}

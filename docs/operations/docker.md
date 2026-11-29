@@ -99,7 +99,7 @@ services:
   ```
 
 - Compose 构建阶段会执行 `pnpm run build`，前端产物已复制到镜像的 `dist/admin-web/`；只跑 `build:server` 的自定义镜像会缺少后台静态资源（页面 404、API 仍可用）。
-- 回退：把 `ADMIN_MODE` 改成 `read`（关闭管理入口但继续应用覆盖）或 `off`（恢复启动配置）后重启容器即可，MongoDB 数据卷里的覆盖记录不会被删除。完整回退说明见[管理后台与运行时配置](../development/admin-console.md#_10-回退方案)。
+- 回退：把 `ADMIN_MODE` 改成 `read`（关闭管理入口但继续应用覆盖）或 `off`（恢复启动配置）后重启容器即可，MongoDB 数据卷里的覆盖记录不会被删除。完整回退说明见[管理后台与运行时配置](../development/admin-console.md#_11-回退方案)。
 
 ## 使用预构建镜像
 

@@ -8,6 +8,7 @@ import {
   SourceConfig,
   SourceConfigSchema,
 } from './schemas/source-config.schema';
+import { TaskRun, TaskRunSchema } from './schemas/task-run.schema';
 import {
   RuntimeSettings,
   RuntimeSettingsSchema,
@@ -24,6 +25,7 @@ import { DailyBriefRepository } from './repositories/daily-brief.repository';
 import { NewsBriefRepository } from './repositories/news-brief.repository';
 import { HotItemRepository } from './repositories/hot-item.repository';
 import { SourceConfigRepository } from './repositories/source-config.repository';
+import { TaskRunRepository } from './repositories/task-run.repository';
 import { RuntimeSettingsRepository } from './repositories/runtime-settings.repository';
 import { AdminSessionRepository } from './repositories/admin-session.repository';
 import { AdminLoginWindowRepository } from './repositories/admin-login-window.repository';
@@ -62,6 +64,7 @@ import { AdminLoginWindowRepository } from './repositories/admin-login-window.re
       { name: RuntimeSettings.name, schema: RuntimeSettingsSchema },
       { name: AdminSession.name, schema: AdminSessionSchema },
       { name: AdminLoginWindow.name, schema: AdminLoginWindowSchema },
+      { name: TaskRun.name, schema: TaskRunSchema },
     ]),
   ],
   providers: [
@@ -72,6 +75,7 @@ import { AdminLoginWindowRepository } from './repositories/admin-login-window.re
     RuntimeSettingsRepository,
     AdminSessionRepository,
     AdminLoginWindowRepository,
+    TaskRunRepository,
   ],
   exports: [
     HotItemRepository,
@@ -81,6 +85,7 @@ import { AdminLoginWindowRepository } from './repositories/admin-login-window.re
     RuntimeSettingsRepository,
     AdminSessionRepository,
     AdminLoginWindowRepository,
+    TaskRunRepository,
   ],
 })
 export class DatabaseModule {}

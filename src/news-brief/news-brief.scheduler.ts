@@ -11,6 +11,8 @@ import { NewsBriefConfigService } from './news-brief.config';
 import { NewsBriefService } from './news-brief.service';
 import { NewsCategoryProfile } from './interfaces/news-brief.interface';
 import { PROMPT_BUDGET } from './clients/news-brief-ai.client';
+import { TaskRunsService } from '../task-runs/task-runs.service';
+import { TaskRunRecord } from '../database/repositories/task-run.repository';
 
 @Injectable()
 export class NewsBriefScheduler implements OnModuleInit, OnModuleDestroy {
@@ -24,6 +26,7 @@ export class NewsBriefScheduler implements OnModuleInit, OnModuleDestroy {
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly newsBriefService: NewsBriefService,
     private readonly hotListsService: HotListsService,
+    private readonly taskRuns: TaskRunsService,
   ) {
     this.enabled = this.config.enabled;
   }
@@ -124,6 +127,26 @@ export class NewsBriefScheduler implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    let run: TaskRunRecord | null;
+    try {
+      run = await this.taskRuns.startRun({
+        taskKey: 'news-brief',
+        trigger: 'cron',
+        actor: 'scheduler',
+      });
+    } catch (error) {
+      this.logger.error(
+        `记录新闻简报任务失败: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return;
+    }
+    if (!run) {
+      this.logger.warn('已有新闻简报任务在执行，跳过本轮调度');
+      return;
+    }
+
     this.isRunning = true;
     try {
       const result = await this.newsBriefService.generate();
@@ -136,8 +159,35 @@ export class NewsBriefScheduler implements OnModuleInit, OnModuleDestroy {
       this.logger.log(
         `News brief run for ${result.briefDate}/${result.period}: ${succeeded} succeeded, ${failed} failed`,
       );
+      await this.taskRuns.finishRun(run, {
+        // 全部 skipped（已有成功记录）不算失败；只有每个板块都失败才算失败。
+        status:
+          result.results.length > 0 && failed === result.results.length
+            ? 'failed'
+            : 'success',
+        ...(result.results.length > 0 && failed === result.results.length
+          ? { error: '所有板块生成失败' }
+          : {}),
+        summary: {
+          briefDate: result.briefDate,
+          period: result.period,
+          succeeded,
+          failed,
+          categories: result.results.map((item) => ({
+            category: item.category,
+            status: item.status,
+            ...(item.status === 'failed' && item.error
+              ? { error: item.error }
+              : {}),
+          })),
+        },
+      });
     } catch (error) {
       this.logger.error('News brief generation failed:', error);
+      await this.taskRuns.finishRun(run, {
+        status: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       this.isRunning = false;
     }

@@ -15,6 +15,8 @@ import { FetchHotDataTask, FetchResult } from './tasks/fetch-hot-data.task';
 import { CronJob } from 'cron';
 import { randomUUID } from 'crypto';
 import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
+import { TaskRunsService } from '../task-runs/task-runs.service';
+import { TaskRunRecord } from '../database/repositories/task-run.repository';
 
 type FetchRun = {
   runId: string;
@@ -43,6 +45,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly hotListsService: HotListsService,
     private readonly sourceConfigRepository: SourceConfigRepository,
     private readonly fetchHotDataTask: FetchHotDataTask,
+    private readonly taskRuns: TaskRunsService,
   ) {
     this.loadIgnoreSources();
     this.loadSchedulerConfig();
@@ -166,18 +169,50 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    let run: TaskRunRecord | null;
+    try {
+      run = await this.taskRuns.startRun({
+        taskKey: 'hot-data-fetch',
+        trigger: 'cron',
+        actor: 'scheduler',
+      });
+    } catch (error) {
+      // 执行记录写不进去也不能让 Cron 崩掉；下一轮再试。
+      this.logger.error(
+        `记录热榜抓取任务失败: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return;
+    }
+    if (!run) {
+      this.logger.warn('已有热榜抓取任务在执行，跳过本轮调度');
+      return;
+    }
+
     this.isRunning = true;
     try {
-      await this.processScheduledTasks();
+      const { sources, results } = await this.processScheduledTasks();
+      await this.taskRuns.finishRun(run, {
+        status: 'success',
+        summary: this.summarizeFetch(sources, results),
+      });
     } catch (error) {
       this.logger.error('Error in scheduled task:', error);
+      await this.taskRuns.finishRun(run, {
+        status: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       this.isRunning = false;
     }
   }
 
   // 处理定时任务
-  private async processScheduledTasks() {
+  private async processScheduledTasks(): Promise<{
+    sources: string[];
+    results: FetchResult[];
+  }> {
     // 启动时 MongoDB 不可用可能导致初次配置初始化失败；每次调度重试一次。
     await this.initializeSourceConfigs();
     const enabledConfigs = await this.sourceConfigRepository.findEnabled();
@@ -195,16 +230,20 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
         );
       })
       .map((config) => config.source);
-    await this.fetchHotDataTask.executeBatch(sources);
+    const results =
+      sources.length > 0
+        ? await this.fetchHotDataTask.executeBatch(sources)
+        : [];
+    return { sources, results };
   }
 
-  // 手动触发数据抓取
-  async triggerFetch(source?: string): Promise<FetchRun> {
-    // HTTP 请求路径：快照未就绪应返回 503，且必须早于来源校验，
-    // 否则会在未知配置下先给出误导性的 400/404。
-    this.runtimeSettings.requireSnapshot();
-
-    let sources: string[];
+  /**
+   * 手动触发的来源解析。
+   *
+   * 不传来源时取「全部启用来源」，与 `/api/scheduler/trigger` 的既有语义一致；
+   * Cron 走的是另一套「按 interval 到期」的筛选（见 processScheduledTasks）。
+   */
+  private async resolveManualSources(source?: string): Promise<string[]> {
     if (source) {
       if (this.shouldIgnoreSource(source)) {
         throw new BadRequestException(`Source '${source}' is ignored`);
@@ -212,14 +251,58 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       if (!this.hotListsService.getAllSources().includes(source)) {
         throw new NotFoundException(`Source '${source}' not found`);
       }
-      sources = [source];
-    } else {
-      await this.initializeSourceConfigs();
-      const enabledConfigs = await this.sourceConfigRepository.findEnabled();
-      sources = enabledConfigs
-        .map((config) => config.source)
-        .filter((name) => !this.shouldIgnoreSource(name));
+      return [source];
     }
+
+    await this.initializeSourceConfigs();
+    const enabledConfigs = await this.sourceConfigRepository.findEnabled();
+    return enabledConfigs
+      .map((config) => config.source)
+      .filter((name) => !this.shouldIgnoreSource(name));
+  }
+
+  /**
+   * 管理后台「手动触发」入口：等待整批抓取结束再返回，方便记录耗时与结果。
+   *
+   * 与 `triggerFetch` 的区别是后者为旧的 202 接口保留「立即返回 + 后台跑」
+   * 的语义；任务中心需要真实完成时间与成功/失败摘要。
+   */
+  async runManualFetch(): Promise<{
+    sources: string[];
+    results: FetchResult[];
+  }> {
+    this.runtimeSettings.requireSnapshot();
+    const sources = await this.resolveManualSources();
+    const results =
+      sources.length > 0
+        ? await this.fetchHotDataTask.executeBatch(sources)
+        : [];
+    return { sources, results };
+  }
+
+  /** 热榜抓取结果摘要（执行记录用）。 */
+  summarizeFetch(
+    sources: string[],
+    results: FetchResult[],
+  ): Record<string, unknown> {
+    const failed = results.filter((result) => !result.success);
+    return {
+      sourceCount: sources.length,
+      succeeded: results.length - failed.length,
+      failed: failed.length,
+      failedSources: failed.slice(0, 10).map((result) => ({
+        source: result.sourceName,
+        error: result.error ?? 'Source refresh failed',
+      })),
+    };
+  }
+
+  // 手动触发数据抓取
+  async triggerFetch(source?: string): Promise<FetchRun> {
+    // HTTP 请求路径：快照未就绪应返回 503，且必须早于来源校验，
+    // 否则会在未知配置下先给出误导性的 400/404。
+    this.runtimeSettings.requireSnapshot();
+    const sources = await this.resolveManualSources(source);
 
     this.pruneRuns(true);
     const run: FetchRun = {

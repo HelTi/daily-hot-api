@@ -120,6 +120,7 @@ export type AdminErrorCode =
   | 'revision_conflict'
   | 'unsupported_media_type'
   | 'rate_limited'
+  | 'task_running'
   | 'unavailable'
   | 'internal_error';
 
@@ -138,4 +139,73 @@ export interface AdminErrorBody {
   currentRevision?: number;
   /** `429` 时给出可重试的秒数，同时写入 `Retry-After` 响应头。 */
   retryAfterSeconds?: number;
+}
+
+/** 定时任务中心支持的任务键。 */
+export type AdminTaskKey = 'hot-data-fetch' | 'daily-brief' | 'news-brief';
+
+/** 一次任务执行的状态。 */
+export type AdminTaskRunStatus = 'running' | 'success' | 'failed';
+
+/** 触发方式：Cron 自动调度，或管理员手动触发。 */
+export type AdminTaskRunTrigger = 'cron' | 'manual';
+
+/** 一次任务执行记录。 */
+export interface AdminTaskRun {
+  id: string;
+  taskKey: AdminTaskKey;
+  taskLabel: string;
+  trigger: AdminTaskRunTrigger;
+  status: AdminTaskRunStatus;
+  /** ISO 时间。 */
+  startedAt: string;
+  finishedAt?: string;
+  durationMs?: number;
+  /** `scheduler` 或 `admin`。 */
+  actor?: string;
+  /** 任务相关的结构化摘要（各任务字段不同）。 */
+  summary?: Record<string, unknown>;
+  error?: string;
+}
+
+/** 任务卡片：实时调度状态 + 最近一次执行。 */
+export interface AdminTaskSummary {
+  key: AdminTaskKey;
+  label: string;
+  description: string;
+  /** 调度器当前是否启用（运行期 start/stop 的真实状态）。 */
+  enabled: boolean;
+  /** 是否已有执行中的记录（跨实例，来自数据库）。 */
+  running: boolean;
+  cronExpression: string | null;
+  timezone: string | null;
+  lastRun: AdminTaskRun | null;
+}
+
+/** `GET /api/admin/tasks` 的成功响应。 */
+export interface AdminTasksResponse {
+  tasks: AdminTaskSummary[];
+}
+
+/** 执行记录列表的查询参数。 */
+export interface AdminTaskRunsQuery {
+  page?: number;
+  limit?: number;
+  taskKey?: AdminTaskKey;
+  status?: AdminTaskRunStatus;
+}
+
+/** `GET /api/admin/tasks/runs` 的成功响应（分页）。 */
+export interface AdminTaskRunsResponse {
+  items: AdminTaskRun[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+/** `POST /api/admin/tasks/:taskKey/run` 的成功响应（202）。 */
+export interface AdminTaskTriggerResponse {
+  runId: string;
+  taskKey: AdminTaskKey;
+  status: 'running';
 }

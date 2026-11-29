@@ -6,6 +6,11 @@ import type {
   AdminHistoryResponse,
   AdminSessionInfo,
   AdminSettingsResponse,
+  AdminTaskKey,
+  AdminTaskRunsQuery,
+  AdminTaskRunsResponse,
+  AdminTasksResponse,
+  AdminTaskTriggerResponse,
 } from '@contracts';
 
 /**
@@ -281,4 +286,37 @@ export function updateSettings(
 export function getHistory(limit = 20): Promise<AdminHistoryResponse> {
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
   return request<AdminHistoryResponse>(`/settings/history?limit=${safeLimit}`);
+}
+
+/** 定时任务概览：实时调度状态 + 每个任务最近一次执行。 */
+export function getTasks(): Promise<AdminTasksResponse> {
+  return request<AdminTasksResponse>('/tasks');
+}
+
+/** 定时任务执行记录（服务端分页 + 任务/状态过滤）。 */
+export function getTaskRuns(
+  query: AdminTaskRunsQuery = {},
+): Promise<AdminTaskRunsResponse> {
+  const params = new URLSearchParams();
+  if (query.page !== undefined) params.set('page', String(query.page));
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  if (query.taskKey) params.set('taskKey', query.taskKey);
+  if (query.status) params.set('status', query.status);
+  const search = params.toString();
+  return request<AdminTaskRunsResponse>(
+    `/tasks/runs${search ? `?${search}` : ''}`,
+  );
+}
+
+/**
+ * 手动触发一次任务：服务端先写 running 记录并立即返回 202，执行结果需要
+ * 通过轮询执行记录查看；任务已在执行中时返回 409。
+ */
+export function triggerTask(
+  taskKey: AdminTaskKey,
+): Promise<AdminTaskTriggerResponse> {
+  return request<AdminTaskTriggerResponse>(
+    `/tasks/${encodeURIComponent(taskKey)}/run`,
+    { method: 'POST', body: {} },
+  );
 }

@@ -13,6 +13,7 @@ import { DailyBriefService } from './daily-brief.service';
 import { DailyBriefConfigService } from './daily-brief.config';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
+import { TaskRunsModule } from '../task-runs/task-runs.module';
 
 @Module({
   imports: [
@@ -22,6 +23,8 @@ import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.modu
     HotListsModule,
     SchedulerModule,
     RuntimeSettingsModule,
+    // Cron 执行记录（与任务中心共用）
+    TaskRunsModule,
   ],
   controllers: [DailyBriefController],
   providers: [
@@ -35,6 +38,12 @@ import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.modu
   ],
   // TavilySearchClient / DeepseekSearchClient 供通用新闻简报（P1 搜索增强）
   // 复用；只增加 export，不改变任何现有行为。
-  exports: [DailyBriefService, TavilySearchClient, DeepseekSearchClient],
+  // 管理后台的任务中心需要读取调度器的实时启停状态
+  exports: [
+    DailyBriefService,
+    DailyBriefScheduler,
+    TavilySearchClient,
+    DeepseekSearchClient,
+  ],
 })
 export class DailyBriefModule {}

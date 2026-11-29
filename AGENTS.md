@@ -399,7 +399,19 @@ src/admin/
   admin-exception.filter.ts       管理 API 统一错误体 {code,message,fieldErrors?,currentRevision?}
   auth/                           凭据文件加载、scrypt、会话、限流、Origin/CSRF Guard、Cookie
   settings/                       GET/PATCH /settings 与 GET /settings/history
-apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router）
+  tasks/                          GET /api/admin/tasks、GET /api/admin/tasks/runs、
+                                  POST /api/admin/tasks/:taskKey/run（202 + 进程内异步执行）
+  dto/task.dto.ts                 执行记录查询参数（page/limit/taskKey/status 白名单）
+src/task-runs/
+  task.registry.ts                三个可管理任务的注册表（键、展示名、staleAfterMinutes）；键不可改名
+  task-runs.service.ts            执行记录：抢占（先 reclaimStale 再 insert running）、收尾、分页查询
+  task-runs.module.ts             只依赖 DatabaseModule，供三个调度器与 AdminModule 导入
+src/database/schemas/task-run.schema.ts
+                                  task_runs：唯一 running 部分索引、TTL 30 天、任务/状态过滤
+src/database/repositories/task-run.repository.ts
+                                  insertRunning / finish / list / findLatestByTaskKeys / reclaimStale
+apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router；
+                                  页面：登录 / 运行时配置 / 变更记录 / 定时任务）
 ```
 
 三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。
@@ -415,6 +427,8 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 - 凭据只从部署者选定的 `.env` 文件读取（`bootstrap({ envFile })`，CLI 传 `--config`）。启动失败只列字段名、不回显值。会话 Cookie `dha_admin_session`（HttpOnly、SameSite=Strict、Path=/api/admin，HTTPS 时 Secure），会话摘要存 Mongo，凭据版本标签用 HMAC 绑定账号+密码+会话密钥，换密码/换密钥后旧会话立即失效。
 - 写请求（含登录、退出）Origin 必须与 `ADMIN_ORIGIN` 完全一致，带请求体时必须是 JSON；登录后额外校验 `X-CSRF-Token`。登录限流 10 次/15 分钟/IP。
 - CORS 按路径分派：公开 API 用 `ALLOWED_DOMAIN`，`/api/admin` 不下发任何 CORS 头（仅同源）。`/admin` 静态资源只在 `manage` 模式挂载。
+- **定时任务执行记录与并发锁**：三个调度器的 Cron 与后台手动触发都走 `TaskRunsService.startRun()` → 执行 → `finishRun()`，记录写进 `task_runs`。`taskKey + status='running'` 的唯一部分索引是**全集群唯一锁**（Cron 与手动触发共用）：抢不到时 Cron 记 warn 跳过本轮，手动触发返回 `409`（`code: "task_running"`）。进程崩溃留下的 running 记录在读取任务概览（`getTasks`）或该任务下次 `startRun` 前按 `staleAfterMinutes`（热榜 15 / 每日简报 30 / 新闻简报 30）回收为 failed（读时回收是为了不让「执行中」永久禁用手动触发），`finishRun` 只更新仍为 running 的记录（迟到的收尾不会覆盖已回收记录）。执行记录写不进去（Mongo 不可用）时 Cron 跳过本轮，不在无记录的情况下执行任务。记录 TTL 30 天（按 `startedAt`），后台分页只覆盖这段时间。
+- **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。调度器启停仍是运维行为（`/api/scheduler/*`、`/api/briefs/scheduler/*`、`/api/news-briefs/scheduler/*`），后台只展示实时状态，不提供启停。
 
 环境变量：
 
@@ -434,6 +448,13 @@ curl -i http://localhost:6689/api/admin/settings            # 401
 curl -i http://localhost:6689/admin/                        # 200 index.html
 curl -i http://localhost:6689/ready                         # checks.runtimeSettings
 # off 模式：/admin/ 与 /api/admin/* 都应是 404，/health 仍是 200
+
+# 定时任务中心（manage 模式，先登录拿 Cookie/CSRF；写法见 docs/development/admin-console.md）
+curl -i http://localhost:6689/api/admin/tasks                           # 未登录 401
+curl -i -b "$COOKIE" http://localhost:6689/api/admin/tasks/runs?taskKey=daily-brief
+curl -i -b "$COOKIE" -X POST -H "Origin: $ORIGIN" -H "X-CSRF-Token: $CSRF" \
+  http://localhost:6689/api/admin/tasks/no-such-task/run                # 404，不会触发任务
+# 409 验证用 hot-data-fetch 连点两次（只抓热榜、不消耗 AI）；不要用简报任务连点
 ```
 
 ## Hot List Sources
@@ -474,7 +495,9 @@ There are three scheduler areas:
 - `src/daily-brief/daily-brief.scheduler.ts`: AI daily brief generation.
 - `src/news-brief/news-brief.scheduler.ts`: generic news brief generation.
 
-All use `SchedulerRegistry` and cron jobs.
+All use `SchedulerRegistry` and cron jobs, and all three cron entries record runs through
+`TaskRunsService` (`src/task-runs/`) — see the Admin Console section for the lock/stale rules;
+do not add a second, per-scheduler run-history implementation.
 
 Avoid adding another `ScheduleModule.forRoot()` unless necessary. If refactoring scheduler modules, ensure cron registration still works at app startup.
 

@@ -34,3 +34,22 @@ export function formatDateTime(iso: string): string {
     hour12: false,
   }).format(date);
 }
+
+/** 毫秒耗时转成便于阅读的文本；任务尚未结束或没有耗时数据时显示「—」。 */
+export function formatDuration(durationMs: number | undefined): string {
+  if (durationMs === undefined || !Number.isFinite(durationMs)) return '—';
+  const safeMs = Math.max(0, durationMs);
+  if (safeMs < 1000) return `${Math.round(safeMs)} 毫秒`;
+  const totalSeconds = safeMs / 1000;
+  if (totalSeconds < 60) return `${totalSeconds.toFixed(1)} 秒`;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const seconds = Math.round(totalSeconds - totalMinutes * 60);
+  if (totalMinutes < 60) {
+    return seconds === 0
+      ? `${totalMinutes} 分`
+      : `${totalMinutes} 分 ${seconds} 秒`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes === 0 ? `${hours} 小时` : `${hours} 小时 ${minutes} 分`;
+}

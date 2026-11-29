@@ -4,6 +4,8 @@
 
 管理后台允许管理员在浏览器里修改一小部分运行时配置。配置不直接改 `.env`，也不改业务代码：后台把「覆盖项」写进 MongoDB，每个实例维护一份**只读快照**，业务请求从快照取值。实例重启后覆盖仍然生效。
 
+登录后有三张页面：运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）和定时任务（`/admin/#/tasks`）。
+
 ## 1. 功能与用户可见行为
 
 ### 1.1 三种部署模式
@@ -59,6 +61,10 @@
 
 后台「变更记录」页读取 `GET /api/admin/settings/history`：按版本倒序，每条包含 `revision`、`at`、`actor`、`setKeys`、`resetKeys`。记录只保留**键名和操作**，不含设置值、密码、Cookie 或请求体。每个配置文档只保留最近 100 条。
 
+### 1.7 定时任务中心
+
+左侧菜单「定时任务」（`/admin/#/tasks`）展示三个任务的实时启用状态、Cron 表达式、时区和最近一次执行，并提供执行记录（服务端分页、按任务/状态筛选）与手动触发（`202` 后轮询记录）。后台**只展示状态、不提供调度器启停**：启停和 Cron 仍走既有的运维接口与部署配置。细节见[第 7 节](#_7-定时任务中心)。
+
 ## 2. 可以在后台修改的 12 个键
 
 写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 12 个键，分四组（顺序即页面分栏顺序）：
@@ -83,7 +89,7 @@
 - 列表型字段的可选值在运行时生成：来源来自来源发现（`HotListsService.getAllSourcesWithMetadata()`），板块来自代码内的 `NEWS_CATEGORY_PROFILES`。提交未知选项会被拒绝。
 - 校验会 trim 字符串、去掉列表项首尾空白，但**不会**去重或排序：重复项是错误，顺序由管理员决定。
 - 启动值**不**按后台表单范围重新校验。旧部署可能配置了超出表单范围的值（例如历史遗留的 `CACHE_TTL`），后台仍能展示并允许「恢复继承」。
-- 不在这 12 个键里的配置一律不能从这里改，见[第 11 节已知限制](#_11-已知限制-首版)。
+- 不在这 12 个键里的配置一律不能从这里改，见[第 12 节已知限制](#_12-已知限制-首版)。
 
 ## 3. 关键文件与数据流
 
@@ -112,12 +118,16 @@
 | `src/config/validation.schema.ts` | `ADMIN_MODE` 枚举；`ADMIN_ORIGIN` / `ADMIN_SESSION_SECRET` 的启动校验；凭据 Schema |
 | `src/main.ts` | `bootstrap({ envFile })`：监听前加载凭据、装 CORS、挂静态资源 |
 | `src/cli/commands/start.ts` | 把 CLI 实际选中的配置文件传给 `bootstrap({ envFile })`（前后台进程一致） |
+| `src/task-runs/task.registry.ts` | 定时任务注册表：三个任务键、展示名、说明、`staleAfterMinutes`（任务键不可改名） |
+| `src/task-runs/task-runs.service.ts`、`src/task-runs/task-runs.module.ts` | 任务执行记录：抢占（含 stale 回收）、收尾、分页列表；模块只依赖 `DatabaseModule` |
+| `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` 集合：唯一 running 部分索引、TTL 30 天、分页与过滤 |
+| `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、执行记录分页、手动触发与异步执行 |
 | `apps/admin-web/` | 私有 React + Vite 工作区，构建产物复制到 `dist/admin-web/` |
 
 ### 3.2 数据流
 
 ```text
-浏览器（/admin/#/login、#/settings、#/history；同源 fetch /api/admin）
+浏览器（/admin/#/login、#/settings、#/history、#/tasks；同源 fetch /api/admin）
    │  Cookie: dha_admin_session；写请求带 Origin + X-CSRF-Token
    ▼
 AdminModeGuard（非 manage 直接 404）
@@ -126,8 +136,8 @@ AdminModeGuard（非 manage 直接 404）
    → AdminCsrfGuard（HMAC 校验）
    │
    ├─ AdminAuthController ──> AdminSessionService ──> admin_sessions / admin_login_windows
-   └─ AdminSettingsController ──> AdminSettingsService
-                                     │ 整批校验 → 比对 baseRevision → 计算新覆盖集
+   ├─ AdminSettingsController ──> AdminSettingsService
+   │                                 │ 整批校验 → 比对 baseRevision → 计算新覆盖集
                                      ▼
                               RuntimeSettingsRepository
                                      │ 单文档原子写：revision+1 / overrides / changes(-100)
@@ -141,7 +151,13 @@ AdminModeGuard（非 manage 直接 404）
               ▼                      ▼                            ▼                      ▼
       CacheService.set()     HttpService / 热榜控制器     每日/新闻简报配置服务     热榜/简报调度器入口
       （默认 TTL）           （默认超时、RSS、强刷限制）  （生成参数快照）         （未就绪则跳过本次）
+
+   └─ AdminTasksController ──> AdminTasksService ──> TaskRunsService ──> task_runs
+                                    │ 手动触发：抢占 running 后立即 202，进程内异步执行
+                                    └─> 三个调度器 / 简报 Service 的既有入口
 ```
+
+定时任务的 Cron 侧走另一条路：三个调度器在调度入口调用 `TaskRunsService.startRun()`（trigger=cron），执行完调用 `finishRun()`；抢不到锁就跳过本轮。详见[第 7 节](#_7-定时任务中心)。
 
 要点：
 
@@ -152,7 +168,7 @@ AdminModeGuard（非 manage 直接 404）
 
 ## 4. 数据模型、索引与版本语义
 
-三个集合都在 `DatabaseModule` 注册。Mongoose 默认 `autoIndex`，首次连接时会创建索引；如果生产库账号没有建索引权限，需要手工核对（见第 8 节）。
+管理后台自身的三个集合都在 `DatabaseModule` 注册（任务执行记录集合 `task_runs` 见[第 7.6 节](#_7-6-集合与索引)）。Mongoose 默认 `autoIndex`，首次连接时会创建索引；如果生产库账号没有建索引权限，需要手工核对（见第 9 节）。
 
 | 集合 | 文档结构 | 索引 |
 | --- | --- | --- |
@@ -213,7 +229,7 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 - **凭据版本标签**：`HMAC-SHA256(sessionSecret, JSON ['dha:admin-credential:v1', username, password])` 存在会话记录里。换账号、密码或会话密钥后，旧会话的标签对不上，重启后的实例立即拒绝。
 - **CSRF**：令牌 = `HMAC-SHA256(sessionSecret, JSON ['dha:admin-csrf:v1', sessionId])`，写请求放在 `X-CSRF-Token` 头。令牌只存在页面内存，不写 Cookie / localStorage；刷新页面用 `GET /auth/session` 重新获取。
 - **Origin 校验**：所有非 `GET`/`HEAD`/`OPTIONS` 的管理请求（含登录、退出、PATCH）必须带与 `ADMIN_ORIGIN` 完全一致的 `Origin`，缺失或为 `null` 一律 403；带请求体时 `Content-Type` 必须是 `application/json`，否则 415。
-- **登录限流**：按连接对端地址计（Express `request.ip`，应用未配置 `trust proxy`），在验证密码**之前**计数，15 分钟窗口最多 10 次；超出返回 429 + `Retry-After`。经过反向代理时，对端地址是代理地址，这一窗口对所有客户端共享（见第 11 节）。
+- **登录限流**：按连接对端地址计（Express `request.ip`，应用未配置 `trust proxy`），在验证密码**之前**计数，15 分钟窗口最多 10 次；超出返回 429 + `Retry-After`。经过反向代理时，对端地址是代理地址，这一窗口对所有客户端共享（见第 12 节）。
 
 ### 5.4 入口的存在性、CORS 与缓存头
 
@@ -241,6 +257,9 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `GET /api/admin/settings` | Cookie | `200`，`{ revision, fields, groups }`；每行含 `key/group/label/type/min/max/options/baselineValue/effectiveValue/source/appliesOn` |
 | `PATCH /api/admin/settings` | Cookie + Origin + CSRF | `200`，返回同结构的已提交配置；请求体 `{ baseRevision, set?, reset? }` |
 | `GET /api/admin/settings/history?limit=20` | Cookie | `200`，`{ items: [{ revision, at, actor, setKeys, resetKeys }] }`，`limit` 1–100，默认 20 |
+| `GET /api/admin/tasks` | Cookie | `200`，`{ tasks }`：三个任务的实时启用状态、Cron/时区与最近一次执行 |
+| `GET /api/admin/tasks/runs?page=1&limit=20&taskKey=&status=` | Cookie | `200`，分页 `{ items, total, page, limit }`；`limit` 1–100 |
+| `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`） |
 
 错误体统一为 `{ code, message, fieldErrors?, currentRevision?, retryAfterSeconds? }`：
 
@@ -249,15 +268,182 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `400` | `invalid_request` | 参数或字段校验失败（整批拒绝） | 按 `fieldErrors` 定位，保留草稿 |
 | `401` | `unauthenticated` | 未登录、凭据错误、会话失效 | 回登录页 |
 | `403` | `forbidden` | Origin 不匹配或 CSRF 校验失败 | 停止写入，重新加载会话 |
-| `404` | `not_found` | 实例不是 `manage` 模式，或路径不存在 | 检查部署模式与入口 |
-| `409` | `revision_conflict` | `baseRevision` 与主库不一致 | 用 `currentRevision` 重新拉取、核对后重提 |
+| `404` | `not_found` | 实例不是 `manage` 模式、未知任务键，或路径不存在 | 检查部署模式、任务键与入口 |
+| `409` | `revision_conflict` / `task_running` | 配置版本冲突，或该任务已有执行中的记录 | 配置冲突：用 `currentRevision` 重新拉取后重提；任务冲突：等本次结束后再触发 |
 | `415` | `unsupported_media_type` | 带请求体但 `Content-Type` 不是 JSON | 修正请求格式 |
 | `429` | `rate_limited` | 登录尝试超过 10 次/15 分钟 | 按 `Retry-After` 等待 |
-| `503` | `unavailable` | 管理存储不可用，或配置文档结构不兼容（禁止写入） | 保留草稿，恢复后重读 |
+| `503` | `unavailable` | 管理存储不可用、配置文档结构不兼容（禁止写入），或任务执行记录存储不可用 | 保留草稿 / 稍后重试，恢复后重读 |
 
 所有接口路径都以 `/api/admin` 为前缀；`/api/admin` 只允许同源访问。
 
-## 7. 本地开发
+## 7. 定时任务中心
+
+左侧菜单「定时任务」对应 `/admin/#/tasks`，用于观察和手动触发三类后台任务。它**只负责展示和触发**：调度器的启停、Cron 表达式和时区仍由部署配置与既有运维接口管理（见[第 12 节](#_12-已知限制-首版)）。
+
+### 7.1 页面与用户可见行为
+
+- **任务概览**：每个任务一张卡片，显示展示名与说明、**实时启用状态**（读进程内调度器实例，能反映运行期 `start`/`stop`）、Cron 表达式、时区，以及最近一次执行的状态、开始时间、耗时和错误。
+- **执行记录表格**：服务端分页（默认每页 20 条，可选 10/20/50，上限 100），可按任务和状态筛选，按开始时间倒序；每行含任务、触发方式（`cron`/`manual`）、状态、开始/结束时间、耗时、操作者，点开可看摘要与错误的详情。
+- **手动触发**：每个任务卡片上的「手动触发」按钮会先弹确认框（确认按钮文案「立即执行」），提交 `POST /api/admin/tasks/:taskKey/run`。拿到 `202` 后该任务进入执行中状态，页面在**有 running 任务（或正在提交）时每 5 秒轮询**概览与执行记录，全部结束后自动停止。失败按错误码提示：`409` 已有执行中（页面提示「任务正在执行中，请等待本次结束」）、`404` 未知任务、`503` 存储不可用。
+
+任务卡片上的「启用」和「正在执行」是两个独立状态：前者来自当前进程的调度器实例，后者来自数据库里的 `running` 记录（跨实例）。
+
+### 7.2 三个任务
+
+任务登记在 `src/task-runs/task.registry.ts` 的 `SCHEDULED_TASKS`。任务键会写进 `task_runs.taskKey`，**不要改名**（历史记录依赖它）；新增任务 = 注册表加一项 + `AdminTasksService.dispatch()` 加执行分支 + 对应调度器用 `TaskRunsService` 记录 Cron 执行。
+
+| 任务键 | 展示名 | 做什么 | `staleAfterMinutes` |
+| --- | --- | --- | --- |
+| `hot-data-fetch` | 热榜抓取 | 刷新全部启用来源并写入历史库；「全部启用来源」与 `/api/scheduler/trigger` 的语义一致 | 15 |
+| `daily-brief` | 每日简报 | 抓取配置的来源并调用 AI 生成当日简报；当天已有 `success` 时直接复用 | 30（与 `BRIEF_GENERATING_TIMEOUT_MINUTES` 默认值一致） |
+| `news-brief` | 新闻简报 | 按启用的新闻板块逐板块生成；每个板块已有 `success` 时跳过 | 30（与 `NEWS_BRIEF_GENERATING_TIMEOUT_MINUTES` 默认值一致） |
+
+Cron 由三个调度器在调度入口写记录：`trigger: "cron"`、`actor: "scheduler"`；后台手动触发写 `trigger: "manual"`、`actor: "admin"`。两者共用同一套记录与并发锁。
+
+### 7.3 状态、并发锁与超时回收
+
+执行记录只有三个状态：`running`（正在执行，持有锁）、`success`（任务分支正常结束）、`failed`（抛异常、全部来源/板块失败，或进程中断后被回收）。
+
+并发控制依赖 `task_runs` 上的唯一**部分索引**：`{ taskKey: 1 }` + `partialFilterExpression: { status: "running" }`。效果是**同一任务在全集群内同时最多一条 running 记录**，Cron 与手动触发抢同一把锁：
+
+- Cron 抢不到锁：记一条 warn 后跳过本轮，不排队；
+- 手动触发抢不到锁：返回 `409`（`code: "task_running"`）。
+
+进程崩溃或容器被 kill 会留下卡在 `running` 的记录。**打开任务页（`GET /api/admin/tasks`）或下一次触发前**，`TaskRunsService` 会先把超过 `staleAfterMinutes`（热榜 15 分钟、两类简报各 30 分钟）的 running 记录批量标记为 `failed`，`error` 为「任务超时或进程中断，已自动标记为失败」，`finishedAt` 记为当前时间；`startRun()` 随后再抢占新记录。读时回收是刻意设计：否则「执行中」会一直禁用「手动触发」按钮，只能等下一次 Cron（热榜默认 12 小时一次）才能解除。注意：
+
+- 回收只在该任务被触发时发生，所以回收前的手动触发仍返回 `409`、Cron 继续跳过；
+- 回收不补 `durationMs`，记录只有开始时间和回收时间；
+- 收尾写入带 `status: "running"` 条件：迟到的回调不会把已回收的记录改回 `success`，只会记一条 warn；
+- 执行记录写入失败（Mongo 不可用）时，Cron 会**跳过本轮**而不是在没有记录的情况下执行任务；手动触发返回 `503`。
+
+### 7.4 执行记录、分页与筛选
+
+- `GET /api/admin/tasks/runs` 服务端分页：`page` 默认 1，`limit` 默认 20、上限 100；`taskKey` 与 `status` 是可选过滤，取值白名单校验，未知值返回 `400`。
+- 按 `startedAt` 倒序；`total` 是带过滤条件的总数，页面据此分页。
+- 一条记录包含 `id`（`randomUUID()`，也是触发接口返回的 `runId`）、`taskKey`/`taskLabel`、`trigger`、`status`、`startedAt`、`finishedAt`、`durationMs`、`actor`、`summary`、`error`。
+- `summary` 用 Mixed 原样保存，各任务字段不同：
+  - `hot-data-fetch`：`{ sourceCount, succeeded, failed, failedSources: [{ source, error }] }`，失败来源最多列 10 个；
+  - `daily-brief`：`{ briefDate, period, status, model }`，只写有值的字段；
+  - `news-brief`：`{ briefDate, period, succeeded, failed, categories: [{ category, status, error? }] }`。
+- 记录只保留 30 天：`{ startedAt: 1 }` 上的 TTL 索引在开始 30 天后删除文档，后台看不到更早的历史。
+
+### 7.5 手动触发语义
+
+`POST /api/admin/tasks/:taskKey/run`：
+
+- 必须 `manage` 模式、有效会话，并带 `Origin` 与 `X-CSRF-Token`；
+- 成功返回 `202 Accepted` 和 `{ runId, taskKey, status: "running" }`，**只表示已抢占执行权，不表示执行成功**；
+- 真正的执行在服务进程内异步进行，结果写进执行记录，前端轮询记录看结果；
+- **不会 `force`**：每日简报当天已有 `success` 时按现有逻辑直接复用（不重复消耗 AI 额度）；新闻简报逐板块跳过已有 `success` 的板块；热榜抓取按「全部启用来源」刷新（不受来源 `interval` 限制，但仍遵守来源启用状态与 `IGNORE_SAVE_SOURCES` 等既有规则）；
+- 未知任务键返回 `404`；已有执行中返回 `409`（`code: "task_running"`）；执行记录存储不可用返回 `503`；
+- 没有取消/中断接口：手动触发后只能等它结束；进程中断留下的 running 由读任务页或下次触发时的 stale 回收处理。
+
+排障提示：新闻简报的板块如果**全部**因为「已有成功记录」而跳过，本次执行记为 `success`（`summary.succeeded` 为 0，`summary.categories` 里是 `status: "skipped"`）；只有**每个板块都 failed** 时才会把执行记为 `failed` +「所有板块生成失败」。
+
+### 7.6 集合与索引
+
+`task_runs` 集合（`src/database/schemas/task-run.schema.ts`）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `_id` | `randomUUID()`，同时是触发接口返回的 `runId` |
+| `taskKey` | 三个任务键之一 |
+| `trigger` | `cron` / `manual` |
+| `status` | `running` / `success` / `failed` |
+| `startedAt` / `finishedAt` / `durationMs` | 起止时间与耗时（被回收的记录没有 `durationMs`） |
+| `actor` | `scheduler`（Cron）或 `admin`（手动触发） |
+| `summary` | 各任务自己的结构化摘要（Mixed） |
+| `error` | 失败原因 |
+
+索引：
+
+| 索引 | 用途 |
+| --- | --- |
+| `{ taskKey: 1, startedAt: -1 }` | 按任务看最近执行 |
+| `{ startedAt: -1 }` | 全局按时间倒序分页 |
+| `{ status: 1 }` | 按状态筛选 |
+| `{ startedAt: 1 }`，`expireAfterSeconds: 30 天` | 只保留最近 30 天 |
+| `{ taskKey: 1 }`，`unique`，`partialFilterExpression: { status: "running" }` | 同一任务同时只有一次执行（Cron 与手动共用） |
+
+启动后可以核对索引（Mongoose 默认自动创建，生产库账号需要建索引权限）：
+
+```bash
+mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexes()'
+```
+
+### 7.7 关键文件与数据流
+
+| 位置 | 作用 |
+| --- | --- |
+| `src/task-runs/task.registry.ts` | 三个任务的注册表：展示名、说明、`staleAfterMinutes`、任务键白名单 |
+| `src/task-runs/task-runs.service.ts` | 执行记录读写：抢占（先回收 stale 再写 running）、收尾、分页列表、最近记录 |
+| `src/task-runs/task-runs.module.ts` | 只依赖 `DatabaseModule`，被三个调度器与 `AdminModule` 导入，不能反向依赖业务模块 |
+| `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` Schema、索引与查询（`insertRunning` / `finish` / `list` / `reclaimStale`） |
+| `src/admin/tasks/admin-tasks.controller.ts`、`admin-tasks.service.ts`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览（实时状态 + 最近执行）、分页记录、手动触发与异步执行 |
+| `src/scheduler/scheduler.service.ts`、`src/daily-brief/daily-brief.scheduler.ts`、`src/news-brief/news-brief.scheduler.ts` | Cron 入口用 `TaskRunsService` 记录执行；抢不到锁就跳过本轮 |
+| `apps/admin-web` 的定时任务页面 | 概览卡片、服务端分页表格、手动触发与轮询 |
+
+数据流：
+
+```text
+Cron tick（三个调度器）
+   │ TaskRunsService.startRun(taskKey, trigger='cron')   ← 先 reclaimStale，再 insert running
+   ▼
+task_runs（running） ──> 执行任务 ──> finishRun(success/failed, summary/error)
+                                        │
+浏览器 /admin/#/tasks ──> GET /api/admin/tasks（概览）   │
+                       ──> GET /api/admin/tasks/runs ──┘
+                       ──> POST /api/admin/tasks/:taskKey/run
+                                │ 202 + runId，进程内异步 dispatch()
+                                └─> 复用调度器 / 简报 Service 的既有入口
+```
+
+### 7.8 API 与 curl 验证
+
+| 方法与路径 | 认证 | 结果 |
+| --- | --- | --- |
+| `GET /api/admin/tasks` | 会话 Cookie | `200`，`{ tasks: [{ key, label, description, enabled, running, cronExpression, timezone, lastRun }] }` |
+| `GET /api/admin/tasks/runs?page=&limit=&taskKey=&status=` | 会话 Cookie | `200`，`{ items, total, page, limit }`；`limit` 1–100，默认 20 |
+| `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`）；`503` 存储不可用 |
+
+curl 示例（登录与 `$COOKIE` / `$CSRF` / `$ORIGIN` / `$BASE` 见[第 10.2 节](#_10-2-登录并取-csrf)）。下面前三类检查不会触发任何真实任务：
+
+```bash
+# 任务概览：实时启用状态 + 最近一次执行
+curl -sS -b "$COOKIE" "$BASE/api/admin/tasks"
+
+# 分页 + 过滤：只看每日简报的成功记录
+curl -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?page=1&limit=10&taskKey=daily-brief&status=success"
+
+# 400：查询参数不在白名单（不会触发任务）
+curl -i -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?status=running-forever"
+
+# 404：未知任务键（不会触发任务）
+curl -i -sS -b "$COOKIE" -X POST \
+  -H "Origin: $ORIGIN" -H "X-CSRF-Token: $CSRF" \
+  "$BASE/api/admin/tasks/no-such-task/run"
+```
+
+观察 `409` 需要一个任务确实正在执行。推荐在**本地或隔离实例**上用 `hot-data-fetch` 练习（只抓热榜、不消耗 AI）：第一次触发返回 `202`，在它仍是 `running` 时立刻再触发一次得到 `409`；如果任务已经瞬间结束，则第二次也会 `202`，说明当时没有并发冲突。不要用 `daily-brief` / `news-brief` 连点验证，它们可能真的调用 AI：
+
+```bash
+# 第一次触发：202 + runId
+curl -i -sS -b "$COOKIE" -X POST \
+  -H "Origin: $ORIGIN" -H "X-CSRF-Token: $CSRF" \
+  "$BASE/api/admin/tasks/hot-data-fetch/run"
+
+# 立刻再触发一次：任务仍在 running 时返回 409 task_running
+curl -i -sS -b "$COOKIE" -X POST \
+  -H "Origin: $ORIGIN" -H "X-CSRF-Token: $CSRF" \
+  "$BASE/api/admin/tasks/hot-data-fetch/run"
+
+# 轮询本次执行结果（runId 来自触发响应，也可按 taskKey 看最近几条）
+curl -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?taskKey=hot-data-fetch&limit=5"
+```
+
+手工验证要点：`GET /api/admin/tasks` 的 `enabled` 应与当前调度器状态一致（例如 `SCHEDULER_AUTO_START=false` 时 `hot-data-fetch` 显示未启用）；手动触发后记录先出现 `running`，结束后变为 `success`/`failed` 并带 `durationMs`；`daily-brief` 当天已有成功记录时触发应快速返回 `success` 且不新增 AI 调用。
+
+## 8. 本地开发
 
 前端是 `apps/admin-web` 里的私有 React + Vite 应用，构建时复制到服务端 `dist/admin-web/`。开发时两个进程分开跑：
 
@@ -296,25 +482,25 @@ pnpm run dev:admin
 - **端口与 Origin 必须配对**：`ADMIN_ORIGIN` 是逐字符比较的，写到哪个地址就要用哪个地址打开页面。Vite 代理目标默认 `http://127.0.0.1:6689`，Nest 换端口时用 `ADMIN_API_TARGET=http://127.0.0.1:<port> pnpm run dev:admin`；不启 Vite、直接访问 Nest 时把 `ADMIN_ORIGIN` 改成 Nest 的地址（如 `http://localhost:6688`）。改 `.env` 后必须重启服务。
 - **`pnpm run dev` 与静态资源的坑**：`nest-cli.json` 开了 `deleteOutDir`，`pnpm run dev`（`nest start --watch`）启动时会清空整个 `dist/`，包括 `pnpm run build` 复制进去的 `dist/admin-web/`。因此服务端按优先级挂载多个候选目录：`dist/admin-web`（发布形态）→ `apps/admin-web/dist`（工作区构建产物，`nest` 不会清）→ 相对 cwd 的两个兜底。只要执行过一次 `pnpm run build` 或 `pnpm run build:admin`，`pnpm run dev` 下访问 `http://127.0.0.1:<PORT>/admin/` 仍然可用；两者都没有时会打警告但**不阻断启动**，构建前端后刷新即可，无需重启。`pnpm run dev:admin`（Vite 5173）有自己的 HMR，不受影响。
 
-### 7.1 前端实现（apps/admin-web）
+### 8.1 前端实现（apps/admin-web）
 
-前端是 React 19 + **Ant Design 6** 的单页应用，运行依赖只有 `react`、`react-dom`、`antd`、`@ant-design/icons`。整体是正式后台形态：左侧固定 Sider 菜单 + 右侧 Header/Content。
+前端是 React 19 + **Ant Design 6** 的单页应用，运行依赖只有 `react`、`react-dom`、`antd`、`@ant-design/icons`。整体是正式后台形态：左侧固定 Sider 菜单（运行时配置 / 变更记录 / 定时任务）+ 右侧 Header/Content。
 
 - **布局与组件**：`src/routes.tsx` 用 antd `Layout`（Sider 宽 220、可折叠、窄屏自动收起）+ Header（折叠按钮、面包屑、用户下拉退出）+ Content（最大宽度 1200 居中）；页面使用 `Card` / `Table` / `Form` / `InputNumber` / `Switch` / `Select` / `Radio` / `Tag` / `Popconfirm` / `Alert` / `Skeleton` / `Result`。`src/main.tsx` 全局包 `ConfigProvider`（`zh_CN` 语言包 + 主题 token）与 antd `App`，站内反馈统一用 `App.useApp()` 的 `message` / `modal`（不使用静态方法）。
-- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态仍与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/history`。
-- **交互**：设置页的「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、`409` 时行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承。
+- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/history`、`/admin/#/tasks`。
+- **交互**：设置页的「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、`409` 时行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承；定时任务页展示三个任务的实时状态与最近执行、服务端分页的记录表格（任务/状态筛选、详情弹窗）、触发确认，并在有 running 记录期间每 5 秒轮询（结束自动停止），`409`/`404` 分别提示「任务正在执行中」与未知任务。
 - **契约**：通过 `apps/admin-web/tsconfig.json` 的路径别名 `@contracts` 引用 `src/admin/contracts.ts`，**只能 `import type`**；`contracts.ts` 不允许引入任何运行时依赖（否则服务端依赖会被打进浏览器包）。请求客户端在 `apps/admin-web/src/api/admin.ts`，统一处理同源 Cookie、内存中的 CSRF 令牌和错误映射。
 - **产物体积**：antd 打入单个 chunk 后约 1.17 MB（gzip ≈ 377 KB），CSS 约 3.4 KB。当前未做代码分割；需要进一步优化时可加 `manualChunks` 或按页动态 import。
 - 设计稿 `admin-console-design.md` 是实施前草案，其中「前端声明 react-router / 使用 React Router HashRouter」等描述与最终实现不同；前端实现以本节为准。
 
-### 7.2 其他约定
+### 8.2 其他约定
 
 - `pnpm run lint` 同时检查服务端、测试和前端；只查前端可以用 `pnpm --filter @ttkit/admin-web run lint`，只查服务端用 `pnpm exec eslint "src/**/*.ts"`。
 - 管理 API 的类型契约、字段范围改动都在 `settings.registry.ts` 和 `contracts.ts`，前端不需要重复实现校验。
 
-## 8. 部署要点
+## 9. 部署要点
 
-### 8.1 通用
+### 9.1 通用
 
 - 生产建议先以默认 `off` 部署新包，确认 `/health` 正常后再在管理实例改用 `manage`。
 - `ADMIN_SESSION_SECRET` 在同一部署的所有管理实例之间必须一致，否则某个实例签发的会话在另一个实例上无效。
@@ -329,7 +515,7 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval \
 - `ADMIN_ORIGIN` 填**浏览器地址栏**里的 Origin：经 TLS 网关访问 `https://ops.example.com/admin/` 时填 `https://ops.example.com`，不要填 `http://127.0.0.1:6689`。
 - 应用没有内置的多管理员体系：一套部署只有一个账号，变更记录的操作主体固定为 `admin`。
 
-### 8.2 Docker
+### 9.2 Docker
 
 镜像内应用以非 root 用户 `nestjs`（uid 1001）运行，工作目录是 `/app`。`manage` 模式启动时凭据加载器会读 `/app/.env`，而 `.dockerignore` 把 `.env` 排除在镜像之外，因此**必须在 Compose 里只读挂载宿主的 `.env`**：
 
@@ -352,7 +538,7 @@ docker compose exec app node -e "require('node:fs').readFileSync('/app/.env')" &
 ```
 
 - `ADMIN_MODE`、`ADMIN_ORIGIN`、`ADMIN_SESSION_SECRET` 可以写在挂载的 `.env` 里，也可以走 Compose `environment`；但 `ADMIN_USERNAME` / `ADMIN_PASSWORD` **只有挂载文件里的值有效**。
-- 端口与入口：Compose 默认只把 `127.0.0.1:6689` 发布到宿主，后台应经同源的 TLS 网关访问（见 8.4），`ADMIN_ORIGIN` 用网关域名。
+- 端口与入口：Compose 默认只把 `127.0.0.1:6689` 发布到宿主，后台应经同源的 TLS 网关访问（见 9.4），`ADMIN_ORIGIN` 用网关域名。
 - 验收：
 
 ```bash
@@ -362,7 +548,7 @@ curl -i http://127.0.0.1:6689/api/admin/settings   # 未登录应为 401，而�
 
 直接启动镜像之外的场景（`docker run`）同理：把含凭据的 `.env` 挂载到 `/app/.env:ro`，并保证容器用户可读。
 
-### 8.3 PM2
+### 9.3 PM2
 
 `manage` 模式需要的凭据文件由 CLI 的 `--config` 决定，因此推荐让 PM2 通过 CLI 启动服务，而不是直接跑 `dist/main.js`：
 
@@ -389,13 +575,13 @@ module.exports = {
 - `ADMIN_ORIGIN` 填对外地址（如 `https://ops.example.com`），端口仍由 `.env` 的 `PORT` 决定，PM2 不再覆盖端口。
 - 需要多个实例时，各实例共享 Mongo、相同的启动基线和相同的 `ADMIN_SESSION_SECRET`；但调度器是进程内实现，仍按现有约定只在指定实例启用调度。管理后台保存成功只保证接收写入的实例立即生效，其他实例 15 秒内更新。
 
-### 8.4 TLS 网关
+### 9.4 TLS 网关
 
 后台只支持同源访问：页面在 `/admin/`，接口在 `/api/admin/`，Cookie 的 `Path=/api/admin`。网关需要把这两个前缀一起反代到同一个实例，并保持浏览器地址与 `ADMIN_ORIGIN` 完全一致。示例见[网关与端口](../operations/gateway.md#管理后台入口-仅-manage-模式)。
 
 不要给 `/api/admin` 配 `Access-Control-Allow-Origin`：应用有意让管理接口只允许同源。同时继续用网关限制现有的生成、删除与调度写接口。
 
-## 9. 验证步骤与 curl 示例
+## 10. 验证步骤与 curl 示例
 
 下面的示例以「实例监听 `127.0.0.1:6689`、`ADMIN_MODE=manage`、`ADMIN_ORIGIN=http://127.0.0.1:6689`」为例；本地前后端分离开发时把 `ORIGIN` 换成 `http://127.0.0.1:5173`。**不要**把真实密码或会话密钥写进脚本或提交记录。
 
@@ -405,7 +591,7 @@ ORIGIN=http://127.0.0.1:6689
 COOKIE=/tmp/dha-admin.cookies
 ```
 
-### 9.1 未登录与模式闸门
+### 10.1 未登录与模式闸门
 
 ```bash
 # 未登录：401（不是 404，说明实例处于 manage 模式）
@@ -416,7 +602,7 @@ curl -i -sS "$BASE/admin/"
 curl -i -sS "$BASE/api/admin/settings"
 ```
 
-### 9.2 登录并取 CSRF
+### 10.2 登录并取 CSRF
 
 ```bash
 curl -sS -c "$COOKIE" \
@@ -430,7 +616,7 @@ CSRF=$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync(
 
 缺少或写错 `Origin` 会得到 `403`；带请求体但没用 JSON 会得到 `415`。
 
-### 9.3 读配置
+### 10.3 读配置
 
 ```bash
 curl -sS -b "$COOKIE" "$BASE/api/admin/settings" \
@@ -444,7 +630,7 @@ REV=$(curl -sS -b "$COOKIE" "$BASE/api/admin/settings" \
   | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(String(JSON.parse(s).revision)))")
 ```
 
-### 9.4 安全的 no-op 提交
+### 10.4 安全的 no-op 提交
 
 空 `set` 且不 `reset` 时，整批计算出的覆盖集与当前一致，不会写库、不会递增版本，返回当前版本。适合先确认会话、Origin、CSRF 三层链路是通的：
 
@@ -457,7 +643,7 @@ curl -sS -b "$COOKIE" -X PATCH \
   "$BASE/api/admin/settings" > /dev/null && echo "no-op PATCH ok（revision 仍为 $REV）"
 ```
 
-### 9.5 修改一项并核对
+### 10.5 修改一项并核对
 
 ```bash
 curl -sS -b "$COOKIE" -X PATCH \
@@ -470,9 +656,9 @@ curl -sS -b "$COOKIE" -X PATCH \
 node -e "const r=require('/tmp/dha-patched.json');const f=r.fields.find(x=>x.key==='CACHE_TTL');console.log('revision',r.revision,'source',f.source,'effective',f.effectiveValue)"
 ```
 
-预期 `revision` 加 1、`source` 为 `override`、`effectiveValue` 为 `900`。之后再执行 9.4 的 no-op 提交，用新的 `REV` 可以确认「覆盖集没变就不递增」。
+预期 `revision` 加 1、`source` 为 `override`、`effectiveValue` 为 `900`。之后再执行 10.4 的 no-op 提交，用新的 `REV` 可以确认「覆盖集没变就不递增」。
 
-### 9.6 版本冲突（409）
+### 10.6 版本冲突（409）
 
 在一次真实修改之后（版本不为 0），故意用旧版本号提交：
 
@@ -487,7 +673,7 @@ curl -i -sS -b "$COOKIE" -X PATCH \
 
 响应应为 `409`，body 里 `code: "revision_conflict"` 并带 `currentRevision`。
 
-### 9.7 恢复继承
+### 10.7 恢复继承
 
 ```bash
 REV=$(curl -sS -b "$COOKIE" "$BASE/api/admin/settings" \
@@ -503,7 +689,7 @@ curl -sS -b "$COOKIE" -X PATCH \
 
 预期 `revision` 再加 1（恢复继承仍递增）、`source` 回到 `baseline`、生效值等于启动配置。
 
-### 9.8 变更记录与退出
+### 10.8 变更记录与退出
 
 ```bash
 curl -sS -b "$COOKIE" "$BASE/api/admin/settings/history?limit=20"
@@ -515,7 +701,7 @@ curl -i -sS -b "$COOKIE" -X POST \
 curl -i -sS "$BASE/api/admin/settings"   # 不带 Cookie：401
 ```
 
-### 9.9 重启与就绪
+### 10.9 重启与就绪
 
 ```bash
 curl -i -sS "$BASE/ready"                # 200 {"status":"ready","checks":{...}}
@@ -523,9 +709,9 @@ curl -i -sS "$BASE/ready"                # 200 {"status":"ready","checks":{...}}
 curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与会话仍在"
 ```
 
-切回 `ADMIN_MODE=read` 并重启后，再执行 9.1 的 404 检查，同时确认业务接口仍按覆盖值运行；切回 `off` 并重启后，业务接口回到启动配置。
+切回 `ADMIN_MODE=read` 并重启后，再执行 10.1 的 404 检查，同时确认业务接口仍按覆盖值运行；切回 `off` 并重启后，业务接口回到启动配置。
 
-## 10. 回退方案
+## 11. 回退方案
 
 - **撤回单项改动**：在后台点「恢复继承」提交（走同一 PATCH 接口，参与并发检查和审计）；也可以用新版本提交旧值。
 - **只关闭管理入口**：`ADMIN_MODE=read` 并重启。覆盖继续生效，`/admin` 与 `/api/admin` 返回 404，不再需要管理员凭据。
@@ -534,7 +720,7 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 - **程序版本回退**：如果旧版本不认识已存的 `schemaVersion`，先用 `off` 运行（不读配置文档、不覆盖原始数据），恢复到兼容版本后再启用 `read` / `manage`。
 - 不要直接删 `runtime_settings` 文档来「重置」：那等于清空所有覆盖与变更记录，版本回到 0。需要清空时优先逐项恢复继承。
 
-## 11. 已知限制（首版）
+## 12. 已知限制（首版）
 
 - **表单范围**：后台只序列化第 2 节列出的 12 个键。以下配置不能在线修改，仍需改 `.env` 并重启：
   - 供应商密钥与地址：`OPENAI_API_KEY`、`OPENAI_API_BASE_URL`、`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY` 及各自的超时、结果数等；
@@ -548,7 +734,13 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 - **会话不可续期**：绝对 8 小时，没有滑动续期；也没有在界面上主动踢出其他会话的入口（换凭据/密钥并重启可全部失效）。
 - **模式不可热切换**：`ADMIN_MODE` 只在启动时读取，切换必须重启。
 - **多实例最终一致**：保存成功只代表接收写入的实例已生效，其他实例最多约 15 秒 + 查询耗时后更新；没有分布式推送。
+- **调度器启停仍在外部**：定时任务页只展示实时启用状态和 Cron/时区，**不提供启停**。启动、停止、重配继续走既有运维接口：热榜 `/api/scheduler/start|stop|reconfigure`、每日简报 `/api/briefs/scheduler/*`、新闻简报 `/api/news-briefs/scheduler/*`（网关限制写接口）；Cron 表达式和时区仍由 `.env` 决定（不在 12 个可编辑键内）。
+- **手动触发不可 force、不可取消**：`POST /api/admin/tasks/:taskKey/run` 没有 `force` 参数，简报已有成功记录时会复用/跳过板块；也没有取消或中断执行中任务的接口，只能等它结束，进程中断留下的 running 在打开任务页或下次触发时按 `staleAfterMinutes` 回收。
+- **执行记录绑定业务执行**：Cron 与手动触发都要先写 `running` 记录；Mongo 不可用导致记录写不进去时，Cron 会跳过本轮（不会在没有记录的情况下执行任务），手动触发返回 `503`。
+- **执行记录只保留 30 天**：TTL 索引按 `startedAt` 删除，后台分页看不到更早的历史；分页 `limit` 上限 100。
+- **任务键不可改名**：`taskKey` 是历史记录的外键，改名会让旧记录失去对应任务；新增任务需要改注册表、`AdminTasksService.dispatch()` 和执行记录调用点。
+- **新闻简报全板块跳过**：板块全部因「已有成功记录」而跳过时记为 `success`（看 `summary.categories` 的 `status: "skipped"`）；只有全部板块都 `failed` 才记为失败。
 - **存储不可用时的读行为**：已有快照的实例 `GET /settings` 可能返回最后一次成功同步的版本（可能不是最新），保存和历史接口返回 503；首次读取成功前所有依赖快照的业务入口返回 503。
-- **前端路由**：纯 hash 路由（`/admin/#/login`、`#/settings`、`#/history`），不提供 history 回退的深链接；入口 HTML 每次回源校验。
+- **前端路由**：纯 hash 路由（`/admin/#/login`、`#/settings`、`#/history`、`#/tasks`），不提供 history 回退的深链接；入口 HTML 每次回源校验。
 - **静态资源缺失**：`manage` 模式下如果 `dist/admin-web/` 不存在（例如只跑了 `build:server`），启动日志会报「管理后台静态资源缺失」，页面 404，但 `/api/admin` 仍可用。跑一次 `pnpm run build` 即可。
 - **密码格式**：按原文校验，不做强度校验以外的规则；长度 16–128 字符，部署时自行使用足够随机的密码。
