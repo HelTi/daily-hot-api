@@ -66,7 +66,7 @@ daily-hot-api --config /etc/daily-hot-api/prod.env
 
 ### 管理模式：`--config` 同时决定管理员凭据来源
 
-`ADMIN_MODE=manage` 时，管理员账号和密码**只从 CLI 实际选中的配置文件里读取**（即上面 1–4 的解析结果，由服务端 `bootstrap({ envFile })` 直接解析该文件），进程环境变量里的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 不生效。因此用 systemd、PM2 或容器包装 CLI 时，要把 `--config`（或 `DAILY_HOT_API_ENV_FILE`）显式指向含凭据的那份文件：
+`ADMIN_MODE` 本身也**只从 CLI 实际选中的配置文件读取**（文件缺省或留空即 `off`，父进程导出的同名变量不生效）；`ADMIN_MODE=manage` 时，管理员账号和密码**只从 CLI 实际选中的配置文件里读取**（即上面 1–4 的解析结果，由服务端 `bootstrap({ envFile })` 直接解析该文件），进程环境变量里的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 不生效。因此用 systemd、PM2 或容器包装 CLI 时，要把 `--config`（或 `DAILY_HOT_API_ENV_FILE`）显式指向含凭据的那份文件：
 
 ```bash
 daily-hot-api start -d --config /etc/daily-hot-api/prod.env

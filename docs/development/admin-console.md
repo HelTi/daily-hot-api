@@ -18,7 +18,7 @@
 | `read` | 读取并应用 Mongo 中的覆盖项，与 `manage` 完全相同 | 同 `off`，返回 404 | 无需管理密码的业务副本，或临时关闭管理入口但保留覆盖 |
 | `manage` | 读取并应用覆盖项 | 开放登录页和 `/api/admin`，必须配置管理员凭据、Origin 和会话密钥 | 唯一可以修改配置的部署 |
 
-`off`/`read` 与 `manage` 都只认启动时读到的 `ADMIN_MODE`，运行期没有切换接口，改模式必须改 `.env` 并重启。
+`off`/`read` 与 `manage` 都只认启动时读到的 `ADMIN_MODE`，运行期没有切换接口，改模式必须改 `.env` 并重启。用 CLI 启动时，`ADMIN_MODE` **只从 CLI 选定的配置文件读取**（`--config` / `DAILY_HOT_API_ENV_FILE` / `<cwd>/.env` / `<home>/.env` 的解析结果），文件缺省或留空即 `off`，父进程导出的同名环境变量不会生效——这样 Agent Skill 的隔离实例不会继承运维 shell 里的 `ADMIN_MODE=manage`。直接 `node dist/main` 启动时仍按正常配置优先级。
 
 > **没有安装 MongoDB 时保持 `ADMIN_MODE=off`。** 管理后台的登录会话、配置覆盖和执行记录都存储在 MongoDB；`read`/`manage` 但数据库不可用时，管理接口会返回 `503`，`read` 下连依赖快照的热榜请求也会 `503`。只用 `npm install` 拉热榜 API、没有数据库的用户不需要后台：`off` 模式下 `/admin` 与 `/api/admin/*` 全部 404，也不会读库。
 

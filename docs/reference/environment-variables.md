@@ -18,7 +18,7 @@
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `ADMIN_MODE` | `off` | `off` / `read` / `manage`。`off` 只使用启动配置，不读库；`read` 读取并应用覆盖，但 `/admin` 与 `/api/admin` 返回 404；`manage` 额外开放登录页和后台 API。只在启动时读取，切换必须重启。会话、覆盖与执行记录都在 MongoDB，**没有数据库时保持 `off`** |
+| `ADMIN_MODE` | `off` | `off` / `read` / `manage`。`off` 只使用启动配置，不读库；`read` 读取并应用覆盖，但 `/admin` 与 `/api/admin` 返回 404；`manage` 额外开放登录页和后台 API。只在启动时读取，切换必须重启。用 CLI 启动时以 `--config` 选定的文件为准（缺省 `off`），父进程同名变量不生效；直接 `node dist/main` 仍按正常优先级。会话、覆盖与执行记录都在 MongoDB，**没有数据库时保持 `off`** |
 | `ADMIN_USERNAME` | 空 | 管理员账号，`manage` 时必填，1–64 字符，大小写敏感。**只从服务端 `.env` 文件读取**，进程环境变量里的同名值不生效 |
 | `ADMIN_PASSWORD` | 空 | 管理员密码，`manage` 时必填，16–128 字符，按原文校验。同样**只从服务端 `.env` 文件读取**，进程环境变量里的同名值不生效 |
 | `ADMIN_ORIGIN` | 空 | `manage` 时必填。浏览器访问后台的完整 Origin（协议 + 主机 + 端口），必须与地址栏一致，例如 `https://ops.example.com`；不能带路径、查询串、片段或用户信息。必须使用 HTTPS，回环地址（`127.0.0.1`、`::1`、`localhost`）允许 HTTP。本地前后端分离开发填 `http://127.0.0.1:5173` |

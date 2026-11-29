@@ -99,7 +99,7 @@ src/cli/commands/          start / stop / status / restart / logs
 - PID 通过 `ps` 校验是否仍是 daily-hot-api 进程，避免 PID 复用误杀。校验只匹配状态文件记录的 `entry` 与包内 `bin/dist` 入口路径（`processLooksLikeService(pid, { entry })`），**不要**把裸包名加回 markers：仓库目录、状态目录、日志路径里都含 `daily-hot-api`，任何在这些路径上工作的进程都会被误判。PS 不可用（Windows、受限沙箱）时退化为「存活即信任」。PID 存活但确认不属于本服务时，`stop` 会保留状态文件并提示用 `--force`，`status` 也保留状态文件；只有进程已退出或状态文件损坏时才自动清理。
 - `restart` 在旧实例停止失败时直接中止，不会继续启动新进程。
 - 后台日志写入 `<home>/logs/daily-hot-api.log`；前台模式标准输出到终端，不写日志文件。日志超过 10 MB 时在下一次 `start -d` 打开日志前轮转为 `.log.1` ~ `.log.3`（后台进程继承 fd，运行期间换不了文件）；`logs --clear` 原地清空。
-- 配置优先级：`--config` > `DAILY_HOT_API_ENV_FILE` > `<cwd>/.env` > `<home>/.env`；端口优先级：`--port` > `PORT` > 6689；监听地址优先级：`--host` > `HOST` > 0.0.0.0。绑定到具体地址时，端口检查和 `/health` 探测都要用 `probeHost()` 换算出的地址，否则会假阴性。
+- 配置优先级：`--config` > `DAILY_HOT_API_ENV_FILE` > `<cwd>/.env` > `<home>/.env`；端口优先级：`--port` > `PORT` > 6689；监听地址优先级：`--host` > `HOST` > 0.0.0.0。**例外：`ADMIN_MODE` 只认 CLI 选定的配置文件**（缺省或留空即 `off`），父进程导出的同名变量不会生效——避免运维 shell 里的 `ADMIN_MODE=manage` 泄漏进 Agent Skill 的最小实例；直接 `node dist/main` 启动时仍按正常优先级。绑定到具体地址时，端口检查和 `/health` 探测都要用 `probeHost()` 换算出的地址，否则会假阴性。
 - 不要使用 `--env-file`：Node.js 24 会抢先解析该参数（即使位于脚本路径之后），文件不存在时直接以退出码 9 失败。帮助和文档统一使用 `--config`，args 解析器保留 `--env-file` 作为兼容别名。
 - `/health` 判定不只看状态码：`checkHealth` 会校验响应体形状（`status` + `checks`），避免端口被其他服务占用时误判健康。
 - `src/main.ts` 导出 `bootstrap()` 与 `resolveViewsDir()`，仅在 `require.main === module` 时自动启动，供 CLI 复用；`app.listen(port, host)` 的 host 来自 `HOST`；模板目录优先从包根目录 `views/` 解析，兼容全局安装后在任意 cwd 运行，`cwd/views` 作为兜底。
