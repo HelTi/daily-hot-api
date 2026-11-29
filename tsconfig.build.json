@@ -3,5 +3,5 @@
   "compilerOptions": {
     "incremental": false
   },
-  "exclude": ["node_modules", "test", "dist", "**/*spec.ts"]
+  "exclude": ["apps/admin-web", "node_modules", "test", "dist", "**/*spec.ts"]
 }

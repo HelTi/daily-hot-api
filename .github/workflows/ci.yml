@@ -11,16 +11,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npx tsc --noEmit --incremental false
-      - run: npm run lint
-      - run: npm test -- --runInBand
-      - run: npm run test:e2e -- --runInBand
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm exec tsc --noEmit --incremental false
+      - run: pnpm run lint
+      - run: pnpm exec jest --runInBand
+      - run: pnpm run test:e2e --runInBand
       # CLI 的派生后台进程、状态文件与健康轮询只有真实跑一遍才能覆盖。
-      - run: npm run test:cli
-      - run: npm run pack:check
+      - run: pnpm run test:cli
+      - run: pnpm run test:package

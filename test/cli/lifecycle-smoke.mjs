@@ -5,27 +5,28 @@
  * 单元测试只覆盖到 helper，真正容易回归的是派生后台进程、状态文件、
  * 健康轮询这条链路，所以这里用真实进程跑一遍。
  *
- * 用法：node test/cli/lifecycle-smoke.mjs（需要先 npm run build）
+ * 用法：node test/cli/lifecycle-smoke.mjs（可传入安装后的 bin，默认需要先 pnpm run build）
  * 全程使用临时状态目录和空闲端口，不会碰开发者自己的实例。
  */
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(HERE, '..', '..');
-const BIN = path.join(REPO_ROOT, 'bin', 'daily-hot-api.js');
+const BIN = path.resolve(
+  process.argv[2] ??
+    fileURLToPath(new URL('../../bin/daily-hot-api.js', import.meta.url)),
+);
 
 function runCli(args, { timeoutMs = 90_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [BIN, ...args], {
-      cwd: REPO_ROOT,
+      cwd: os.tmpdir(),
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, DAILY_HOT_API_HOME: '', NODE_ENV: 'test' },
     });
@@ -78,8 +79,13 @@ function step(name) {
 }
 
 async function main() {
-  if (!existsSync(BIN) || !existsSync(path.join(REPO_ROOT, 'dist', 'cli'))) {
-    throw new Error('请先执行 npm run build');
+  if (
+    !existsSync(BIN) ||
+    !existsSync(
+      path.resolve(path.dirname(realpathSync(BIN)), '../dist/cli/index.js'),
+    )
+  ) {
+    throw new Error('缺少 CLI 构建产物，请先执行 pnpm run build');
   }
 
   const home = await mkdtemp(path.join(os.tmpdir(), 'dha-smoke-'));
@@ -141,6 +147,13 @@ async function main() {
     const body = await health.json();
     assert.equal(typeof body.status, 'string');
     assert.equal(typeof body.checks, 'object');
+
+    step('在包外目录启动也能渲染首页模板');
+    const homePage = await fetch(`http://127.0.0.1:${port}/`, {
+      signal: AbortSignal.timeout(5_000),
+    });
+    assert.equal(homePage.status, 200);
+    assert.match(await homePage.text(), /<title>每日热榜聚合 API<\/title>/);
 
     step('--host 127.0.0.1 只绑定回环地址');
     assert.equal(
@@ -218,6 +231,8 @@ async function isListeningOnAllInterfaces(port) {
 }
 
 main().catch((error) => {
-  console.error(`[smoke] 失败：${error instanceof Error ? error.stack : error}`);
+  console.error(
+    `[smoke] 失败：${error instanceof Error ? error.stack : error}`,
+  );
   process.exitCode = 1;
 });

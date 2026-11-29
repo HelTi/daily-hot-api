@@ -1,0 +1,11 @@
+packages:
+  - apps/admin-web
+
+# Keep runtime symlinks inside node_modules when Docker copies it between stages.
+enableGlobalVirtualStore: false
+
+allowBuilds:
+  '@nestjs/core': false
+  '@swc/core': true
+  esbuild: true
+  fsevents: true

@@ -2,7 +2,7 @@ import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { HotListsService } from './hot-lists.service';
 import { ConfigService } from '@nestjs/config';
 import { HotListQueryDto } from './dto/hot-list.dto';
-import { Response } from 'express';
+import type { Response } from 'express';
 import { RssService } from '../rss/rss.service';
 
 @Controller('hot-lists')

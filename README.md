@@ -102,8 +102,10 @@
 ```bash
 # clone项目
 git clone https://github.com/HelTi/daily-hot-api.git
-# 安装依赖
-$ npm install
+cd daily-hot-api
+# 启用 package.json 固定的 pnpm，安装前后端依赖
+corepack enable pnpm
+pnpm install --frozen-lockfile
 
 # 环境配置
 # 复制并修改环境配置文件
@@ -114,13 +116,14 @@ $ cp .env.example .env
  
 ```bash
 # 开发模式
-$ npm run dev
+$ pnpm run dev
 
-# 监听模式
-$ npm run start:dev
+# 管理前端开发入口（另开终端，访问 http://127.0.0.1:5173/admin/）
+$ pnpm run dev:admin
 
 # 生产模式
-$ npm run start:prod
+$ pnpm run build
+$ pnpm run start:prod
 ```
 
 ## 命令行工具（CLI）
@@ -141,7 +144,7 @@ daily-hot-api stop               # 停止服务
 从源码调试时，也可以构建后直接使用等价入口：
 
 ```bash
-npm run build
+pnpm run build
 node bin/daily-hot-api.js --help
 node bin/daily-hot-api.js start -d --config .env
 ```

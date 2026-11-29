@@ -162,7 +162,7 @@ PUT /api/scheduler/config/{source}
 
 ### 1. 启动服务
 ```bash
-npm run start:dev
+pnpm run start:dev
 ```
 
 ### 2. 查看定时任务状态

@@ -8,7 +8,7 @@ This file gives Codex and other coding agents project-specific guidance for `dai
 
 Core stack:
 
-- Node.js >= 24（CI、Dockerfile、.nvmrc 一致；npm >= 11，lockfile 由 npm 11 生成）
+- Node.js >= 24（CI、Dockerfile、.nvmrc 一致；根 package.json 固定 pnpm 版本，workspace 共用 pnpm-lock.yaml，npm >= 11 负责打包和发布）
 - NestJS 11
 - TypeScript
 - MongoDB with Mongoose
@@ -21,6 +21,7 @@ Core stack:
 ```text
 bin/
   daily-hot-api.js        npm bin shim (requires dist/cli/index.js)
+apps/admin-web/           Private React + Vite workspace, bundled into dist/admin-web/
 src/
   app.module.ts
   config/                 App configuration and validation
@@ -44,24 +45,26 @@ docs/
 ## Common Commands
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
-npm run format
-npm run start:prod
-npm run dev
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
+pnpm run format
+pnpm run start:prod
+pnpm run dev
 ```
 
 Notes:
 
-- `npm run lint` runs ESLint over `src` and `test`; the repository has had an existing e2e lint issue in `test/app.e2e-spec.ts`. Prefer `npx eslint "src/**/*.ts"` when validating source-only changes unless the task explicitly touches tests.
-- `npm run format` formats all `src/**/*.ts` and `test/**/*.ts`.
+- `pnpm run lint` checks the server, tests and React workspace. Use `pnpm exec eslint "src/**/*.ts"` for a server-only check.
+- `pnpm run format` formats all `src/**/*.ts` and `test/**/*.ts`.
 - If a dev/prod server is already using the configured port, run temporary verification with a different port, for example:
 
 ```bash
-PORT=6699 BRIEF_ENABLED=false npm run start:prod
+PORT=6699 BRIEF_ENABLED=false pnpm run start:prod
 ```
 
-CLI（先 `npm run build`，再用 `node bin/daily-hot-api.js` 等价于全局命令）：
+CLI（先 `pnpm run build`，再用 `node bin/daily-hot-api.js` 等价于全局命令）：
 
 ```bash
 node bin/daily-hot-api.js --help
@@ -101,7 +104,7 @@ src/cli/commands/          start / stop / status / restart / logs
 - `/health` 判定不只看状态码：`checkHealth` 会校验响应体形状（`status` + `checks`），避免端口被其他服务占用时误判健康。
 - `src/main.ts` 导出 `bootstrap()` 与 `resolveViewsDir()`，仅在 `require.main === module` 时自动启动，供 CLI 复用；`app.listen(port, host)` 的 host 来自 `HOST`；模板目录优先从包根目录 `views/` 解析，兼容全局安装后在任意 cwd 运行，`cwd/views` 作为兜底。
 - 退出码：`0` 成功、`1` 运行错误、`2` 用法错误、`3` status 未运行。
-- 发布前：`npm run build`、`npm run pack:check`，确认 tarball 不含 `.env`、docs 缓存或测试文件；`prepublishOnly` 会自动构建。CLI 单元测试在 `src/cli/*.spec.ts`，真实生命周期冒烟测试在 `test/cli/lifecycle-smoke.mjs`（`npm run test:cli`，用临时状态目录和空闲端口，CI 会跑）。
+- 发布前：`pnpm run build`、`pnpm run pack:check`，确认 tarball 不含 `.env`、docs 缓存或测试文件；`prepublishOnly` 会自动构建。CLI 单元测试在 `src/cli/*.spec.ts`，真实生命周期冒烟测试在 `test/cli/lifecycle-smoke.mjs`（`pnpm run test:cli`，用临时状态目录和空闲端口，CI 会跑）。
 
 ## Agent Skill（skills/daily-hot-api）
 
@@ -137,7 +140,7 @@ evals/daily-hot-api/       # 触发评测集 + run-trigger-eval.mjs（catalog/cl
 - `description` 不要写死来源数量（加来源就会失真，而改 description 必须重跑触发评测），用「60+」。
 - 修改 `description` 后必须重跑触发评测：`node evals/daily-hot-api/run-trigger-eval.mjs --dry-run`（CI）；发布前用 catalog + 至少一个真实宿主各跑一次并达到阈值。
 - 新增/删除热榜来源要同步 `skills/daily-hot-api/references/sources.md`，skill CI 会对比来源注册表与该文档，不一致直接失败。
-- 验证：`npm run test:skill`（等价 `node --test test/skill/*.test.mjs`）、`node evals/daily-hot-api/run-trigger-eval.mjs --dry-run`、`agentskills validate skills/daily-hot-api`、`npx -y skills@1.7.4 add . --list`。
+- 验证：`pnpm run test:skill`（等价 `node --test test/skill/*.test.mjs`）、`node evals/daily-hot-api/run-trigger-eval.mjs --dry-run`、`agentskills validate skills/daily-hot-api`、`npx -y skills@1.7.4 add . --list`。
 
 ## Configuration
 
@@ -365,10 +368,10 @@ curl -X DELETE 'http://localhost:6689/api/news-briefs/1900-01-01?category=tech&p
 curl -X DELETE 'http://localhost:6689/api/news-briefs/history?beforeDate=1900-01-01'
 ```
 
-Verification after `npm run build`:
+Verification after `pnpm run build`:
 
 ```bash
-PORT=6699 BRIEF_ENABLED=false NEWS_BRIEF_ENABLED=false npm run start:prod
+PORT=6699 BRIEF_ENABLED=false NEWS_BRIEF_ENABLED=false pnpm run start:prod
 curl http://localhost:6699/api/news-briefs/config
 curl http://localhost:6699/api/news-briefs/categories
 curl http://localhost:6699/api/news-briefs/scheduler/status
@@ -446,14 +449,14 @@ If the feature changes an existing documented area, update the existing doc inst
 For source changes:
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
 ```
 
 For daily brief route verification, after building:
 
 ```bash
-PORT=6699 BRIEF_ENABLED=false npm run start:prod
+PORT=6699 BRIEF_ENABLED=false pnpm run start:prod
 curl http://localhost:6699/api/briefs/config
 curl http://localhost:6699/api/briefs/latest
 ```
@@ -461,12 +464,13 @@ curl http://localhost:6699/api/briefs/latest
 For CLI / npm packaging changes:
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
-npm test
-npm run test:cli
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
+pnpm test
+pnpm run test:cli
 node bin/daily-hot-api.js --help
-npm run pack:check
+pnpm run pack:check
+pnpm run test:package
 ```
 
 For manual CLI lifecycle checks, use an isolated state directory and port so the developer's own instance is not touched:

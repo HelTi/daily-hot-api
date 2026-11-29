@@ -9,9 +9,10 @@ PM2 适合在已有 Node.js、MongoDB 和 Redis 的服务器上运行单实例�
 ## 准备
 
 ```bash
-npm ci
+corepack enable pnpm
+pnpm install --frozen-lockfile --prod=false
 cp .env.example .env
-npm run build
+pnpm run build
 ```
 
 编辑 `.env`，确认生产端口、MongoDB、Redis、CORS 和任务开关。生产服务器不要保留示例 API Key。
@@ -54,8 +55,8 @@ npx pm2 logs daily-hot-api
 
 ```bash
 git pull
-npm ci
-npm run build
+pnpm install --frozen-lockfile --prod=false
+pnpm run build
 npx pm2 restart daily-hot-api --update-env
 ```
 

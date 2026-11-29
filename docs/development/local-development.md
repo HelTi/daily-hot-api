@@ -2,10 +2,11 @@
 
 ## 准备环境
 
-项目要求 Node.js 20 或更高版本。
+源码开发使用 Node.js 24 和根目录 `package.json` 指定的 pnpm 版本。工作区包括根目录的 NestJS 服务端和 `apps/admin-web` 中的私有 React + Vite 应用。
 
 ```bash
-npm install
+corepack enable pnpm
+pnpm install --frozen-lockfile
 cp .env.example .env
 ```
 
@@ -20,38 +21,41 @@ BRIEF_ENABLED=false
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run dev` | 监听源码并启动 NestJS |
-| `npm run build` | 编译 TypeScript 到 `dist` |
-| `npm run start:prod` | 运行已构建的生产代码 |
-| `npx eslint "src/**/*.ts"` | 检查业务源码 |
-| `npm test` | 运行 Jest 单元测试 |
-| `npm run test:e2e` | 运行端到端测试 |
-| `npm run docs:dev` | 启动 VitePress 文档开发服务 |
-| `npm run docs:build` | 构建静态文档 |
-| `npm run docs:preview` | 预览文档构建产物 |
+| `pnpm run dev` | 监听源码并启动 NestJS |
+| `pnpm run dev:admin` | 单独启动管理前端开发服务器，访问 `http://127.0.0.1:5173/admin/` |
+| `pnpm run build:server` / `pnpm run build:admin` | 独立构建服务端或前端 |
+| `pnpm run build` | 构建两个包并将前端静态资源复制到 `dist/admin-web/` |
+| `pnpm run test:package` | 构建后在临时目录用 npm 全局安装打包结果，验证 CLI 和 Skill 的真实调用 |
+| `pnpm run start:prod` | 运行已构建的生产代码 |
+| `pnpm exec eslint "src/**/*.ts"` | 检查业务源码 |
+| `pnpm test` | 运行 Jest 单元测试 |
+| `pnpm run test:e2e` | 运行端到端测试 |
+| `pnpm run docs:dev` | 启动 VitePress 文档开发服务 |
+| `pnpm run docs:build` | 构建静态文档 |
+| `pnpm run docs:preview` | 预览文档构建产物 |
 
-仓库已有一个可能影响全量 `npm run lint` 的 e2e lint 问题。未修改测试时，优先使用源码范围的 ESLint 命令。
+`pnpm run lint` 检查服务端、测试和前端。
 
 ## 推荐验证顺序
 
 修改服务源码后：
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
 ```
 
 修改文档后：
 
 ```bash
-npm run docs:build
-npm run docs:preview
+pnpm run docs:build
+pnpm run docs:preview
 ```
 
 修改路由或每日简报后，可在其他端口做临时验证，避免占用现有服务端口：
 
 ```bash
-PORT=6699 BRIEF_ENABLED=false npm run start:prod
+PORT=6699 BRIEF_ENABLED=false pnpm run start:prod
 ```
 
 另一个终端执行：
@@ -75,7 +79,7 @@ curl http://localhost:6699/api/briefs/config
 VitePress 直接以 `docs/` 为内容根目录：
 
 ```bash
-npm run docs:dev
+pnpm run docs:dev
 ```
 
 导航和侧边栏配置位于 `docs/.vitepress/config.mts`。新增页面后应同时把它加入适当的侧边栏分组，并确保内部链接使用以 `/` 开头的文档路由。

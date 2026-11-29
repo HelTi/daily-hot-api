@@ -39,8 +39,8 @@ curl 'http://localhost:6689/hot-lists/eastmoney-stock?limit=20'
 ## 验证
 
 ```bash
-npm run build
-npx eslint "src/**/*.ts"
+pnpm run build
+pnpm exec eslint "src/**/*.ts"
 ```
 
 运行服务后可验证：

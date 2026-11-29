@@ -222,6 +222,8 @@ apps/admin-web/
 
 ## 7. pnpm workspace 迁移评估
 
+本次 workspace 迁移采用下表的首期方案。仓库已提供 React 开发入口、集成构建和实际安装包回归。登录、配置读写及 Nest 的管理端路由属于后续功能阶段。开发命令见[本地开发](/development/local-development)。
+
 ### 7.1 目录选择与工作量
 
 | 方案 | 可以独立管理什么 | 估算 |
@@ -251,7 +253,7 @@ pnpm 自动将根包纳入 workspace，因而可以同时保留根包的对外�
 | 部位 | 首期改动 | 全量迁至 `apps/server` 的额外改动 |
 | --- | --- | --- |
 | 依赖与锁文件 | 固定根 `packageManager` 的 pnpm 精确版本。先声明 workspace，再从现有 npm 11 的 `package-lock.json` 执行 `pnpm import`，比对解析差异并做干净安装。移除 `.gitignore` 对 `pnpm-lock.yaml` 的忽略，补充子包构建目录的忽略规则。所有使用旧锁的流程切换后删除旧锁，同步更新 `AGENTS.md` 和源码部署文档 | 根包设 `private: true`。版本号、`bin/main/files/publishConfig`、运行依赖和服务端脚本随公开包移入子目录 |
-| 直接依赖 | 当前三个调度器直接导入 `cron`，HTTP 层直接导入 `axios`，根包都未显式声明。补入服务端运行依赖，初次迁移对齐旧锁中的实际版本，尤其要与 `@nestjs/schedule` 使用的 CronJob 类型兼容。两处 Express 请求/响应仅用作类型，可以用 `import type` 和已声明的 `@types/express` | Nest、Jest、e2e、路径别名及 ESLint 的根目录随包调整 |
+| 直接依赖 | 迁移前三个调度器直接导入 `cron`，HTTP 层直接导入 `axios`，根包都未显式声明。补入服务端运行依赖，初次迁移对齐旧锁中的实际版本，尤其要与 `@nestjs/schedule` 使用的 CronJob 类型兼容。两处 Express 请求/响应仅用作类型，可以用 `import type` 和已声明的 `@types/express` | Nest、Jest、e2e、路径别名及 ESLint 的根目录随包调整 |
 | 构建与 CI | 更新 `ci.yml`、`docs.yml`、`publish.yml` 的安装步骤，使用固定 pnpm 和 `pnpm install --frozen-lockfile`。调整 CI 缓存键、文档工作流监听的锁文件、前后端 TypeScript 和 lint 范围。Vite 在前端包内构建 | 发布工作目录和包版本检查指向 `apps/server`。将 README、LICENSE、`.env.example` 和 `views/` 纳入子包交付 |
 | Docker 与 PM2 | `Dockerfile` 两处 `npm ci` 和 `deploy-pm2.sh` 都依赖旧锁。构建层先复制工作区文件、锁及两个 manifest，再安装和编译。生产层从同一锁安装服务端生产依赖，随镜像复制完整本地虚拟存储和符号链接目标。分别验证 Alpine 的 amd64、arm64 镜像 | 更新 Docker 复制来源、PM2 的 `cwd/script`、凭据文件挂载及探活路径。包内仍以 `dist/main.js` 启动 |
 | CLI 与 Skill | 复用现有源码检查。给 CLI 生命周期测试增加可传入安装后 bin 和工作目录的入口，覆盖实际安装包 | `test/cli/lifecycle-smoke.mjs` 通过仓库根找 `bin/`。`skill-ci.yml` 写死了 `src/host-lists/sources`。调整这两个检查的服务端路径，核对 `getPackageRoot()`、`resolveViewsDir()` 从实际安装目录解析 |
@@ -276,7 +278,7 @@ pnpm 自动将根包纳入 workspace，因而可以同时保留根包的对外�
 3. **模拟 Skill 用户。** 沿用 Skill CI 的 Node 22.20 和 24 矩阵，运行 `node --test test/skill/*.test.mjs`、触发集 `--dry-run`、`agentskills validate skills/daily-hot-api`、`npx -y skills@1.7.4 add . --list`。另在 Node 24 将 `DAILY_HOT_API_CLI` 指向上一步安装的候选 bin，走一遍隔离实例的 `ensure → sources → stop`。现有 Skill 会继承父进程环境，并用 `--config` 传入自己的最小配置。功能 PR 增加一个父进程设有 `ADMIN_MODE=manage` 的用例，确认新 CLI 按第 4.1 节从该文件取缺省值 `off`，旧 Skill 也能启动。另保留固定版本 npx 回退的测试。
 4. **按阶段放行。** 迁移 PR 先跑上述回归和容器、文档构建，再合入后台功能 PR。若迁移失败，回退该 PR 即恢复原 npm 锁和安装流程。已发布版本如需修复则发布新的补丁版本，Skill 可继续使用已验证的固定版本。
 
-本次评估用当前 `0.1.5` 工作树的构建产物制作了基线 `.tgz`，并在临时 workspace 中用私有前端包生成两个示例静态文件后再次用 npm 打包。文件清单从 492 项变为 494 项，新增的只有 `dist/admin-web/index.html` 和一个 JS 文件。`package.json`、bin、服务入口、CLI 入口和首页模板逐字节一致。现有 Skill 的 40 项测试通过。这次演练验证了包边界和文件布局，完整 React 构建、候选包的干净安装、Docker 和 OIDC 发版属于实施验收。
+首期迁移在 Node 24 上将实际构建的 npm 包与迁移前的 `0.1.5` 基线对照。原有 492 个路径全部保留，新包的 494 个路径中只增加了 `dist/admin-web/index.html` 和一个带哈希的 JS 文件。用 npm 在独立临时目录安装候选包后，CLI 生命周期、首页、健康检查和 Skill 的 `ensure → sources → stop` 均通过。可用 `pnpm run build`、`pnpm run test:package` 复验。
 
 ## 8. 构建、部署与回退
 
