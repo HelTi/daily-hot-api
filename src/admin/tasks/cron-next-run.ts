@@ -17,7 +17,13 @@ export function computeNextRunAt(
     const cronTime = timezone
       ? new CronTime(expression, timezone)
       : new CronTime(expression);
-    return cronTime.getNextDateFrom(from).toJSDate().toISOString();
+    // cron 的 getNextDateFrom(start) 默认用 start 自己的时区，不看 CronTime 的
+    // timeZone；必须显式传第二个参数，否则 UTC 容器里算出来的是进程时区的时间
+    // （本地 Asia/Shanghai 会掩盖这个问题）。
+    return cronTime
+      .getNextDateFrom(from, timezone || undefined)
+      .toJSDate()
+      .toISOString();
   } catch {
     return null;
   }
