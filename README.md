@@ -2,7 +2,7 @@
 
 一个基于 NestJS 的每日热榜聚合 API 服务，支持多个平台的热榜数据获取，支持手动部署，pm2部署、docker部署，支持定时保存热点数据与备份数据，支持查询历史热点数据，支持AI分析数据生成深度简报。
 
-📖 [在线文档](https://helti.github.io/daily-hot-api/) · [快速开始](./docs/guide/getting-started.md) · [API 参考](./docs/reference/api.md) · [开发指南](./docs/development/architecture.md)
+📖 [在线文档](https://helti.github.io/daily-hot-api/) · [快速开始](./docs/guide/getting-started.md) · [API 参考](./docs/reference/api.md) · [管理后台](./docs/guide/admin-console.md) · [开发指南](./docs/development/architecture.md)
 
 [![skills.sh](https://skills.sh/b/HelTi/daily-hot-api)](https://skills.sh/HelTi/daily-hot-api)
 
@@ -18,9 +18,43 @@
 - 🤖 AI分析数据生成深度简报
 - 📰 通用新闻简报：按财经、综合新闻、科技、体育板块生成统一结构的新闻条目（标题、简介、内容、来源），支持多板块聚合、历史分页查询和可选搜索增强（默认关闭）
 - 🖥️ 支持 npm 全局安装的 CLI，一条命令启动/停止热点服务
-- 🛠️ 可选管理后台（`/admin/`）：运行时调整 12 个配置项、查看变更记录、查看定时任务概览与执行记录并手动触发；
-  需要 MongoDB，默认关闭（`ADMIN_MODE=off`），详见[管理后台文档](./docs/development/admin-console.md)
-🧠 提供 Agent Skill，Claude Code、Codex、Cursor 等 agent 可直接查询热榜/历史/简报
+- 🛠️ 可选管理后台（`/admin/`）：运行时调整 12 个配置项、查看变更记录、查看定时任务概览与执行记录并手动触发（需要 MongoDB，默认关闭）
+- 🧠 提供 Agent Skill，Claude Code、Codex、Cursor 等 agent 可直接查询热榜/历史/简报
+
+## 管理后台（0.2.0 新增）
+
+登录后可以在**不修改 `.env`、不重启进程**的情况下调整运行时配置、查看变更记录，以及查看和触发定时任务。默认关闭（`ADMIN_MODE=off`），需要 MongoDB。
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/public/images/admin/settings.png" alt="运行时配置" /></td>
+    <td width="50%"><img src="docs/public/images/admin/tasks.png" alt="定时任务" /></td>
+  </tr>
+  <tr>
+    <td align="center">运行时配置：12 个键在线覆盖</td>
+    <td align="center">定时任务：下次执行、执行记录与手动触发</td>
+  </tr>
+</table>
+
+- **运行时配置**：12 个配置键支持「继承启动配置 / 后台覆盖」两种模式，保存即写入 MongoDB，按各键的生效时机被业务读取；版本冲突会提示重新加载，不会覆盖他人修改。
+- **变更记录**：记录每次保存的版本、时间、操作人与键名，可一键恢复继承；审计不记录具体值和密码。
+- **定时任务**：三个任务的启用状态、Cron、时区、下次自动执行时间和上次执行结果；执行记录服务端分页，支持按任务 / 状态 / 触发方式过滤；可手动触发（`202` + 轮询，全集群唯一执行锁）。
+- **安全**：管理员凭据只从 `.env` 文件读取（scrypt 哈希）、会话摘要存 MongoDB、Origin + CSRF 校验、登录限流、HttpOnly Cookie。
+- **无数据库可用**：`off` 模式下管理入口全部 404、不读库；误开 `read` / `manage` 但 Mongo 不可用时，启动日志和前端 503 文案都会给出提示。
+
+快速体验（需要 MongoDB）：
+
+```bash
+# .env
+ADMIN_MODE=manage
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=<至少 16 个字符的随机密码>
+ADMIN_ORIGIN=http://127.0.0.1:6689
+# 生成：openssl rand -base64 48 | tr '+/' '-_' | tr -d '='
+ADMIN_SESSION_SECRET=<生成结果>
+```
+
+启动后访问 `http://127.0.0.1:6689/admin/`。完整说明（三种模式、Docker / 网关配置、故障排查）见[管理后台使用指南](./docs/guide/admin-console.md)。
 
 ## 支持的站点
 

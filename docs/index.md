@@ -49,6 +49,11 @@ features:
     details: 支持本地、PM2 与 Docker Compose，Redis 和 MongoDB 可随服务一起运行。
     link: /operations/docker
     linkText: 部署服务
+  - icon: 🛠️
+    title: 管理后台
+    details: 登录后在浏览器里调整 12 个运行时配置、查看变更记录，并查看定时任务概览、执行记录与手动触发；需要 MongoDB，默认关闭。
+    link: /guide/admin-console
+    linkText: 打开管理后台
   - icon: 🖥️
     title: 命令行工具
     details: 已发布 npm 包 @ttkit/daily-hot-api，全局安装后可用 daily-hot-api 命令在前台或后台启动服务，并用 stop/status/logs 管理进程。
