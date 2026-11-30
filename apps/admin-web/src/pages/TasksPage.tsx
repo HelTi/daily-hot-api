@@ -335,7 +335,11 @@ function TaskCard({
   );
 }
 
-export function TasksPage() {
+export function TasksPage({
+  initialTaskKey,
+}: {
+  initialTaskKey?: AdminTaskKey;
+}) {
   const { message } = AntdApp.useApp();
 
   const [tasks, setTasks] = useState<AdminTaskSummary[]>([]);
@@ -347,7 +351,11 @@ export function TasksPage() {
   const [runsLoading, setRunsLoading] = useState(true);
   const [runsError, setRunsError] = useState<string | null>(null);
 
-  const [query, setQuery] = useState<RunsQueryState>({ page: 1, limit: 20 });
+  const [query, setQuery] = useState<RunsQueryState>({
+    page: 1,
+    limit: 20,
+    taskKey: initialTaskKey,
+  });
   const queryRef = useRef(query);
   queryRef.current = query;
 

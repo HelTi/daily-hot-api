@@ -29,6 +29,18 @@ import { TaskRunRepository } from './repositories/task-run.repository';
 import { RuntimeSettingsRepository } from './repositories/runtime-settings.repository';
 import { AdminSessionRepository } from './repositories/admin-session.repository';
 import { AdminLoginWindowRepository } from './repositories/admin-login-window.repository';
+import {
+  XPostAccount,
+  XPostAccountSchema,
+} from './schemas/x-post-account.schema';
+import { XPost, XPostSchema } from './schemas/x-post.schema';
+import {
+  XPostUsageDay,
+  XPostUsageDaySchema,
+} from './schemas/x-post-usage-day.schema';
+import { XPostAccountRepository } from './repositories/x-post-account.repository';
+import { XPostRepository } from './repositories/x-post.repository';
+import { XPostUsageRepository } from './repositories/x-post-usage.repository';
 
 @Module({
   imports: [
@@ -65,6 +77,9 @@ import { AdminLoginWindowRepository } from './repositories/admin-login-window.re
       { name: AdminSession.name, schema: AdminSessionSchema },
       { name: AdminLoginWindow.name, schema: AdminLoginWindowSchema },
       { name: TaskRun.name, schema: TaskRunSchema },
+      { name: XPostAccount.name, schema: XPostAccountSchema },
+      { name: XPost.name, schema: XPostSchema },
+      { name: XPostUsageDay.name, schema: XPostUsageDaySchema },
     ]),
   ],
   providers: [
@@ -76,6 +91,9 @@ import { AdminLoginWindowRepository } from './repositories/admin-login-window.re
     AdminSessionRepository,
     AdminLoginWindowRepository,
     TaskRunRepository,
+    XPostAccountRepository,
+    XPostRepository,
+    XPostUsageRepository,
   ],
   exports: [
     HotItemRepository,
@@ -86,6 +104,9 @@ import { AdminLoginWindowRepository } from './repositories/admin-login-window.re
     AdminSessionRepository,
     AdminLoginWindowRepository,
     TaskRunRepository,
+    XPostAccountRepository,
+    XPostRepository,
+    XPostUsageRepository,
   ],
 })
 export class DatabaseModule {}

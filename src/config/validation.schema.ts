@@ -108,6 +108,16 @@ export const configValidationSchema = z.object({
   // 定时任务配置
   SCHEDULER_AUTO_START: envBoolean(false),
   SCHEDULER_CRON_EXPRESSION: z.string().default('0 */12 * * *'),
+  // X 账号采集
+  X_POSTS_ENABLED: envBoolean(false),
+  SOCIALDATA_API_KEY: z.string().trim().default(''),
+  SOCIALDATA_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(30000)
+    .default(15000),
+  X_POSTS_DAILY_REQUEST_LIMIT: z.coerce.number().int().positive().default(600),
   // 每日简报配置
   BRIEF_ENABLED: envBoolean(false),
   BRIEF_CRON_EXPRESSION: z.string().default('0 12 * * *'),

@@ -16,8 +16,10 @@ import { TaskRunsService } from '../../task-runs/task-runs.service';
 import {
   SCHEDULED_TASKS,
   ScheduledTaskKey,
+  X_POSTS_TASK_KEY,
   isScheduledTaskKey,
 } from '../../task-runs/task.registry';
+import { XPostsScheduler } from '../../x-posts/x-posts.scheduler';
 import { computeNextRunAt } from './cron-next-run';
 import type {
   AdminTaskRun,
@@ -54,22 +56,24 @@ export class AdminTasksService {
     private readonly newsBriefScheduler: NewsBriefScheduler,
     private readonly dailyBriefService: DailyBriefService,
     private readonly newsBriefService: NewsBriefService,
+    private readonly xPostsScheduler: XPostsScheduler,
   ) {}
 
   async getTasks(): Promise<AdminTasksResponse> {
+    const tasks = SCHEDULED_TASKS.filter(
+      (task) => task.key !== X_POSTS_TASK_KEY || this.xPostsScheduler.enabled,
+    );
     const latest = await this.withStorage(async () => {
       // 先把超时的 running 回收掉：否则崩溃留下的记录会同时显示「执行中」并
       // 禁用「手动触发」，只能等下一次 Cron 才能解除（热榜默认 12 小时一次）。
       await Promise.all(
-        SCHEDULED_TASKS.map((task) => this.taskRuns.reclaimStaleRuns(task.key)),
+        tasks.map((task) => this.taskRuns.reclaimStaleRuns(task.key)),
       );
-      return this.taskRuns.findLatestByTaskKeys(
-        SCHEDULED_TASKS.map((task) => task.key),
-      );
+      return this.taskRuns.findLatestByTaskKeys(tasks.map((task) => task.key));
     });
 
     return {
-      tasks: SCHEDULED_TASKS.map((task) => {
+      tasks: tasks.map((task) => {
         const lastRun = latest.get(task.key) ?? null;
         return this.toTaskSummary(task.key, lastRun);
       }),
@@ -119,6 +123,7 @@ export class AdminTasksService {
         message: `未知的定时任务: ${taskKey}`,
       });
     }
+    if (taskKey === X_POSTS_TASK_KEY) await this.xPostsScheduler.prepareRun();
 
     let run: TaskRunRecord | null;
     try {
@@ -151,7 +156,7 @@ export class AdminTasksService {
     taskKey: ScheduledTaskKey,
   ): Promise<void> {
     try {
-      const outcome = await this.dispatch(taskKey);
+      const outcome = await this.dispatch(taskKey, run);
       await this.taskRuns.finishRun(run, outcome);
       this.logger.log(
         `手动触发 ${taskKey} 完成：${outcome.status}` +
@@ -164,7 +169,10 @@ export class AdminTasksService {
     }
   }
 
-  private dispatch(taskKey: ScheduledTaskKey): Promise<DispatchOutcome> {
+  private dispatch(
+    taskKey: ScheduledTaskKey,
+    run: TaskRunRecord,
+  ): Promise<DispatchOutcome> {
     switch (taskKey) {
       case 'hot-data-fetch':
         return this.dispatchHotFetch();
@@ -172,6 +180,8 @@ export class AdminTasksService {
         return this.dispatchDailyBrief();
       case 'news-brief':
         return this.dispatchNewsBrief();
+      case X_POSTS_TASK_KEY:
+        return this.xPostsScheduler.execute(run);
       default:
         throw new NotFoundException({
           code: 'not_found',
@@ -299,6 +309,8 @@ export class AdminTasksService {
             : null,
         };
       }
+      case X_POSTS_TASK_KEY:
+        return this.xPostsScheduler.getStatus();
       default: {
         throw new NotFoundException({
           code: 'not_found',

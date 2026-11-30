@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>X 名人帖子 · 每日热榜聚合 API</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #192221; background: #f5f6f3; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1000px; margin: 0 auto; padding: 32px 24px 64px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(28px, 5vw, 42px); letter-spacing: -.04em; margin: 16px 0 22px; }
+    h2 { font-size: 18px; }
+    a { color: #17634a; text-underline-offset: 3px; }
+    a:focus-visible, input:focus-visible, button:focus-visible { outline: 3px solid #439d79; outline-offset: 3px; }
+    .search { display: flex; align-items: stretch; gap: 8px; max-width: 640px; margin-top: 8px; }
+    label { font-weight: 600; }
+    input, button { font: inherit; border-radius: 8px; padding: 10px 12px; }
+    input { flex: 1; min-width: 0; border: 1px solid #aebbb2; background: #fff; color: inherit; }
+    button { border: 1px solid #17634a; background: #17634a; color: #fff; cursor: pointer; }
+    .layout { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 26px; margin-top: 28px; align-items: start; }
+    .panel { padding: 18px; border: 1px solid #dde4de; border-radius: 12px; background: #fff; }
+    .directory ul { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 5px; }
+    .directory a.account { display: flex; align-items: center; gap: 9px; padding: 6px 0; color: inherit; text-decoration: none; }
+    .directory a.account:hover { text-decoration: underline; }
+    .account img, .feed-heading img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+    small, time, .muted, .sync { color: #58655f; }
+    small { display: block; }
+    .feed { min-width: 0; display: grid; gap: 12px; }
+    .feed-heading { display: flex; align-items: center; gap: 12px; }
+    .sync { font-size: 14px; margin-top: 12px; }
+    .post-text { margin: 10px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+    .post-media { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 12px 0; }
+    .post-media img { width: 100%; max-height: 340px; object-fit: contain; background: #f0f2ef; border-radius: 8px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+    .notice { border-color: #cda177; background: #fff9f0; }
+    @media (max-width: 690px) {
+      main { padding: 20px 14px 44px; }
+      .layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+      .directory ul { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="/">每日热榜聚合 API</a>
+    <h1>X 名人帖子</h1>
+    <form action="/x-posts" method="get" role="search">
+      <label for="username">查找监控账号</label>
+      <div class="search">
+        <input id="username" name="username" value="{{username}}" placeholder="@用户名或 X 主页链接" required maxlength="512">
+        <button type="submit">查看帖子</button>
+      </div>
+    </form>
+    <div class="layout">
+      <nav class="panel directory" aria-label="公开监控账号">
+        <h2>公开监控账号</h2>
+        <ul>
+          {{#each accounts}}
+          <li>
+            <a class="account" href="{{href}}">
+              {{#if avatarUrl}}<img src="{{avatarUrl}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{/if}}
+              <span>{{displayName}}<small>@{{username}}</small></span>
+            </a>
+          </li>
+          {{else}}
+          <li class="muted">暂无公开监控账号</li>
+          {{/each}}
+        </ul>
+        {{#if moreAccounts}}<a href="{{moreAccounts}}">更多账号</a>{{/if}}
+      </nav>
+      <section class="feed" aria-label="账号帖子">
+        {{#if notice}}
+        <div class="panel notice" role="status">{{notice}}</div>
+        {{/if}}
+        {{#if account}}
+        <header class="panel">
+          <div class="feed-heading">
+            {{#if account.avatarUrl}}<img src="{{account.avatarUrl}}" alt="" referrerpolicy="no-referrer">{{/if}}
+            <div><h2>{{account.displayName}}</h2><small>@{{account.username}}</small></div>
+          </div>
+          <p class="sync">{{syncLabel}}{{#if lastSuccess}} · 最近同步 {{lastSuccess}}（北京时间）{{/if}}</p>
+        </header>
+        {{#each posts}}
+        <article class="panel">
+          <time datetime="{{publishedAt}}">{{timeLabel}}</time>
+          {{#if text}}<p class="post-text">{{text}}</p>{{/if}}
+          {{#if media.length}}
+          <div class="post-media">
+            {{#each media}}
+            <img src="{{previewUrl}}" alt="原帖媒体预览" loading="lazy" referrerpolicy="no-referrer">
+            {{/each}}
+          </div>
+          {{/if}}
+          <div class="actions">
+            <a href="{{url}}" target="_blank" rel="noopener noreferrer">查看原帖</a>
+            {{#if quoteUrl}}<a href="{{quoteUrl}}" target="_blank" rel="noopener noreferrer">引用帖</a>{{/if}}
+          </div>
+        </article>
+        {{else}}
+        <div class="panel muted">当前没有已保存的帖子</div>
+        {{/each}}
+        <nav class="actions" aria-label="帖子分页">
+          {{#if firstPage}}<a href="{{firstPage}}">返回最新</a>{{/if}}
+          {{#if morePosts}}<a href="{{morePosts}}">查看更早的帖子</a>{{/if}}
+        </nav>
+        {{else}}
+        {{#unless notice}}<p class="panel muted">选择一个公开账号或输入用户名查看帖子。</p>{{/unless}}
+        {{/if}}
+      </section>
+    </div>
+  </main>
+</body>
+</html>

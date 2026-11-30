@@ -11,6 +11,16 @@ import type {
   AdminTaskRunsResponse,
   AdminTasksResponse,
   AdminTaskTriggerResponse,
+  AdminXPostAccount,
+  AdminXPostAccountCreate,
+  AdminXPostAccountDetail,
+  AdminXPostAccountFilters,
+  AdminXPostAccountPatch,
+  AdminXPostAccountsResponse,
+  AdminXPostFeedPage,
+  AdminXPostFilters,
+  AdminXPostPreview,
+  XPostsPage,
 } from '@contracts';
 
 /**
@@ -320,4 +330,80 @@ export function triggerTask(
     `/tasks/${encodeURIComponent(taskKey)}/run`,
     { method: 'POST', body: {} },
   );
+}
+
+export function listXPostAccounts(
+  page: number,
+  limit: number,
+  filters: AdminXPostAccountFilters = {},
+): Promise<AdminXPostAccountsResponse> {
+  const query = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  if (filters.q) query.set('q', filters.q);
+  if (filters.state) query.set('state', filters.state);
+  if (filters.visibility) query.set('visibility', filters.visibility);
+  return request('/x-posts/accounts?' + query.toString());
+}
+
+export function getXPostAccount(id: string): Promise<AdminXPostAccountDetail> {
+  return request(xPostAccountPath(id));
+}
+
+export function getXPostFeed(
+  filters: AdminXPostFilters,
+  cursor?: string,
+): Promise<AdminXPostFeedPage> {
+  return request('/x-posts/posts?' + xPostQuery(filters, cursor));
+}
+
+export function previewXPosts(username: string): Promise<AdminXPostPreview> {
+  return request('/x-posts/preview', { method: 'POST', body: { username } });
+}
+
+export function addXPostAccount(
+  input: AdminXPostAccountCreate,
+): Promise<AdminXPostAccount> {
+  return request('/x-posts/accounts', { method: 'POST', body: input });
+}
+
+export function editXPostAccount(
+  id: string,
+  input: AdminXPostAccountPatch,
+): Promise<AdminXPostAccount> {
+  return request(xPostAccountPath(id), { method: 'PATCH', body: input });
+}
+
+export function getXPostArchive(
+  id: string,
+  filters: AdminXPostFilters,
+  cursor?: string,
+): Promise<XPostsPage> {
+  return request(
+    xPostAccountPath(id) + '/posts?' + xPostQuery(filters, cursor),
+  );
+}
+
+function xPostQuery(filters: AdminXPostFilters, cursor?: string): string {
+  const query = new URLSearchParams();
+  if (filters.q) query.set('q', filters.q);
+  if (filters.type) query.set('type', filters.type);
+  if (filters.media) query.set('media', filters.media);
+  if (cursor) query.set('cursor', cursor);
+  return query.toString();
+}
+
+export function syncXPostAccount(
+  id: string,
+): Promise<AdminTaskTriggerResponse> {
+  return request(xPostAccountPath(id) + '/sync', { method: 'POST' });
+}
+
+export function revalidateXPostAccount(id: string): Promise<AdminXPostAccount> {
+  return request(xPostAccountPath(id) + '/revalidate', { method: 'POST' });
+}
+
+function xPostAccountPath(id: string): string {
+  return '/x-posts/accounts/' + encodeURIComponent(id);
 }

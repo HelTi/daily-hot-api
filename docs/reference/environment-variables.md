@@ -53,6 +53,17 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 | `SCHEDULER_AUTO_START` | `false` | 启动应用时是否自动启动热点调度器 |
 | `SCHEDULER_CRON_EXPRESSION` | `0 */12 * * *` | 热点调度 Cron 表达式 |
 
+## X 名人帖子
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `X_POSTS_ENABLED` | `false` | 启用 X 帖子访客页和接口。配置 Key 后启动每分钟到期扫描。关闭时后台菜单显示启用说明 |
+| `SOCIALDATA_API_KEY` | 空 | 后端调用 SocialData 的凭据。留空时可查看 MongoDB 已存帖子和调整已有监控配置 |
+| `SOCIALDATA_TIMEOUT_MS` | `15000` | 单次供应商请求的超时，单位毫秒，取值 1000–30000 |
+| `X_POSTS_DAILY_REQUEST_LIMIT` | `600` | 共用 MongoDB 的实例每日可发出的请求次数上限，正整数，北京时间零点重置 |
+
+后台配置账号需要 `ADMIN_MODE=manage`，账号间隔默认 30 分钟，可按账号调整。详见 [X 帖子模块](/development/x-posts-design)。
+
 ## 每日简报
 
 | 变量 | 示例值 | 说明 |

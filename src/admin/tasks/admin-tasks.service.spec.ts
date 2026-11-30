@@ -27,6 +27,7 @@ describe('AdminTasksService', () => {
     newsBriefScheduler as never,
     dailyBriefService as never,
     newsBriefService as never,
+    { enabled: false } as never,
   );
 
   const buildRun = (overrides: Partial<TaskRunRecord> = {}): TaskRunRecord => ({

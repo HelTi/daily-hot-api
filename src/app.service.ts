@@ -1,9 +1,13 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { HotListsService } from './host-lists/hot-lists.service';
 
 @Injectable()
 export class AppService {
-  constructor(private readonly hotListsService: HotListsService) {}
+  constructor(
+    private readonly hotListsService: HotListsService,
+    private readonly config: ConfigService,
+  ) {}
 
   getHomeData() {
     // 获取所有可用的热榜源
@@ -39,6 +43,7 @@ export class AppService {
         },
       ],
       apiExamples,
+      xPostsEnabled: this.config.getOrThrow<boolean>('X_POSTS_ENABLED'),
       slogan: '让数据获取更简单，让信息聚合更高效',
     };
   }

@@ -14,6 +14,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { XPostsConfigService } from '../../x-posts/x-posts.config';
 import {
   AdminExceptionFilter,
   AdminNoStoreInterceptor,
@@ -50,6 +51,7 @@ export class AdminAuthController {
   constructor(
     private readonly credentials: AdminCredentialsService,
     private readonly sessions: AdminSessionService,
+    private readonly xPostsConfig: XPostsConfigService,
   ) {}
 
   @Post('login')
@@ -89,7 +91,7 @@ export class AdminAuthController {
       'Set-Cookie',
       buildSessionCookie(token, shouldUseSecureCookie()),
     );
-    return this.sessions.buildSessionInfo({ id: sessionId, expiresAt });
+    return this.sessionResponse({ id: sessionId, expiresAt });
   }
 
   /** 页面刷新时恢复登录态；同时重新下发 CSRF 令牌（令牌只存在页面内存里）。 */
@@ -98,10 +100,12 @@ export class AdminAuthController {
   getSession(
     @CurrentAdminSession() session: AdminSessionContext,
   ): AdminSessionInfo {
-    return this.sessions.buildSessionInfo({
-      id: session.id,
-      expiresAt: session.expiresAt,
-    });
+    return this.sessionResponse(session);
+  }
+
+  private sessionResponse(session: AdminSessionContext): AdminSessionInfo {
+    const info = this.sessions.buildSessionInfo(session);
+    return this.xPostsConfig.enabled ? { ...info, xPostsEnabled: true } : info;
   }
 
   @Post('logout')

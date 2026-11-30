@@ -6,7 +6,10 @@
  * Cron 执行。任务键会写进 `task_runs.taskKey`，**不要改名**（历史记录依赖它）。
  */
 
-export type ScheduledTaskKey = 'hot-data-fetch' | 'daily-brief' | 'news-brief';
+export const X_POSTS_TASK_KEY = 'x-posts-sync';
+
+export type ScheduledTaskKey =
+  'hot-data-fetch' | 'daily-brief' | 'news-brief' | typeof X_POSTS_TASK_KEY;
 
 export interface ScheduledTaskDefinition {
   key: ScheduledTaskKey;
@@ -43,6 +46,12 @@ export const SCHEDULED_TASKS: readonly ScheduledTaskDefinition[] = [
     description: '按启用的新闻板块逐板块生成简报；已有成功记录的板块会被跳过。',
     // 与 NEWS_BRIEF_GENERATING_TIMEOUT_MINUTES 默认值一致。
     staleAfterMinutes: 30,
+  },
+  {
+    key: X_POSTS_TASK_KEY,
+    label: 'X 帖子同步',
+    description: '每分钟检查到期的监控账号，增量抓取并保存公开帖子。',
+    staleAfterMinutes: 5,
   },
 ];
 

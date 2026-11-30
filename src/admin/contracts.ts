@@ -5,6 +5,12 @@
  * 运行时依赖（不能 import Nest、mongoose 或任何 npm 包），否则前端就必须把
  * 服务端依赖打进浏览器包。前端通过 tsconfig 路径别名 `import type` 引用。
  */
+import type {
+  XPostAccountInfo,
+  XPostItem,
+  XPostsSyncStatus,
+} from '../x-posts/x-posts.types';
+export type { XPostItem, XPostsPage } from '../x-posts/x-posts.types';
 
 /** 管理模式。与 `ADMIN_MODE` 的取值一一对应。 */
 export type AdminMode = 'off' | 'read' | 'manage';
@@ -79,6 +85,7 @@ export interface AdminSessionInfo {
   username: string;
   expiresAt: string;
   csrfToken: string;
+  xPostsEnabled?: true;
 }
 
 /** 提交一组变更。省略的键保留原有覆盖状态。 */
@@ -122,7 +129,8 @@ export type AdminErrorCode =
   | 'rate_limited'
   | 'task_running'
   | 'unavailable'
-  | 'internal_error';
+  | 'internal_error'
+  | `x_${string}`;
 
 /** 字段级错误，客户端据此定位表单行。 */
 export interface AdminFieldError {
@@ -142,7 +150,8 @@ export interface AdminErrorBody {
 }
 
 /** 定时任务中心支持的任务键。 */
-export type AdminTaskKey = 'hot-data-fetch' | 'daily-brief' | 'news-brief';
+export type AdminTaskKey =
+  'hot-data-fetch' | 'daily-brief' | 'news-brief' | 'x-posts-sync';
 
 /** 一次任务执行的状态。 */
 export type AdminTaskRunStatus = 'running' | 'success' | 'failed';
@@ -212,4 +221,89 @@ export interface AdminTaskTriggerResponse {
   runId: string;
   taskKey: AdminTaskKey;
   status: 'running';
+}
+
+export interface AdminXPostAccount extends XPostAccountInfo {
+  id: string;
+  enabled: boolean;
+  visible: boolean;
+  intervalMinutes: number;
+  availability: 'public' | 'review_required';
+  revision: number;
+  status: XPostsSyncStatus;
+  pendingPages: boolean;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  nextSyncAt: string | null;
+  consecutiveFailures: number;
+  lastErrorCode: string | null;
+}
+
+export interface AdminXPostProviderState {
+  providerConfigured: boolean;
+  usage: {
+    day: string;
+    requests: number;
+    requestLimit: number;
+    returnedPosts: number;
+    emptySearches: number;
+    estimatedUsd: number;
+    resetsAt: string;
+    blockedUntil: string | null;
+    blockCode: string | null;
+  };
+}
+
+export interface AdminXPostAccountFilters {
+  q?: string;
+  state?: 'enabled' | 'paused' | 'review_required';
+  visibility?: 'public' | 'hidden';
+}
+
+export interface AdminXPostAccountsResponse extends AdminXPostProviderState {
+  items: AdminXPostAccount[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface AdminXPostAccountDetail extends AdminXPostProviderState {
+  account: AdminXPostAccount;
+  postCount: number;
+  lastProfileCheckedAt: string | null;
+}
+
+export interface AdminXPostFilters {
+  q?: string;
+  type?: XPostItem['type'];
+  media?: 'with';
+}
+
+export interface AdminXPostFeedItem extends XPostItem {
+  author: XPostAccountInfo & { id: string };
+}
+
+export interface AdminXPostFeedPage {
+  items: AdminXPostFeedItem[];
+  nextCursor: string | null;
+}
+
+export interface AdminXPostAccountCreate {
+  username: string;
+  intervalMinutes?: number;
+  enabled?: boolean;
+  visible?: boolean;
+}
+
+export interface AdminXPostAccountPatch extends Omit<
+  AdminXPostAccountCreate,
+  'username'
+> {
+  baseRevision: number;
+}
+
+export interface AdminXPostPreview {
+  account: XPostAccountInfo;
+  items: XPostItem[];
+  monitoredAccountId: string | null;
 }

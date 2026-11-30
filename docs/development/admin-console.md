@@ -67,7 +67,17 @@
 
 ### 1.7 定时任务中心
 
-左侧菜单「定时任务」（`/admin/#/tasks`）展示三个任务的实时启用状态、Cron 表达式、时区和最近一次执行，并提供执行记录（服务端分页、按任务/状态筛选）与手动触发（`202` 后轮询记录）。后台**只展示状态、不提供调度器启停**：启停和 Cron 仍走既有的运维接口与部署配置。细节见[第 7 节](#_7-定时任务中心)。
+左侧菜单「定时任务」（`/admin/#/tasks`）展示任务的实时启用状态、Cron 表达式、时区和最近一次执行，并提供执行记录（服务端分页、按任务/状态筛选）与手动触发（`202` 后轮询记录）。调度器的启停与 Cron 由既有运维接口和部署配置管理。细节见[第 7 节](#_7-定时任务中心)。
+
+### 1.8 X 名人帖子
+
+后台侧栏提供「X 帖子」入口。设置 `X_POSTS_ENABLED=true` 并重启后即可使用，模块关闭时页面显示启用说明。
+
+- **帖子浏览**（`/admin/#/x-posts`）展示全部监控账号的存档时间线。支持搜索正文、筛选原创、引用和媒体、加载更早帖子。点击作者可打开账号详情，返回时保留列表筛选。
+- **账号详情**（`/admin/#/x-posts/accounts/:id`）展示单账号存档、归档数量、同步时间和公开状态。可放大媒体预览、复制原帖链接、立即同步或重新校验。手动同步完成后，页面显示新增数或失败原因并刷新存档。
+- **监控配置**（`/admin/#/x-posts/config`）展示今日用量、已知费用估算及可按账号、状态和可见性筛选的名单。配置 `SOCIALDATA_API_KEY` 后，可在「添加账号」中试查，确认资料后设置同步间隔与公开状态。启用的账号会进入下一次到期扫描。
+
+浏览和筛选只读取 MongoDB。暂停同步会保留帖子，关闭公开会从访客页移除账号。清空 Key 并重启可暂停整个采集。 [接口与同步行为](/development/x-posts-design)
 
 ## 2. 可以在后台修改的 12 个键
 
@@ -122,7 +132,7 @@
 | `src/config/validation.schema.ts` | `ADMIN_MODE` 枚举；`ADMIN_ORIGIN` / `ADMIN_SESSION_SECRET` 的启动校验；凭据 Schema |
 | `src/main.ts` | `bootstrap({ envFile })`：监听前加载凭据、装 CORS、挂静态资源 |
 | `src/cli/commands/start.ts` | 把 CLI 实际选中的配置文件传给 `bootstrap({ envFile })`（前后台进程一致） |
-| `src/task-runs/task.registry.ts` | 定时任务注册表：三个任务键、展示名、说明、`staleAfterMinutes`（任务键不可改名） |
+| `src/task-runs/task.registry.ts` | 定时任务键、展示名、说明及 `staleAfterMinutes`（任务键不可改名） |
 | `src/task-runs/task-runs.service.ts`、`src/task-runs/task-runs.module.ts` | 任务执行记录：抢占（含 stale 回收）、收尾、分页列表；模块只依赖 `DatabaseModule` |
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` 集合：唯一 running 部分索引、TTL 30 天、分页与过滤 |
 | `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、执行记录分页、手动触发与异步执行 |
@@ -158,10 +168,10 @@ AdminModeGuard（非 manage 直接 404）
 
    └─ AdminTasksController ──> AdminTasksService ──> TaskRunsService ──> task_runs
                                     │ 手动触发：抢占 running 后立即 202，进程内异步执行
-                                    └─> 三个调度器 / 简报 Service 的既有入口
+                                    └─> 调度器 / 简报 Service 的执行入口
 ```
 
-定时任务的 Cron 侧走另一条路：三个调度器在调度入口调用 `TaskRunsService.startRun()`（trigger=cron），执行完调用 `finishRun()`；抢不到锁就跳过本轮。详见[第 7 节](#_7-定时任务中心)。
+各调度器在 Cron 入口调用 `TaskRunsService.startRun()`（trigger=cron），执行完调用 `finishRun()`。抢不到锁时跳过本轮。详见[第 7 节](#_7-定时任务中心)。
 
 要点：
 
@@ -261,7 +271,7 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `GET /api/admin/settings` | Cookie | `200`，`{ revision, fields, groups }`；每行含 `key/group/label/type/min/max/options/baselineValue/effectiveValue/source/appliesOn` |
 | `PATCH /api/admin/settings` | Cookie + Origin + CSRF | `200`，返回同结构的已提交配置；请求体 `{ baseRevision, set?, reset? }` |
 | `GET /api/admin/settings/history?limit=20` | Cookie | `200`，`{ items: [{ revision, at, actor, setKeys, resetKeys }] }`，`limit` 1–100，默认 20 |
-| `GET /api/admin/tasks` | Cookie | `200`，`{ tasks }`：三个任务的实时启用状态、Cron/时区与最近一次执行 |
+| `GET /api/admin/tasks` | Cookie | `200` 与 `{ tasks }`，包含实时启用状态、Cron、时区和最近执行 |
 | `GET /api/admin/tasks/runs?page=1&limit=20&taskKey=&status=` | Cookie | `200`，分页 `{ items, total, page, limit }`；`limit` 1–100 |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`） |
 
@@ -282,7 +292,7 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 
 ## 7. 定时任务中心
 
-左侧菜单「定时任务」对应 `/admin/#/tasks`，用于观察和手动触发三类后台任务。它**只负责展示和触发**：调度器的启停、Cron 表达式和时区仍由部署配置与既有运维接口管理（见[第 12 节](#_12-已知限制-首版)）。
+左侧菜单「定时任务」对应 `/admin/#/tasks`，用于观察和手动触发后台任务。调度器的启停、Cron 表达式和时区由部署配置与既有运维接口管理（见[第 12 节](#_12-已知限制-首版)）。
 
 ### 7.1 页面与用户可见行为
 
@@ -301,7 +311,7 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 
 想快速验证 Cron 记录链路：把对应 Cron 临时改成临近表达式（例如 `*/2 * * * *`）或用运行期 `start` 接口启用热榜调度，等一轮后再打开「定时任务」；验证完记得改回。**不要**为了看记录去触发简报任务（会消耗 AI 额度）。
 
-### 7.2 三个任务
+### 7.2 任务注册表
 
 任务登记在 `src/task-runs/task.registry.ts` 的 `SCHEDULED_TASKS`。任务键会写进 `task_runs.taskKey`，**不要改名**（历史记录依赖它）；新增任务 = 注册表加一项 + `AdminTasksService.dispatch()` 加执行分支 + 对应调度器用 `TaskRunsService` 记录 Cron 执行。
 
@@ -310,8 +320,9 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `hot-data-fetch` | 热榜抓取 | 刷新全部启用来源并写入历史库；「全部启用来源」与 `/api/scheduler/trigger` 的语义一致 | 15 |
 | `daily-brief` | 每日简报 | 抓取配置的来源并调用 AI 生成当日简报；当天已有 `success` 时直接复用 | 30（与 `BRIEF_GENERATING_TIMEOUT_MINUTES` 默认值一致） |
 | `news-brief` | 新闻简报 | 按启用的新闻板块逐板块生成；每个板块已有 `success` 时跳过 | 30（与 `NEWS_BRIEF_GENERATING_TIMEOUT_MINUTES` 默认值一致） |
+| `x-posts-sync` | X 帖子同步 | 启用 X 模块且配置 SocialData 后，每分钟扫描到期账号，有账号到期时记录批次 | 5 |
 
-Cron 由三个调度器在调度入口写记录：`trigger: "cron"`、`actor: "scheduler"`；后台手动触发写 `trigger: "manual"`、`actor: "admin"`。两者共用同一套记录与并发锁。
+Cron 在调度入口写入 `trigger: "cron"` 和 `actor: "scheduler"`。后台手动触发写入 `trigger: "manual"` 和 `actor: "admin"`。两者共用执行记录与并发锁。
 
 ### 7.3 状态、并发锁与超时回收
 
@@ -322,7 +333,7 @@ Cron 由三个调度器在调度入口写记录：`trigger: "cron"`、`actor: "s
 - Cron 抢不到锁：记一条 warn 后跳过本轮，不排队；
 - 手动触发抢不到锁：返回 `409`（`code: "task_running"`）。
 
-进程崩溃或容器被 kill 会留下卡在 `running` 的记录。**打开任务页（`GET /api/admin/tasks`）或下一次触发前**，`TaskRunsService` 会先把超过 `staleAfterMinutes`（热榜 15 分钟、两类简报各 30 分钟）的 running 记录批量标记为 `failed`，`error` 为「任务超时或进程中断，已自动标记为失败」，`finishedAt` 记为当前时间；`startRun()` 随后再抢占新记录。读时回收是刻意设计：否则「执行中」会一直禁用「手动触发」按钮，只能等下一次 Cron（热榜默认 12 小时一次）才能解除。注意：
+进程崩溃或容器被 kill 会留下卡在 `running` 的记录。打开任务页或下一次触发前，`TaskRunsService` 会把超过 `staleAfterMinutes` 的记录标为 `failed`，开始一次新运行时再抢占执行权。热榜阈值为 15 分钟，两类简报各为 30 分钟，X 帖子为 5 分钟。
 
 - 回收只在该任务被触发时发生，所以回收前的手动触发仍返回 `409`、Cron 继续跳过；
 - 回收不补 `durationMs`，记录只有开始时间和回收时间；
@@ -337,7 +348,8 @@ Cron 由三个调度器在调度入口写记录：`trigger: "cron"`、`actor: "s
 - `summary` 用 Mixed 原样保存，各任务字段不同：
   - `hot-data-fetch`：`{ sourceCount, succeeded, failed, failedSources: [{ source, error }] }`，失败来源最多列 10 个；
   - `daily-brief`：`{ briefDate, period, status, model }`，只写有值的字段；
-  - `news-brief`：`{ briefDate, period, succeeded, failed, categories: [{ category, status, error? }] }`。
+  - `news-brief`：`{ briefDate, period, succeeded, failed, categories: [{ category, status, error? }] }`；
+  - `x-posts-sync`：`{ accounts, success, continued, failed, deferred, skipped, received, inserted, stopReason? }`。
 - 记录只保留 30 天：`{ startedAt: 1 }` 上的 TTL 索引在开始 30 天后删除文档，后台看不到更早的历史。
 
 ### 7.5 手动触发语义
@@ -360,7 +372,7 @@ Cron 由三个调度器在调度入口写记录：`trigger: "cron"`、`actor: "s
 | 字段 | 说明 |
 | --- | --- |
 | `_id` | `randomUUID()`，同时是触发接口返回的 `runId` |
-| `taskKey` | 三个任务键之一 |
+| `taskKey` | 注册表中的任务键 |
 | `trigger` | `cron` / `manual` |
 | `status` | `running` / `success` / `failed` |
 | `startedAt` / `finishedAt` / `durationMs` | 起止时间与耗时（被回收的记录没有 `durationMs`） |
@@ -388,9 +400,9 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexe
 
 | 位置 | 作用 |
 | --- | --- |
-| `src/task-runs/task.registry.ts` | 三个任务的注册表：展示名、说明、`staleAfterMinutes`、任务键白名单 |
+| `src/task-runs/task.registry.ts` | 任务注册表，包含任务键白名单、展示名、说明及 `staleAfterMinutes` |
 | `src/task-runs/task-runs.service.ts` | 执行记录读写：抢占（先回收 stale 再写 running）、收尾、分页列表、最近记录 |
-| `src/task-runs/task-runs.module.ts` | 只依赖 `DatabaseModule`，被三个调度器与 `AdminModule` 导入，不能反向依赖业务模块 |
+| `src/task-runs/task-runs.module.ts` | 只依赖 `DatabaseModule`，由调度器与 `AdminModule` 导入 |
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` Schema、索引与查询（`insertRunning` / `finish` / `list` / `reclaimStale`） |
 | `src/admin/tasks/admin-tasks.controller.ts`、`admin-tasks.service.ts`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览（实时状态 + 最近执行）、分页记录、手动触发与异步执行 |
 | `src/scheduler/scheduler.service.ts`、`src/daily-brief/daily-brief.scheduler.ts`、`src/news-brief/news-brief.scheduler.ts` | Cron 入口用 `TaskRunsService` 记录执行；抢不到锁就跳过本轮 |
@@ -399,7 +411,7 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexe
 数据流：
 
 ```text
-Cron tick（三个调度器）
+Cron tick（各调度器）
    │ TaskRunsService.startRun(taskKey, trigger='cron')   ← 先 reclaimStale，再 insert running
    ▼
 task_runs（running） ──> 执行任务 ──> finishRun(success/failed, summary/error)

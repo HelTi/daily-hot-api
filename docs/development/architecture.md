@@ -46,6 +46,7 @@ Daily Hot API 是一个 NestJS 单体服务，按业务能力拆分模块。HTTP
 | `SchedulerModule` | `src/scheduler` | 定时抓取、手动触发和来源配置 |
 | `DailyBriefModule` | `src/daily-brief` | 搜索增强、AI 分析、简报存储和调度 |
 | `NewsBriefModule` | `src/news-brief` | 多板块通用新闻简报、板块注册表、生成与调度、digest/分页/DELETE、P1 搜索增强（imports `DailyBriefModule` 复用搜索 client） |
+| `XPostsModule` | `src/x-posts` | X 监控账号、SocialData 增量同步、公开帖子读取和请求用量 |
 | `TokenModule` | `src/token` | 个别来源需要的签名和 Token 逻辑 |
 
 ## 热榜源发现
@@ -62,24 +63,26 @@ Daily Hot API 是一个 NestJS 单体服务，按业务能力拆分模块。HTTP
 
 ## 持久化模型
 
-MongoDB 当前包含四类业务文档：
+MongoDB 持久化以下业务数据。
 
 - `HotItem`：历史热点，使用 `source + url` 识别同来源内容。
 - `SourceConfig`：来源启用状态、抓取间隔和最后抓取时间。
 - `DailyBrief`：财经简报状态、结构化分析、Markdown、原始输入和搜索证据。
 - `NewsBrief`：通用新闻简报，按 `briefDate + period + category` 保存板块简报、条目、原始输入和调试字段。
+- `XPostAccount`、`XPost`、`XPostUsageDay` 保存监控配置、帖子快照与每天的请求计数。 [X 帖子模块](/development/x-posts-design)
 
 Schema 在 `src/database/schemas`，数据访问集中在 `src/database/repositories`。新 Schema 必须在 `DatabaseModule` 中通过 `MongooseModule.forFeature()` 注册，并导出对应 Repository。
 
-## 三类调度器
+## 调度器
 
-项目包含三个独立调度区域：
+项目在以下模块注册独立的定时任务。
 
 - `src/scheduler`：抓取热点并保存历史数据。
 - `src/daily-brief/daily-brief.scheduler.ts`：生成 AI 每日简报（财经分析）。
 - `src/news-brief/news-brief.scheduler.ts`：按板块生成通用新闻简报。
+- `src/x-posts/x-posts.scheduler.ts` 每分钟扫描到期的 X 账号，按账号间隔调度增量抓取。
 
-三者都通过 `SchedulerRegistry` 动态管理 Cron。`ScheduleModule.forRoot()` 只应在应用中初始化一次，重构模块时需验证启动阶段仍能正确注册任务。
+调度器通过 `SchedulerRegistry` 管理 Cron，并使用 `TaskRunsService` 写入执行记录。`ScheduleModule.forRoot()` 在应用中初始化一次。
 
 ## 外部依赖降级
 

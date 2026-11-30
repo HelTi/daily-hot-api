@@ -68,6 +68,10 @@ export class TaskRunRepository {
     private readonly taskRunModel: Model<TaskRunDocument>,
   ) {}
 
+  async ensureIndexes(): Promise<void> {
+    await this.taskRunModel.init();
+  }
+
   /** 创建 running 记录；并发触发时抛 `TaskRunConflictError`。 */
   async insertRunning(input: StartTaskRunInput): Promise<TaskRunRecord> {
     try {

@@ -28,8 +28,7 @@ body {
   padding: 24px;
   background:
     radial-gradient(circle at 18% 18%, #eef4ff 0, transparent 45%),
-    radial-gradient(circle at 82% 0%, #f0f7ff 0, transparent 42%),
-    #f5f7fa;
+    radial-gradient(circle at 82% 0%, #f0f7ff 0, transparent 42%), #f5f7fa;
 }
 
 /* Sider 内部：Logo / 菜单 / 底部用户区三段式，只让菜单区滚动 */
@@ -69,4 +68,516 @@ body {
 
 .sider-github-link.is-collapsed {
   justify-content: center;
+}
+
+.x-posts-admin-content {
+  padding: 24px;
+  min-width: 0;
+}
+
+.x-posts-workspace {
+  container: x-posts / inline-size;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.x-posts-workspace :is(h2, h3, h4, h5).ant-typography {
+  margin: 0;
+}
+
+.x-workspace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.x-workspace-nav {
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid #dfe5ed;
+}
+
+.x-workspace-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: #526176;
+  border-bottom: 2px solid transparent;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.x-workspace-nav a[aria-current='page'] {
+  color: #1d4ed8;
+  border-bottom-color: #2563eb;
+  font-weight: 600;
+}
+
+.x-workspace-nav a:hover,
+.x-secondary-link:hover {
+  color: #2563eb;
+}
+
+.x-secondary-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #475569;
+}
+
+.x-browse-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(236px, 278px);
+  grid-template-areas: 'feed directory';
+  gap: 16px;
+  align-items: start;
+}
+
+.x-browse-feed {
+  grid-area: feed;
+  min-width: 0;
+}
+
+.x-browse-directory {
+  grid-area: directory;
+  min-width: 0;
+  position: sticky;
+  top: 80px;
+}
+
+.x-directory-list,
+.x-config-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.x-directory-list li + li {
+  border-top: 1px solid #eef1f5;
+}
+
+.x-directory-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 4px;
+  color: #243347;
+  border-radius: 6px;
+}
+
+.x-directory-link:hover {
+  background: #f0f5ff;
+  color: #1d4ed8;
+}
+
+.x-directory-chevron {
+  font-size: 12px;
+  color: #64748b;
+  flex: none;
+}
+
+.x-account-link {
+  color: #1e293b;
+  min-width: 0;
+}
+
+.x-account-avatar.ant-avatar {
+  flex: none;
+  color: #1d4ed8;
+  background: #eff5ff;
+  font-weight: 700;
+}
+
+.x-posts-workspace .ant-tag-success {
+  color: #237804;
+}
+
+.x-posts-workspace .ant-tag-warning {
+  color: #925400;
+}
+
+.x-posts-workspace .ant-tag-cyan {
+  color: #006d75;
+}
+
+.x-account-identity,
+.x-account-name,
+.x-profile-identity {
+  min-width: 0;
+}
+
+.x-account-name {
+  display: grid;
+}
+
+.x-account-name strong,
+.x-account-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-account-name span,
+.x-post-time {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.x-feed-card > .ant-card-body {
+  padding: 0;
+}
+
+.x-feed-card > .ant-card-body > :is(.ant-alert, .ant-skeleton) {
+  margin: 12px 20px;
+  width: auto;
+}
+
+.x-feed-controls {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e9edf3;
+}
+
+.x-feed-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.x-feed-filters .ant-input-search {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.x-timeline-item {
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
+}
+
+.x-timeline-item + .x-timeline-item {
+  border-top: 1px solid #e9edf3;
+}
+
+.x-post-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 10px 0 8px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #263247;
+}
+
+.x-post-text.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 7;
+  overflow: hidden;
+}
+
+.x-expand-post.ant-btn {
+  padding-inline: 0;
+}
+
+.x-post-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.x-post-thumbnail {
+  position: relative;
+  width: min(148px, 47%);
+  aspect-ratio: 4 / 3;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #eef2f7;
+}
+
+.x-post-thumbnail:focus-within {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.x-post-thumbnail .ant-image,
+.x-post-thumbnail .ant-image-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.x-media-fallback {
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  color: #526176;
+  font-size: 12px;
+  text-align: center;
+}
+
+.x-video-label {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #0f172ad9;
+  color: white;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.x-post-actions {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.x-feed-footer {
+  padding: 14px 20px;
+  text-align: center;
+  border-top: 1px solid #e9edf3;
+}
+
+.x-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.x-usage-card .ant-card-body {
+  display: grid;
+  gap: 4px;
+  min-height: 100%;
+  align-content: start;
+}
+
+.x-usage-card strong {
+  color: #17253b;
+  font-size: 24px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.x-usage-card strong small {
+  color: #64748b;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.x-config-toolbar {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.x-config-search.ant-input-search {
+  width: min(100%, 272px);
+}
+
+.x-config-select {
+  min-width: 126px;
+}
+
+.x-config-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns:
+    minmax(0, 1.5fr) minmax(0, 1.2fr) 108px minmax(164px, 1fr)
+    86px;
+  gap: 12px;
+  padding: 12px;
+}
+
+.x-config-list > li {
+  border-bottom: 1px solid #eef1f5;
+}
+
+.x-config-columns {
+  border-radius: 6px 6px 0 0;
+  background: #f5f7fa;
+  color: #475569;
+  font-weight: 600;
+}
+
+.x-config-times {
+  display: grid;
+  color: #64748b;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.x-config-pagination {
+  padding-top: 16px;
+}
+
+.x-profile {
+  border-top: 2px solid #93b4f9;
+}
+
+.x-profile-identity h3 {
+  overflow-wrap: anywhere;
+}
+
+.x-profile-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+  padding: 14px;
+  background: #f5f8fc;
+  border-radius: 8px;
+}
+
+.x-profile-summary > div {
+  display: grid;
+  gap: 5px;
+}
+
+.x-profile-summary > div > span:first-child {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.x-profile-summary > div > .ant-tag {
+  justify-self: start;
+}
+
+.x-detail-card .ant-descriptions {
+  margin: 12px 0;
+}
+
+.x-detail-runs {
+  margin-top: 10px;
+}
+
+.x-editor-account,
+.x-setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f5f8fc;
+}
+
+.x-setting-row + .x-setting-row {
+  margin-top: 12px;
+}
+
+.x-setting-row p {
+  margin: 4px 0 0;
+  color: #526176;
+  font-size: 13px;
+}
+
+.x-setting-row .ant-switch {
+  flex: none;
+}
+
+.x-interval-field {
+  width: 120px;
+}
+
+.x-interval-presets {
+  margin: -12px 0 18px;
+}
+
+.x-preview-more {
+  margin-top: 8px;
+}
+
+.x-preview-more summary {
+  width: fit-content;
+  color: #2563eb;
+  cursor: pointer;
+}
+
+@container x-posts (max-width: 850px) {
+  .x-config-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'account actions' 'status visibility' 'times times';
+    gap: 8px 12px;
+  }
+
+  .x-config-columns {
+    display: none;
+  }
+
+  .x-config-row > :nth-child(1) {
+    grid-area: account;
+  }
+  .x-config-row > :nth-child(2) {
+    grid-area: status;
+  }
+  .x-config-row > :nth-child(3) {
+    grid-area: visibility;
+    justify-self: end;
+  }
+  .x-config-row > :nth-child(4) {
+    grid-area: times;
+  }
+  .x-config-row > :nth-child(5) {
+    grid-area: actions;
+  }
+}
+
+@container x-posts (max-width: 730px) {
+  .x-browse-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'directory' 'feed';
+  }
+
+  .x-detail-grid {
+    grid-template-areas: 'feed' 'directory';
+  }
+
+  .x-browse-directory {
+    position: static;
+  }
+
+  .x-directory-list {
+    max-height: 176px;
+    overflow: auto;
+  }
+}
+
+@container x-posts (max-width: 490px) {
+  .x-usage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .x-profile-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .x-feed-controls,
+  .x-timeline-item {
+    padding-inline: 12px;
+  }
+}
+
+@media (max-width: 600px) {
+  .x-posts-admin-content {
+    padding: 12px;
+  }
+
+  .x-posts-admin-header.ant-layout-header {
+    padding-inline: 8px !important;
+  }
+
+  .x-posts-admin-header .ant-breadcrumb ol > :first-child,
+  .x-posts-admin-header .ant-breadcrumb ol > :nth-child(2) {
+    display: none;
+  }
 }

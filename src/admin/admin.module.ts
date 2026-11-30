@@ -18,28 +18,30 @@ import { AdminSettingsController } from './settings/admin-settings.controller';
 import { AdminSettingsService } from './settings/admin-settings.service';
 import { AdminTasksController } from './tasks/admin-tasks.controller';
 import { AdminTasksService } from './tasks/admin-tasks.service';
+import { XPostsModule } from '../x-posts/x-posts.module';
+import { AdminXPostsController } from './x-posts/admin-x-posts.controller';
 
 /**
  * 管理后台。
  *
- * 只依赖运行时配置内核与 `DatabaseModule`，不导入业务模块：后台改的是配置值，
- * 具体消费方（缓存、HTTP、热榜、简报、调度器）各自导入 `RuntimeSettingsModule`
- * 读取快照，方向单向，避免循环依赖。
+ * 设置页通过运行时配置内核读取和提交覆盖。任务中心与 X 账号管理直接调用业务模块的服务。
  */
 @Module({
   imports: [
     DatabaseModule,
     RuntimeSettingsModule,
     TaskRunsModule,
-    // 任务中心需要三个调度器的实时状态与手动执行入口
+    // 任务中心需要调度器的实时状态与手动执行入口
     SchedulerModule,
     DailyBriefModule,
     NewsBriefModule,
+    XPostsModule,
   ],
   controllers: [
     AdminAuthController,
     AdminSettingsController,
     AdminTasksController,
+    AdminXPostsController,
   ],
   providers: [
     AdminCredentialsService,
