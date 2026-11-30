@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import OpenAI from 'openai';
+import { fetchOpenAi } from './openai-fetch';
 import { z } from 'zod';
 import {
   BriefAnalysis,
@@ -93,13 +94,11 @@ export class AiAnalysisClient {
   constructor(private readonly config: DailyBriefConfigService) {}
 
   /**
-   * 模型与重试次数由调用方传入，不在这里重新读配置：
-   * 一次生成可能跨多次请求，运行中途保存配置不能让同一条记录里的模型名
-   * 与实际发出的请求不一致（设计文档 3.4）。
+   * 模型、地址与重试次数来自生成入口的同一份快照。
    */
   async analyzeDailyBrief(
     input: AnalyzeDailyBriefInput,
-    options: { model: string; maxRetries: number },
+    options: { model: string; baseUrl: string; maxRetries: number },
   ): Promise<BriefAnalysis> {
     const apiKey = this.config.openaiApiKey;
     if (!apiKey) {
@@ -107,12 +106,12 @@ export class AiAnalysisClient {
     }
 
     const model = options.model;
-    const isDeepseek = this.config.openaiBaseUrl
-      ? new URL(this.config.openaiBaseUrl).hostname === 'api.deepseek.com'
-      : false;
+    const baseURL = this.config.resolveOpenAiBaseUrl(options.baseUrl);
+    const isDeepseek = new URL(baseURL).hostname === 'api.deepseek.com';
     const client = new OpenAI({
       apiKey,
-      baseURL: this.config.openaiBaseUrl,
+      baseURL,
+      fetch: fetchOpenAi,
       // SDK 默认是 10 分钟超时 + 2 次重试，最坏情况会把整次简报生成挂住半小时
       timeout: this.config.aiTimeoutMs,
       maxRetries: options.maxRetries,

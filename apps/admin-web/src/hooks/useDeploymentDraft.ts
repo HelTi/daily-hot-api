@@ -22,11 +22,10 @@ import {
  * - 没有覆盖 -> 继承启动配置。
  *
  * 保存时构造最小 set / reset：继承且当前有覆盖才 reset；自定义非敏感字段直接
- * set；敏感字段只有输入非空才 set（留空且已有覆盖表示保持原覆盖）。唯一例外是
- * REDIS_PASSWORD：没有文件覆盖、且启动配置里已有密码时，留空表示显式无密码。
+ * set；敏感字段只有输入非空才 set。Redis 密码可以显式选择「无密码」。
  */
 
-export type DeploymentMode = 'inherit' | 'custom';
+export type DeploymentMode = 'inherit' | 'custom' | 'no-password';
 
 export interface DeploymentDraftEntry {
   mode: DeploymentMode;
@@ -84,6 +83,9 @@ export function initialDeploymentEntry(
   field: AdminDeploymentField,
 ): DeploymentDraftEntry {
   if (!field.overridden) return { mode: 'inherit', raw: '' };
+  if (field.key === 'REDIS_PASSWORD' && field.overrideConfigured === false) {
+    return { mode: 'no-password', raw: '' };
+  }
   return {
     mode: 'custom',
     raw: field.secret ? '' : field.overridePreview,
@@ -93,7 +95,9 @@ export function initialDeploymentEntry(
 /** 从「继承」切到「自定义」时输入框的初始值。 */
 function defaultCustomRaw(field: AdminDeploymentField): string {
   if (field.secret) return '';
-  return field.overridden ? field.overridePreview : field.currentPreview;
+  return field.overridden
+    ? field.overridePreview
+    : (field.baselinePreview ?? field.currentPreview);
 }
 
 function entryFor(
@@ -166,6 +170,8 @@ function validateCustomRaw(
       return null;
     }
     case 'REDIS_PASSWORD': {
+      if (raw === '' && !field.overrideConfigured)
+        return '请输入密码，或选择「无密码」';
       if (/[\r\n]/.test(raw)) return '不能包含换行';
       const maxLength = field.maxLength ?? 512;
       if (raw.length > maxLength) {
@@ -204,22 +210,19 @@ function buildChanges(
       if (field.overridden) changes.reset.push(field.key);
       continue;
     }
-    if (validateCustomRaw(field, entry.raw) !== null) continue;
-    if (field.secret) {
-      const raw = field.key === 'MONGODB_URI' ? entry.raw.trim() : entry.raw;
-      if (raw !== '') {
-        changes.set[field.key] = raw;
-        continue;
-      }
-      // 敏感字段留空：已有文件覆盖表示保持原覆盖；没有覆盖时只有 Redis
-      // 密码的空串有语义（显式无密码），其余键不发。
+    if (entry.mode === 'no-password') {
       if (
         field.key === 'REDIS_PASSWORD' &&
-        !field.overridden &&
-        field.currentConfigured === true
+        !entryMatchesInitial(field, entry)
       ) {
         changes.set[field.key] = '';
       }
+      continue;
+    }
+    if (validateCustomRaw(field, entry.raw) !== null) continue;
+    if (field.secret) {
+      const raw = field.key === 'MONGODB_URI' ? entry.raw.trim() : entry.raw;
+      if (raw !== '') changes.set[field.key] = raw;
       continue;
     }
     if (field.key === 'REDIS_PORT') {

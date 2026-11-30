@@ -17,7 +17,11 @@ import type {
   AdminDeploymentGroup,
   AdminDeploymentTestResponse,
 } from '@contracts';
-import { describeAdminError, testDeploymentSettings } from '../api/admin';
+import {
+  AdminApiError,
+  describeAdminError,
+  testDeploymentSettings,
+} from '../api/admin';
 import { DeploymentField } from '../components/DeploymentField';
 import { ErrorState } from '../components/Feedback';
 import {
@@ -186,7 +190,11 @@ export function DeploymentPage() {
       );
     } catch (error) {
       setTestResult(null);
-      setTestError(describeAdminError(error));
+      const fieldMessages =
+        error instanceof AdminApiError
+          ? error.fieldErrors?.map(({ message }) => message).join(' · ')
+          : undefined;
+      setTestError(fieldMessages || describeAdminError(error));
     } finally {
       setTesting(false);
     }

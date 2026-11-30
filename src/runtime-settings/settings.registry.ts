@@ -105,7 +105,7 @@ export const SETTING_GROUPS: readonly AdminSettingGroupInfo[] = [
     group: 'model',
     label: '共用模型',
     description:
-      '每日简报与新闻简报共用的模型标识、接口地址与 SDK 重试次数。保存后对下一次生成生效；修改接口地址会让请求携带 OPENAI_API_KEY 发往新地址，请只填写可信的 OpenAI 兼容端点。',
+      '每日简报与新闻简报共用的模型标识、接口地址与 SDK 重试次数。在线修改模型地址时，协议、主机和端口须与启动配置一致。',
   },
   {
     group: 'x-posts',
@@ -250,9 +250,9 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     ordered: false,
     allowEmpty: true,
     appliesOn:
-      '两类简报的下一次生成；请求会携带已配置的 OPENAI_API_KEY 发往该地址',
+      '用于两类简报的模型请求，鉴权密钥绑定到启动配置指定的协议、主机和端口',
     description:
-      '留空表示使用 OpenAI SDK 默认地址。只接受 http/https 且不含用户名密码；修改后 API Key 会发往新地址，请只填写可信的 OpenAI 兼容端点。',
+      '可以修改接口路径。留空使用 SDK 默认地址，且该地址须与启动配置同源；选择「继承启动配置」可恢复启动地址。',
   },
   {
     key: 'AI_MAX_RETRIES',
@@ -421,8 +421,7 @@ export type SettingValidationResult =
 /**
  * URL 类设置只接受 http/https，且禁止内嵌用户名/密码。
  *
- * 这里不做域名白名单：内部 LLM 网关、私有部署地址都可能是合法目标；地址
- * 变更的信任边界由页面提示与后台权限承担。
+ * 服务器另外按启动配置校验在线变更的来源和模型请求的目标。
  */
 function validateUrlValue(value: string): string | null {
   let url: URL;

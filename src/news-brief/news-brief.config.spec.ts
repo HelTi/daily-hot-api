@@ -41,6 +41,7 @@ describe('NewsBriefConfigService', () => {
   const isRuntimeReady = jest.fn(() => true);
   const runtimeSettings = {
     get: runtimeGet,
+    resolveOpenAiBaseUrl: jest.fn(() => 'https://api.openai.com/v1'),
     isReady: isRuntimeReady,
   };
 
@@ -57,7 +58,7 @@ describe('NewsBriefConfigService', () => {
       NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
       NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
       AI_MODEL: 'deepseek-v4-flash',
-      OPENAI_API_BASE_URL: '',
+      OPENAI_API_BASE_URL: 'https://api.openai.com/v1',
       AI_MAX_RETRIES: 2,
     };
     getOrThrow.mockClear();
@@ -176,13 +177,10 @@ describe('NewsBriefConfigService', () => {
     expect(config.manualGenerateEnabled).toBe(true);
   });
 
-  it('reads OPENAI_API_BASE_URL from the runtime snapshot and maps empty to undefined', () => {
-    // OpenAI SDK 用 `??` 兜底 baseURL，空字符串会拼出错误地址
+  it('uses the validated model endpoint from runtime settings', () => {
     const config = buildConfig();
-    expect(config.openaiBaseUrl).toBeUndefined();
-
-    runtimeValues.OPENAI_API_BASE_URL = 'https://api.deepseek.com/v1';
-    expect(config.openaiBaseUrl).toBe('https://api.deepseek.com/v1');
+    expect(config.resolveOpenAiBaseUrl('')).toBe('https://api.openai.com/v1');
+    expect(runtimeSettings.resolveOpenAiBaseUrl).toHaveBeenCalledWith('');
   });
 
   it('lists every registered category, including disabled ones', () => {
@@ -235,7 +233,7 @@ describe('NewsBriefConfigService', () => {
     expect(config.searchEnabled).toBe(true);
   });
 
-  it('captures all five runtime parameters in one call', () => {
+  it('captures all six runtime parameters in one call', () => {
     runtimeValues.NEWS_BRIEF_CATEGORIES = ['tech', 'sports'];
     runtimeValues.NEWS_BRIEF_TOP_ITEMS_PER_SOURCE = 4;
     runtimeValues.NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY = 6;
@@ -248,10 +246,11 @@ describe('NewsBriefConfigService', () => {
       topItemsPerSource: 4,
       maxItemsPerCategory: 6,
       aiModel: 'snapshot-model',
+      openaiBaseUrl: 'https://api.openai.com/v1',
       aiMaxRetries: 1,
     });
     // 一次拿齐，避免生成过程中多次读快照拿到不同版本。
-    expect(runtimeGet).toHaveBeenCalledTimes(5);
+    expect(runtimeGet).toHaveBeenCalledTimes(6);
   });
 
   it('reports runtime readiness', () => {

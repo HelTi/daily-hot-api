@@ -338,7 +338,7 @@ export type AdminDeploymentKey =
  * 部署配置的一行。
  *
  * 这些值不在 MongoDB 运行时快照里：`current*` 是当前进程启动时的生效值，
- * `override*` 是启动层文件里的覆盖值；敏感字段只返回脱敏预览与「已配置」。
+ * `baseline*` 来自启动环境，`override*` 来自部署文件。敏感字段只返回脱敏预览与「已配置」。
  */
 export interface AdminDeploymentField {
   key: AdminDeploymentKey;
@@ -357,6 +357,10 @@ export interface AdminDeploymentField {
   currentPreview: string;
   /** 敏感字段：当前进程生效值是否已配置。 */
   currentConfigured?: boolean;
+  /** 删除文件覆盖后，启动配置会提供的值。 */
+  baselinePreview: string;
+  /** 敏感字段：是否有可继承的启动配置。 */
+  baselineConfigured?: boolean;
   /** 启动层文件里是否存在显式覆盖。 */
   overridden: boolean;
   /** 文件覆盖值的展示值（敏感字段已脱敏；无覆盖时为空串）。 */

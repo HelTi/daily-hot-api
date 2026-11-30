@@ -28,7 +28,15 @@ function runCli(args, { timeoutMs = 90_000 } = {}) {
     const child = spawn(process.execPath, [BIN, ...args], {
       cwd: os.tmpdir(),
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, DAILY_HOT_API_HOME: '', NODE_ENV: 'test' },
+      env: {
+        ...process.env,
+        DAILY_HOT_API_HOME: '',
+        NODE_ENV: 'production',
+        MONGODB_URI: '',
+        REDIS_HOST: '127.0.0.1',
+        REDIS_PORT: '1',
+        REDIS_PASSWORD: '',
+      },
     });
     let stdout = '';
     let stderr = '';
@@ -94,16 +102,20 @@ async function main() {
   const stateFile = path.join(home, 'daily-hot-api.json');
   const logFile = path.join(home, 'logs', 'daily-hot-api.log');
 
-  // 最小配置：不开简报与调度，Mongo 指向不可达地址，避免连到真实数据库。
+  // 生产模式的 Mongo URI 只从部署文件读取，且指向不可达地址。
   await writeFile(
     configFile,
-    [
-      'BRIEF_ENABLED=false',
-      'SCHEDULER_AUTO_START=false',
-      'MONGODB_URI=mongodb://127.0.0.1:1/daily-hot-api-smoke',
-      '',
-    ].join('\n'),
+    ['BRIEF_ENABLED=false', 'SCHEDULER_AUTO_START=false', ''].join('\n'),
     'utf8',
+  );
+  await writeFile(
+    path.join(home, 'deployment-settings.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      revision: 1,
+      overrides: { MONGODB_URI: 'mongodb://127.0.0.1:1/daily-hot-api-smoke' },
+    }),
+    { mode: 0o600 },
   );
 
   const base = ['--home', home];
@@ -113,7 +125,7 @@ async function main() {
     assert.equal(idle.code, 3, idle.stderr);
     assert.equal(parseJson(idle, 'status').running, false);
 
-    step('start -d 启动后台实例');
+    step('start -d 使用部署文件中的 Mongo URI 通过生产启动校验');
     const start = await runCli([
       'start',
       '-d',

@@ -53,7 +53,7 @@
 
 > 实施后的扩展：X 帖子模块的四项配置（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）和共用模型接口地址 `OPENAI_API_BASE_URL` 后来也加入白名单，共 17 个键、五个分组。`SOCIALDATA_API_KEY` 是唯一可在线编辑的供应商密钥，按只写不读处理（响应只返回 `secret/configured/baselineConfigured`）；`OPENAI_API_BASE_URL` 是唯一可在线编辑的供应商地址（http/https、禁止内嵌凭据、允许留空）。当前行为以 [管理后台与运行时配置](./admin-console.md) 为准。
 
-**部署层负责的配置**包括监听地址和端口、`MONGODB_URI`、`REDIS_*`、`ALLOWED_DOMAIN`、管理员凭据与供应商密钥。后台接口只序列化白名单字段。实施后的扩展把 `OPENAI_API_BASE_URL` 加入了白名单：地址本身不是密钥，但决定 `OPENAI_API_KEY` 发往哪个主机，因此页面必须提示风险并只接受 http/https、无内嵌凭据的地址；`OPENAI_API_KEY` 等其他供应商密钥仍由部署者维护。
+**部署层负责的配置**包括监听地址和端口、`MONGODB_URI`、`REDIS_*`、`ALLOWED_DOMAIN`、管理员凭据与供应商密钥。后台接口只序列化白名单字段。部署者用启动配置绑定 `OPENAI_API_KEY` 的发送目标。后台只能保存与启动模型地址同协议、主机和端口的覆盖，模型请求再次校验实际目标。
 
 **后续扩展：部署配置页（启动层，重启生效）**。MongoDB 与 Redis 连接参数不能进运行时配置：运行时覆盖存在 MongoDB 里，改 Mongo 连接串无法自举；已建立的连接也不会随快照热切换。实施时新增独立「部署配置」页（`/admin/#/deployment`），把 `MONGODB_URI`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD` 写入 `.env` 同目录的 `deployment-settings.json`（首次启动/重启时由 `bootstrap()` 在创建 Nest 应用前合入 `process.env`，优先于 `.env`）。保存只写文件并返回 `requiresRestart`，连接参数重启后生效；保存前可分别试连 Mongo/Redis；文件 `0600`、覆盖写前备份 `.bak`、Mongo 连接串与 Redis 密码在 API 中脱敏，损坏或非法时启动 fail fast。Docker/PM2 需挂载持久化该文件；写错 Mongo 地址会导致下次启动失败，改回 `.bak` 或删除文件回退 `.env`。
 
@@ -81,7 +81,7 @@
 配置文档缺失代表版本 0、覆盖集为空。读设置时不写文档。管理员提交一组变更时执行以下步骤。
 
 1. 从主库读取当前文档，检查客户端的 `baseRevision`。对整批 `set` 和 `reset` 验证键、类型和选项。只接受注册表中的精确键名，拒绝未知键、重复恢复、两组重叠及非法值。以当前覆盖集计算新覆盖集和完整候选快照。任何一项错误都终止整批操作。
-2. 首次修改用 `insertOne` 写入版本 1，同时首写产生的重复主键错误映射为 `409`。此后用 `findOneAndUpdate({_id: "global", revision: baseRevision}, …)` 同步替换覆盖集、递增版本，以 `$push`、`$each`、`$slice: -100` 追加近期记录。匹配数为零返回 `409`。状态与记录在同一文档内原子提交，适用于单节点 MongoDB。 [MongoDB 单文档原子写入](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/)
+2. 首次修改写入版本 1，同时首写产生的重复主键错误映射为 `409`。更新前校验主库文档的完整覆盖集。此后用 `findOneAndUpdate({_id: "global", schemaVersion: 1, revision: baseRevision}, …)` 替换覆盖集、递增版本并追加最近 100 条记录。版本冲突返回 `409`，主库文档结构或覆盖值不兼容时返回 `503`。 [MongoDB 单文档原子写入](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/)
 3. 覆盖集确实没有变化则返回当前版本。恢复最后一个键仍保留文档和新版本，避免旧页面重新命中版本 0。记录中的操作主体使用单管理员角色标识，配置历史只保留键名和操作，不含凭据、Cookie 或请求体。
 4. 数据库确认写入后，提交实例安装新快照，再向浏览器返回结果。安装只接受首次加载或较新版本，以免慢轮询覆盖刚保存的结果。若进程在两步之间退出，重启后从库加载已提交版本。若响应丢失，客户端重新读取版本和目标字段，再决定是否需要重试。
 

@@ -136,6 +136,7 @@ describe('DailyBriefService generateBrief', () => {
     topItemsPerSource: number;
     maxTopics: number;
     aiModel: string;
+    openaiBaseUrl: string;
     aiMaxRetries: number;
   };
   let service: DailyBriefService;
@@ -158,6 +159,7 @@ describe('DailyBriefService generateBrief', () => {
       topItemsPerSource: 2,
       maxTopics: 12,
       aiModel: 'snapshot-model',
+      openaiBaseUrl: 'https://api.openai.com/snapshot/v1',
       aiMaxRetries: 1,
     };
     config = {
@@ -239,6 +241,7 @@ describe('DailyBriefService generateBrief', () => {
     // 模型与重试次数来自入口捕获的运行时快照，不是 getModel()
     expect(analyzeDailyBrief.mock.calls[0][1]).toEqual({
       model: 'snapshot-model',
+      baseUrl: 'https://api.openai.com/snapshot/v1',
       maxRetries: 1,
     });
   });
@@ -402,7 +405,7 @@ describe('DailyBriefService generateBrief', () => {
     );
   });
 
-  it('uses the runtime snapshot model for the claim, the AI request and the record', async () => {
+  it('keeps the captured model and address when runtime settings change during generation', async () => {
     // 配置对象上残留的旧值不能被读：同一次生成里认领、请求与落库必须同一个模型。
     config.model = 'stale-config-model';
     runtimeParams.aiModel = 'snapshot-model';
@@ -412,13 +415,16 @@ describe('DailyBriefService generateBrief', () => {
       items: buildItems('fetched', 2),
     });
 
-    await service.generateBrief({ force: true });
+    const generation = service.generateBrief({ force: true });
+    runtimeParams.openaiBaseUrl = 'https://api.openai.com/updated/v1';
+    await generation;
 
     expect(claimGeneration.mock.calls[0][0]).toMatchObject({
       model: 'snapshot-model',
     });
     expect(analyzeDailyBrief.mock.calls[0][1]).toEqual({
       model: 'snapshot-model',
+      baseUrl: 'https://api.openai.com/snapshot/v1',
       maxRetries: 0,
     });
     expect(markSuccess).toHaveBeenCalledWith(

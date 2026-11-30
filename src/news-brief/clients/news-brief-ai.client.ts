@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import OpenAI from 'openai';
+import { fetchOpenAi } from '../../daily-brief/clients/openai-fetch';
 import { createHash } from 'crypto';
 import { z } from 'zod';
 import {
@@ -73,8 +74,7 @@ export class NewsBriefAiClient {
   constructor(private readonly config: NewsBriefConfigService) {}
 
   /**
-   * 模型与重试次数由调用方传入，不在这里重新读配置：一次生成跨多次请求，
-   * 运行中途保存配置不能让记录里的模型名与实际发出的请求不一致。
+   * 模型、地址与重试次数来自生成入口的同一份快照，供各板块共用。
    */
   async analyzeNewsBrief(
     input: {
@@ -86,7 +86,7 @@ export class NewsBriefAiClient {
       /** P0=300，P1 搜索增强后=600。 */
       contentMaxChars?: number;
     },
-    options: { model: string; maxRetries: number },
+    options: { model: string; baseUrl: string; maxRetries: number },
   ): Promise<NewsBriefAnalysis> {
     const apiKey = this.config.openaiApiKey;
     if (!apiKey) {
@@ -94,12 +94,12 @@ export class NewsBriefAiClient {
     }
 
     const model = options.model;
-    const isDeepseek = this.config.openaiBaseUrl
-      ? new URL(this.config.openaiBaseUrl).hostname === 'api.deepseek.com'
-      : false;
+    const baseURL = this.config.resolveOpenAiBaseUrl(options.baseUrl);
+    const isDeepseek = new URL(baseURL).hostname === 'api.deepseek.com';
     const client = new OpenAI({
       apiKey,
-      baseURL: this.config.openaiBaseUrl,
+      baseURL,
+      fetch: fetchOpenAi,
       timeout: this.config.aiTimeoutMs,
       maxRetries: options.maxRetries,
     });

@@ -71,7 +71,7 @@ const payload = (
 const buildClient = (overrides: Record<string, unknown> = {}) =>
   new NewsBriefAiClient({
     openaiApiKey: 'sk-test',
-    openaiBaseUrl: 'https://api.deepseek.com',
+    resolveOpenAiBaseUrl: (value: string) => value,
     aiTimeoutMs: 1000,
     ...overrides,
   } as never);
@@ -325,12 +325,17 @@ describe('NewsBriefAiClient OpenAI request', () => {
   });
 
   // 模型与重试次数由调用方传入，构造器上的旧配置不参与。
-  const analysisOptions = { model: 'test-model', maxRetries: 0 };
+  const analysisOptions = {
+    model: 'test-model',
+    baseUrl: 'https://api.deepseek.com',
+    maxRetries: 0,
+  };
 
   const analyze = (
     client: NewsBriefAiClient,
     items = [candidate('ref-a')],
     extra: Record<string, unknown> = {},
+    options = analysisOptions,
   ) =>
     client.analyzeNewsBrief(
       {
@@ -340,7 +345,7 @@ describe('NewsBriefAiClient OpenAI request', () => {
         outputItemCount: 8,
         ...extra,
       },
-      analysisOptions,
+      options,
     );
 
   beforeEach(() => {
@@ -380,7 +385,13 @@ describe('NewsBriefAiClient OpenAI request', () => {
   });
 
   it('omits DeepSeek-only flags for other OpenAI-compatible endpoints', async () => {
-    await analyze(buildClient({ openaiBaseUrl: 'https://example.test/v1' }));
+    await analyze(buildClient(), undefined, undefined, {
+      ...analysisOptions,
+      baseUrl: 'https://example.test/v1',
+    });
+    expect(OpenAIConstructor).toHaveBeenCalledWith(
+      expect.objectContaining({ baseURL: 'https://example.test/v1' }),
+    );
 
     const request = mockCreate.mock.calls[0][0] as {
       thinking?: { type: string };

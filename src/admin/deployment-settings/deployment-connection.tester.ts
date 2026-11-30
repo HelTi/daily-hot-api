@@ -14,8 +14,7 @@ const TEST_TIMEOUT_MS = 5000;
 /**
  * 部署配置的连接测试。
  *
- * 只用于后台保存前的「试连」，不改变当前进程连接。错误信息会去掉连接串
- * 里可能包含的凭据，避免把密码写进响应或日志。
+ * 只用于后台保存前的「试连」。MongoDB 返回固定错误描述，避免外部响应携带凭据。
  */
 @Injectable()
 export class DeploymentConnectionTester {
@@ -34,6 +33,14 @@ export class DeploymentConnectionTester {
   }
 
   async testMongo(uri: string): Promise<AdminDeploymentTestResult> {
+    const preview = maskMongoUri(uri);
+    if (!preview) {
+      return {
+        target: 'mongodb',
+        ok: false,
+        message: 'MongoDB 连接串缺失或格式无效',
+      };
+    }
     let client: mongo.MongoClient | null = null;
     try {
       client = new mongo.MongoClient(uri, {
@@ -51,13 +58,13 @@ export class DeploymentConnectionTester {
       return {
         target: 'mongodb',
         ok: true,
-        message: `连接成功（${maskMongoUri(uri)}）`,
+        message: `连接成功（${preview}）`,
       };
     } catch (error) {
       return {
         target: 'mongodb',
         ok: false,
-        message: `连接失败：${sanitize(error, [uri])}`,
+        message: mongoFailureMessage(error),
       };
     } finally {
       await client?.close().catch(() => undefined);
@@ -106,6 +113,19 @@ export class DeploymentConnectionTester {
       client.disconnect();
     }
   }
+}
+
+function mongoFailureMessage(error: unknown): string {
+  if (error instanceof mongo.MongoParseError)
+    return 'MongoDB 连接串或连接选项无效';
+  if (error instanceof mongo.MongoServerError && error.code === 18)
+    return 'MongoDB 认证失败';
+  if (
+    error instanceof mongo.MongoNetworkTimeoutError ||
+    (error instanceof Error && error.message === '连接超时')
+  )
+    return 'MongoDB 连接超时';
+  return 'MongoDB 连接失败，请检查服务地址、网络与认证配置';
 }
 
 async function withTimeout<T>(

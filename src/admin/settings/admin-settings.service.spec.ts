@@ -98,6 +98,36 @@ describe('AdminSettingsService', () => {
     runtimeSettings.onModuleDestroy();
   });
 
+  it.each([
+    'https://other-provider.example/v1',
+    'http://api.deepseek.com/v1',
+    'https://api.deepseek.com:8443/v1',
+  ])('在线修改模型地址时拒绝改变协议、主机或端口（%s）', async (value) => {
+    await expect(
+      service.commit({ baseRevision: 0, set: { OPENAI_API_BASE_URL: value } }),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'invalid_request',
+        fieldErrors: [
+          expect.objectContaining({ field: 'OPENAI_API_BASE_URL' }),
+        ],
+      },
+    });
+    expect(repository.insertInitial).not.toHaveBeenCalled();
+  });
+
+  it('允许在模型启动地址下修改接口路径', async () => {
+    const value = 'https://api.deepseek.com/compatible/v1';
+    await expect(
+      service.commit({ baseRevision: 0, set: { OPENAI_API_BASE_URL: value } }),
+    ).resolves.toMatchObject({ revision: 1 });
+    expect(
+      runtimeSettings.resolveOpenAiBaseUrl(
+        runtimeSettings.get('OPENAI_API_BASE_URL'),
+      ),
+    ).toBe(value);
+  });
+
   it('creates the initial revision with the submitted overrides', async () => {
     repository.insertInitial.mockImplementation(
       (input: {
@@ -258,6 +288,48 @@ describe('AdminSettingsService', () => {
     ).rejects.toMatchObject({ response: { code: 'unavailable' } });
     expect(repository.insertInitial).not.toHaveBeenCalled();
     expect(repository.replaceWithRevision).not.toHaveBeenCalled();
+  });
+
+  it.each([{ ADDED_BY_NEW_RELEASE: true }, { CACHE_TTL: 0 }])(
+    'preserves the stored document when a fresh read finds incompatible overrides',
+    async (overrides) => {
+      repository.findByKey.mockResolvedValue(settingsRecord(4, overrides));
+      await expect(
+        service.commit({ baseRevision: 4, set: { RSS_MODE: true } }),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(repository.replaceWithRevision).not.toHaveBeenCalled();
+      expect(repository.insertInitial).not.toHaveBeenCalled();
+    },
+  );
+
+  it('reports a schema upgrade that occurred between the read and the conditional update', async () => {
+    repository.findByKey
+      .mockResolvedValueOnce(settingsRecord(4))
+      .mockResolvedValueOnce(settingsRecord(4, {}, 2));
+    repository.replaceWithRevision.mockResolvedValue(null);
+    await expect(
+      service.commit({ baseRevision: 4, set: { RSS_MODE: true } }),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(runtimeSettings.getStatus().state).toBe('incompatible');
+  });
+
+  it('reloads a restored revision and immediately applies a new change against it', async () => {
+    repository.findByKey.mockResolvedValue(
+      settingsRecord(4, { CACHE_TTL: 900 }),
+    );
+    await expect(service.getSettings()).resolves.toMatchObject({ revision: 4 });
+    repository.findByKey.mockResolvedValue(
+      settingsRecord(2, { CACHE_TTL: 300 }),
+    );
+    repository.replaceWithRevision.mockResolvedValue(
+      settingsRecord(3, { CACHE_TTL: 300, RSS_MODE: true }),
+    );
+    await expect(service.getSettings()).resolves.toMatchObject({ revision: 2 });
+    expect(runtimeSettings.get('CACHE_TTL')).toBe(300);
+    await expect(
+      service.commit({ baseRevision: 2, set: { RSS_MODE: true } }),
+    ).resolves.toMatchObject({ revision: 3 });
+    expect(runtimeSettings.get('RSS_MODE')).toBe(true);
   });
 
   it('保存密钥后只返回「已配置」状态，响应与审计都不包含密钥原文', async () => {

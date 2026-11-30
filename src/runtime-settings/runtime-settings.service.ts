@@ -9,8 +9,10 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { Connection, ConnectionStates } from 'mongoose';
 import { AdminModeValue } from '../config/validation.schema';
 import {
+  RUNTIME_SETTINGS_SCHEMA_VERSION,
   RuntimeSettingsRepository,
   RuntimeSettingsChangeRecord,
+  type RuntimeSettingsRecord,
 } from '../database/repositories/runtime-settings.repository';
 import { AdminSettingField, AdminSettingsResponse } from '../admin/contracts';
 import {
@@ -34,8 +36,7 @@ const REFRESH_INTERVAL_MS = 15_000;
 /** 单次配置读取的时限（含等待连接）。 */
 const LOAD_TIMEOUT_MS = 5_000;
 
-/** 本服务能理解的配置文档结构版本。 */
-const SUPPORTED_SCHEMA_VERSION = 1;
+const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
 
 export type RuntimeSettingsState =
   'pending' | 'ready' | 'unavailable' | 'incompatible';
@@ -47,6 +48,13 @@ export interface RuntimeSettingsSnapshot {
   /** `baseline` 表示版本 0：数据库没有文档，完全继承启动配置。 */
   origin: 'baseline' | 'database';
   loadedAt: string;
+}
+
+interface StoredRuntimeSettings {
+  exists: boolean;
+  revision: number;
+  overrides: EditableOverride;
+  restoreGeneration: number;
 }
 
 export interface RuntimeSettingsStatus {
@@ -83,9 +91,13 @@ export class RuntimeSettingsService implements OnModuleDestroy {
   private readonly logger = new Logger(RuntimeSettingsService.name);
   private readonly mode: AdminModeValue;
   private readonly baseline: EditableSettings;
+  private readonly sdkOpenAiBaseUrl =
+    process.env.OPENAI_BASE_URL?.trim() || DEFAULT_OPENAI_BASE_URL;
+  private readonly trustedOpenAiOrigin: string | undefined;
 
   private optionsContext: SettingOptionsContext | null = null;
   private snapshot: RuntimeSettingsSnapshot | null = null;
+  private restoreGeneration = 0;
   private state: RuntimeSettingsState = 'pending';
   private lastSuccessAt: string | null = null;
   private lastError: string | null = null;
@@ -103,6 +115,9 @@ export class RuntimeSettingsService implements OnModuleDestroy {
   ) {
     this.mode = this.configService.getOrThrow<AdminModeValue>('ADMIN_MODE');
     this.baseline = readBaselineSettings(this.configService);
+    this.trustedOpenAiOrigin = parseOpenAiBaseUrl(
+      this.baseline.OPENAI_API_BASE_URL || this.sdkOpenAiBaseUrl,
+    )?.origin;
   }
 
   get adminMode(): AdminModeValue {
@@ -196,55 +211,12 @@ export class RuntimeSettingsService implements OnModuleDestroy {
   }
 
   private async loadAndPublish(): Promise<void> {
+    const before = this.snapshot;
     try {
       await this.waitForConnection();
-      const record = await withTimeout(
-        this.repository.findByKey(),
-        LOAD_TIMEOUT_MS,
-        '读取运行时配置超时',
-      );
-
-      if (!record) {
-        if (this.snapshot && this.snapshot.revision > 0) {
-          // 文档在运行期消失（误删/换库）时不能把版本回退成 0 覆盖内存快照：
-          // 版本只增不减，否则慢轮询会掩盖刚提交的结果。继续用最后快照并报警。
-          this.markHealthy(
-            `运行时配置文档缺失，继续使用版本 ${this.snapshot.revision} 的最后快照（请检查是否被误删）`,
-          );
-          return;
-        }
-        // 文档不存在 = 版本 0 = 完全继承启动配置。读设置不写文档。
-        this.publish(0, {}, 'baseline');
-        this.markHealthy('运行时配置就绪：版本 0（继承启动配置）');
-        return;
-      }
-
-      if (record.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
-        this.markIncompatible(
-          `配置文档 schemaVersion=${String(record.schemaVersion)}，本程序支持 ${SUPPORTED_SCHEMA_VERSION}`,
-        );
-        return;
-      }
-
-      const errors = validateOverrides(
-        record.overrides,
-        this.getOptionsContext(),
-      );
-      if (errors.length > 0) {
-        const detail = errors
-          .map((error) => `${error.field}: ${error.message}`)
-          .join('; ');
-        this.markIncompatible(`配置文档中的覆盖值不合法（${detail}）`);
-        return;
-      }
-
-      this.publish(
-        record.revision,
-        normalizeOverrides(record.overrides, this.getOptionsContext()),
-        'database',
-      );
-      this.markHealthy(`运行时配置就绪：版本 ${record.revision}`);
+      await this.readStoredSettings();
     } catch (error) {
+      if (this.snapshot !== before || this.state === 'incompatible') return;
       const reason = error instanceof Error ? error.message : 'unknown error';
       this.state = 'unavailable';
       this.lastError = reason;
@@ -256,6 +228,67 @@ export class RuntimeSettingsService implements OnModuleDestroy {
           '。管理后台依赖 MongoDB：仅需热榜 API 时请设置 ADMIN_MODE=off。',
       );
     }
+  }
+
+  /** 轮询与管理写入都以主库本次读取到的完整文档为准。 */
+  async readStoredSettings(): Promise<StoredRuntimeSettings> {
+    const before = this.snapshot;
+    const stateBeforeRead = this.state;
+    const restoreGeneration = this.restoreGeneration;
+    const record = await withTimeout(
+      this.repository.findByKey(),
+      LOAD_TIMEOUT_MS,
+      '读取运行时配置超时',
+    );
+    const context = this.getOptionsContext();
+    const superseded =
+      this.snapshot !== before || this.state !== stateBeforeRead;
+    if (record) {
+      const reason = storedSettingsError(record, context);
+      if (reason) {
+        if (!superseded) this.markIncompatible(reason);
+        throw new ServiceUnavailableException({
+          code: 'unavailable',
+          message: '运行时配置文档结构或覆盖值不兼容，已禁止写入',
+        });
+      }
+    }
+
+    const revision = record?.revision ?? 0;
+    const overrides = record
+      ? normalizeOverrides(record.overrides, context)
+      : {};
+    if (superseded) {
+      return {
+        exists: record !== null,
+        revision,
+        overrides,
+        restoreGeneration,
+      };
+    }
+
+    const origin = record ? 'database' : 'baseline';
+    const sameRevision = before?.revision === revision;
+    const sameOverrides = before && overridesEqual(overrides, before.overrides);
+    if (
+      before &&
+      (revision < before.revision || (sameRevision && !sameOverrides))
+    ) {
+      ++this.restoreGeneration;
+      this.logger.warn(
+        `运行时配置已从主库重新加载，版本 ${before.revision} → ${revision}`,
+      );
+    }
+    if (!sameRevision || !sameOverrides || before?.origin !== origin) {
+      this.publish(revision, overrides, origin);
+    }
+    this.markHealthy(`运行时配置就绪：版本 ${revision}`);
+    return {
+      exists: record !== null,
+      revision,
+      overrides,
+      restoreGeneration: this.restoreGeneration,
+    };
   }
 
   /**
@@ -295,8 +328,6 @@ export class RuntimeSettingsService implements OnModuleDestroy {
     overrides: EditableOverride,
     origin: 'baseline' | 'database',
   ): void {
-    // 只接受首次加载或更新的版本：慢轮询不能覆盖刚保存的结果。
-    if (this.snapshot && revision < this.snapshot.revision) return;
     this.snapshot = {
       revision,
       overrides,
@@ -309,18 +340,26 @@ export class RuntimeSettingsService implements OnModuleDestroy {
   /**
    * 后台保存成功后由本实例安装新快照。
    *
-   * 数据库已经确认写入，所以这里接受同版本也不会出问题；但旧版本（例如别的
-   * 实例已经写了更高版本）必须被拒绝。
+   * 数据库恢复期间可能还有迟到的写入确认，需要重新读取主库。
    */
-  installCommitted(input: {
-    revision: number;
-    overrides: EditableOverride;
-  }): void {
+  async installCommitted(
+    input: {
+      revision: number;
+      overrides: EditableOverride;
+    },
+    restoreGeneration: number,
+  ): Promise<void> {
+    if (
+      restoreGeneration !== this.restoreGeneration ||
+      this.state === 'incompatible'
+    ) {
+      await this.refreshing;
+      await this.refresh();
+      return;
+    }
     if (this.snapshot && input.revision <= this.snapshot.revision) return;
     this.publish(input.revision, input.overrides, 'database');
-    this.state = 'ready';
-    this.lastSuccessAt = new Date().toISOString();
-    this.lastError = null;
+    this.markHealthy(`运行时配置就绪：版本 ${input.revision}`);
   }
 
   /** 依赖快照的业务入口调用；未就绪（或结构不兼容）时统一返回 503。 */
@@ -347,6 +386,28 @@ export class RuntimeSettingsService implements OnModuleDestroy {
       code: 'unavailable',
       message: '运行时配置尚未就绪，请稍后重试',
     });
+  }
+
+  isTrustedOpenAiBaseUrl(value: string): boolean {
+    return this.resolveTrustedOpenAiBaseUrl(value) !== null;
+  }
+
+  /** 发送鉴权请求前校验，包括升级前已写入数据库的地址。 */
+  resolveOpenAiBaseUrl(value: string): string {
+    const url = this.resolveTrustedOpenAiBaseUrl(value);
+    if (!url) {
+      throw new ServiceUnavailableException({
+        code: 'unavailable',
+        message:
+          '模型地址与启动配置的协议、主机或端口不同，请恢复继承或更新启动配置',
+      });
+    }
+    return url.href;
+  }
+
+  private resolveTrustedOpenAiBaseUrl(value: string): URL | null {
+    const url = parseOpenAiBaseUrl(value || this.sdkOpenAiBaseUrl);
+    return url?.origin === this.trustedOpenAiOrigin ? url : null;
   }
 
   /** `GET /api/admin/settings` 的响应体。 */
@@ -400,6 +461,39 @@ export function isSameOverrideSet(
   right: EditableOverride,
 ): boolean {
   return overridesEqual(left, right);
+}
+
+function storedSettingsError(
+  record: RuntimeSettingsRecord,
+  context: SettingOptionsContext,
+): string | undefined {
+  if (record.schemaVersion !== RUNTIME_SETTINGS_SCHEMA_VERSION) {
+    return `配置文档 schemaVersion=${String(record.schemaVersion)}，本程序支持 ${RUNTIME_SETTINGS_SCHEMA_VERSION}`;
+  }
+  if (!Number.isSafeInteger(record.revision) || record.revision < 0)
+    return '配置文档版本号无效';
+  if (
+    !record.overrides ||
+    typeof record.overrides !== 'object' ||
+    Array.isArray(record.overrides)
+  ) {
+    return '配置文档的覆盖集必须是对象';
+  }
+  const errors = validateOverrides(record.overrides, context);
+  if (errors.length > 0) {
+    const detail = errors
+      .map((error) => `${error.field}: ${error.message}`)
+      .join('; ');
+    return `配置文档中的覆盖值不合法（${detail}）`;
+  }
+}
+
+function parseOpenAiBaseUrl(value: string): URL | null {
+  const url = URL.parse(value);
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:'))
+    return null;
+  if (url.username || url.password) return null;
+  return url;
 }
 
 function withTimeout<T>(

@@ -80,6 +80,20 @@ describe('deployment-settings.registry', () => {
     });
   });
 
+  it.each([
+    'mongodb://',
+    'mongodb://db:abc/app',
+    'mongodb://db:65536/app',
+    'mongodb://db:0/app',
+    'mongodb+srv://cluster.example.com:27017/app',
+    'mongodb://db,,other/app',
+  ])('拒绝结构无效的 MongoDB 连接串 %s', (uri) => {
+    expect(validateDeploymentSettingValue('MONGODB_URI', uri)).toMatchObject({
+      ok: false,
+    });
+    expect(maskMongoUri(uri)).toBe('');
+  });
+
   it('REDIS_PORT 只接受 1–65535 的整数', () => {
     expect(validateDeploymentSettingValue('REDIS_PORT', 6379)).toEqual({
       ok: true,
@@ -167,16 +181,23 @@ describe('deployment-settings.registry', () => {
     );
   });
 
-  it('maskMongoUri 隐藏 user:pass 但保留主机与库名', () => {
+  it('maskMongoUri 只显示协议、主机列表和库名', () => {
     expect(
-      maskMongoUri('mongodb://user:pass@db:27017/app?retryWrites=true'),
-    ).toBe('mongodb://***@db:27017/app?retryWrites=true');
+      maskMongoUri(
+        'mongodb://user:pass@db1:27017,[::1]:27018/app?proxyPassword=fixture&retryWrites=true',
+      ),
+    ).toBe('mongodb://db1:27017,[::1]:27018/app');
     expect(maskMongoUri('mongodb://db:27017/app')).toBe(
       'mongodb://db:27017/app',
     );
     expect(
-      maskMongoUri('mongodb+srv://user:pass@cluster.example.com/app'),
-    ).toBe('mongodb+srv://***@cluster.example.com/app');
+      maskMongoUri(
+        'mongodb+srv://user:pass@cluster.example.com/app?authMechanismProperties=fixture',
+      ),
+    ).toBe('mongodb+srv://cluster.example.com/app');
+    expect(maskMongoUri('mongodb://%2Ftmp%2Fmongo.sock/app')).toBe(
+      'mongodb://%2Ftmp%2Fmongo.sock/app',
+    );
   });
 
   it('键顺序固定，供响应与表单渲染复用', () => {

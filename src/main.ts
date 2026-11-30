@@ -1,5 +1,4 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger, ValidationPipe } from '@nestjs/common';
@@ -65,9 +64,9 @@ export interface BootstrapOptions {
 export async function bootstrap(
   options: BootstrapOptions = {},
 ): Promise<NestExpressApplication> {
-  // 连接级参数（Mongo/Redis）无法存进 MongoDB 自举；先应用启动层部署配置，
-  // 再创建 Nest 应用，ConfigModule 后续读取的 .env 不会覆盖这些进程变量。
+  // ConfigModule.forRoot() 在导入 AppModule 时就会执行环境校验。
   await loadDeploymentSettings(options.envFile ?? null);
+  const { AppModule } = await import('./app.module');
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.enableShutdownHooks();
 

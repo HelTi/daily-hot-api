@@ -505,7 +505,11 @@ export class NewsBriefService {
           ? P1_CONTENT_MAX_CHARS
           : P0_CONTENT_MAX_CHARS,
       },
-      { model: run.runtime.aiModel, maxRetries: run.runtime.aiMaxRetries },
+      {
+        model: run.runtime.aiModel,
+        baseUrl: run.runtime.openaiBaseUrl,
+        maxRetries: run.runtime.aiMaxRetries,
+      },
     );
 
     const saved = await this.newsBriefRepository.markSuccess(

@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { ConnectionString } from 'mongodb-connection-string-url';
 
 /**
  * 启动层「部署配置」注册表。
@@ -17,6 +18,8 @@ export interface DeploymentSettings {
   REDIS_PORT: number;
   REDIS_PASSWORD: string;
 }
+
+export type RedisDeploymentSettings = Omit<DeploymentSettings, 'MONGODB_URI'>;
 
 export type DeploymentSettingKey = keyof DeploymentSettings;
 
@@ -65,7 +68,7 @@ export const DEPLOYMENT_SETTING_DEFINITIONS: readonly DeploymentSettingDefinitio
       appliesOn:
         '重启进程后生效（管理后台的登录、配置覆盖与任务记录都存储在这个库）',
       description:
-        '支持 mongodb:// 或 mongodb+srv://，可以包含账号密码。修改前请确认新地址可连接；写错会导致下次启动失败，只能用备份文件或手动改回。留空表示使用启动配置中的值。',
+        '支持 mongodb:// 或 mongodb+srv://，可以包含账号密码。修改前请先测试连接。恢复继承后会在重启时使用启动配置中的地址。',
     },
     {
       key: 'REDIS_HOST',
@@ -99,7 +102,7 @@ export const DEPLOYMENT_SETTING_DEFINITIONS: readonly DeploymentSettingDefinitio
       maxLength: 512,
       appliesOn: '重启进程后生效',
       description:
-        '只写不读：保存后页面只显示是否已配置。留空保存表示显式无密码；恢复启动配置可回到 .env 中的值。',
+        '只写不读。已有密码时，更换 Redis 地址或端口须为新目标填写密码或选择无密码；启动密码仅用于启动配置的地址和端口。',
     },
   ];
 
@@ -144,10 +147,30 @@ export function readRunningDeploymentSettings(
 }
 
 export function mergeDeploymentSettings(
-  running: DeploymentSettings,
+  baseline: DeploymentSettings,
   overrides: DeploymentOverride,
 ): DeploymentSettings {
-  return { ...running, ...overrides };
+  return { ...baseline, ...overrides };
+}
+
+export function sameRedisTarget(
+  left: RedisDeploymentSettings,
+  right: RedisDeploymentSettings,
+): boolean {
+  return (
+    left.REDIS_HOST === right.REDIS_HOST && left.REDIS_PORT === right.REDIS_PORT
+  );
+}
+
+export function inheritsRedisPasswordAtDifferentTarget(
+  baseline: RedisDeploymentSettings,
+  overrides: DeploymentOverride,
+): boolean {
+  return (
+    baseline.REDIS_PASSWORD !== '' &&
+    overrides.REDIS_PASSWORD === undefined &&
+    !sameRedisTarget(baseline, { ...baseline, ...overrides })
+  );
 }
 
 export type DeploymentValidationResult =
@@ -189,6 +212,12 @@ export function validateDeploymentSettingValue(
         return {
           ok: false,
           message: '必须以 mongodb:// 或 mongodb+srv:// 开头',
+        };
+      }
+      if (!parseMongoUri(value)) {
+        return {
+          ok: false,
+          message: 'MongoDB 连接串的主机、端口或数据库名称格式无效',
         };
       }
       return { ok: true, value };
@@ -278,12 +307,30 @@ export function normalizeDeploymentOverrides(
   return normalized;
 }
 
-/**
- * Mongo 连接串的展示脱敏：保留 `//` 之后的主机/库信息，隐藏 user:pass。
- * 只用于日志/API 展示，不用于连接。
- */
+/** 使用 MongoDB 驱动的 URI 解析器，且解析时无需建立连接或加载 TLS 文件。 */
+export function parseMongoUri(uri: string): ConnectionString | null {
+  try {
+    const parsed = new ConnectionString(uri);
+    for (const host of parsed.hosts) {
+      const address = new URL(`mongodb://${host}`);
+      if (!address.hostname || address.port === '0' || /[#\\]/.test(host))
+        return null;
+      // 驱动会对主机（包括编码后的 Unix socket）和库名做 URI 解码。
+      decodeURIComponent(address.hostname);
+    }
+    decodeURIComponent(parsed.pathname);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** MongoDB 预览仅从解析结果取协议、主机列表和库名。 */
 export function maskMongoUri(uri: string): string {
-  return uri.replace(/\/\/[^/@]*@/, '//***@');
+  const parsed = parseMongoUri(uri);
+  return parsed
+    ? `${parsed.protocol}//${parsed.hosts.join(',')}${parsed.pathname}`
+    : '';
 }
 
 /** 密钥字段的「已配置」判定。 */

@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import OpenAI, { type ClientOptions } from 'openai';
 import {
   AiAnalysisClient,
   ANALYSIS_PARSE_ATTEMPTS,
@@ -101,7 +101,11 @@ describe('AiAnalysisClient parseAnalysis', () => {
 });
 
 describe('AiAnalysisClient DeepSeek JSON request', () => {
-  const options = { model: 'test-model', maxRetries: 0 };
+  const options = {
+    model: 'test-model',
+    baseUrl: 'https://api.deepseek.com',
+    maxRetries: 0,
+  };
 
   beforeEach(() => {
     OpenAIConstructor.mockClear();
@@ -125,7 +129,7 @@ describe('AiAnalysisClient DeepSeek JSON request', () => {
   ])('sets DeepSeek-only JSON options for %s', async (baseUrl, isDeepseek) => {
     const client = new AiAnalysisClient({
       openaiApiKey: 'sk-test',
-      openaiBaseUrl: baseUrl,
+      resolveOpenAiBaseUrl: (value: string) => value,
       aiTimeoutMs: 1000,
     } as never);
 
@@ -136,7 +140,7 @@ describe('AiAnalysisClient DeepSeek JSON request', () => {
         items: [],
         searchEvidence: [],
       },
-      options,
+      { ...options, baseUrl },
     );
 
     const request = mockCreate.mock.calls[0][0] as {
@@ -154,7 +158,7 @@ describe('AiAnalysisClient DeepSeek JSON request', () => {
   it('takes the model and SDK retry count from the call options', async () => {
     const client = new AiAnalysisClient({
       openaiApiKey: 'sk-test',
-      openaiBaseUrl: 'https://api.deepseek.com',
+      resolveOpenAiBaseUrl: (value: string) => value,
       aiTimeoutMs: 1000,
       // 配置上的旧值不能被读：调用方传入的第二参数才算数。
       aiModel: 'config-model',
@@ -168,23 +172,62 @@ describe('AiAnalysisClient DeepSeek JSON request', () => {
         items: [],
         searchEvidence: [],
       },
-      { model: 'option-model', maxRetries: 3 },
+      {
+        model: 'option-model',
+        baseUrl: 'https://api.deepseek.com/snapshot',
+        maxRetries: 3,
+      },
     );
 
     expect((mockCreate.mock.calls[0][0] as { model: string }).model).toBe(
       'option-model',
     );
     expect(OpenAIConstructor).toHaveBeenCalledWith(
-      expect.objectContaining({ maxRetries: 3 }),
+      expect.objectContaining({
+        baseURL: 'https://api.deepseek.com/snapshot',
+        maxRetries: 3,
+      }),
     );
     expect(OpenAIConstructor.mock.calls[0][0].maxRetries).toBe(3);
+  });
+
+  it('sets the fetch redirect policy on authenticated model requests', async () => {
+    const client = new AiAnalysisClient({
+      openaiApiKey: 'sk-test',
+      resolveOpenAiBaseUrl: (value: string) => value,
+      aiTimeoutMs: 1000,
+    } as never);
+    await client.analyzeDailyBrief(
+      { briefDate: '2026-10-24', sources: [], items: [], searchEvidence: [] },
+      options,
+    );
+
+    const modelFetch = (OpenAIConstructor.mock.calls[0][0] as ClientOptions)
+      .fetch!;
+    const fakeFetch = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response());
+    try {
+      await modelFetch('https://api.deepseek.com/chat/completions', {
+        method: 'POST',
+      });
+      expect(fakeFetch).toHaveBeenCalledWith(
+        'https://api.deepseek.com/chat/completions',
+        {
+          method: 'POST',
+          redirect: 'error',
+        },
+      );
+    } finally {
+      fakeFetch.mockRestore();
+    }
   });
 });
 
 describe('AiAnalysisClient content-level retries', () => {
   const config = {
     openaiApiKey: 'sk-test',
-    openaiBaseUrl: 'https://api.deepseek.com',
+    resolveOpenAiBaseUrl: (value: string) => value,
     aiTimeoutMs: 1000,
   };
 
@@ -194,7 +237,11 @@ describe('AiAnalysisClient content-level retries', () => {
     items: [],
     searchEvidence: [],
   };
-  const options = { model: 'test-model', maxRetries: 0 };
+  const options = {
+    model: 'test-model',
+    baseUrl: 'https://api.deepseek.com',
+    maxRetries: 0,
+  };
 
   const validContent = JSON.stringify({
     summary: '结论',

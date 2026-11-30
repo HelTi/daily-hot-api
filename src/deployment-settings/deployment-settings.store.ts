@@ -1,11 +1,5 @@
-import {
-  chmod,
-  copyFile,
-  mkdir,
-  readFile,
-  rename,
-  writeFile,
-} from 'fs/promises';
+import { randomUUID } from 'crypto';
+import { mkdir, open, readFile, rename, unlink } from 'fs/promises';
 import { dirname, join, resolve } from 'path';
 import {
   DEPLOYMENT_SETTING_KEYS,
@@ -65,6 +59,27 @@ export function resolveDeploymentSettingsPath(envFile?: string | null): string {
 export function currentDeploymentSettingsPath(): string {
   const fromEnv = process.env[DEPLOYMENT_SETTINGS_FILE_ENV]?.trim();
   return fromEnv ? resolve(fromEnv) : resolveDeploymentSettingsPath(null);
+}
+
+const writesByPath = new Map<string, Promise<void>>();
+
+/** 同进程内串行执行同一文件的读版本、备份和替换。 */
+export async function withDeploymentSettingsFileLock<T>(
+  path: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previous = writesByPath.get(path) ?? Promise.resolve();
+  const result = previous.then(operation);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  writesByPath.set(path, tail);
+  try {
+    return await result;
+  } finally {
+    if (writesByPath.get(path) === tail) writesByPath.delete(path);
+  }
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -146,7 +161,7 @@ export async function readDeploymentSettingsFile(
 
 /**
  * 原子写入部署配置文件：临时文件 + rename，旧文件备份为 `.bak`。
- * 目录必须已存在（启动配置所在目录/工作目录），不主动创建陌生目录。
+ * 调用方在同一把锁内读取版本并调用此函数。
  */
 export async function writeDeploymentSettingsFile(
   path: string,
@@ -168,22 +183,35 @@ export async function writeDeploymentSettingsFile(
       null,
       2,
     ) + '\n';
-  await mkdir(dirname(path), { recursive: true });
-  // 先备份旧文件，再原子替换；备份失败不阻断保存。
   try {
-    await copyFile(path, `${path}.bak`);
-    await chmod(`${path}.bak`, 0o600);
-  } catch {
-    // 旧文件不存在或不可备份时不阻断保存；主文件仍会原子替换。
-  }
-  try {
-    const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
-    await writeFile(temp, payload, { encoding: 'utf8', mode: 0o600 });
-    await rename(temp, path);
-    await chmod(path, 0o600);
+    await mkdir(dirname(path), { recursive: true });
+    // 保持备份尽力写入的约定。备份与主文件采用相同的权限和替换方式。
+    try {
+      await writePrivateFile(`${path}.bak`, await readFile(path, 'utf8'));
+    } catch {
+      // 旧文件不存在或不可备份时，仍尝试保存主文件。
+    }
+    await writePrivateFile(path, payload);
   } catch (error) {
     throw new DeploymentSettingsFileError(
       `无法写入部署配置文件（${(error as Error).message}）`,
     );
+  }
+}
+
+async function writePrivateFile(path: string, content: string): Promise<void> {
+  const temp = `${path.replace(/\.bak$/, '')}.tmp-${randomUUID()}`;
+  const file = await open(temp, 'wx', 0o600);
+  try {
+    try {
+      await file.chmod(0o600);
+      await file.writeFile(content, 'utf8');
+    } finally {
+      await file.close();
+    }
+    await rename(temp, path);
+  } catch (error) {
+    await unlink(temp).catch(() => undefined);
+    throw error;
   }
 }

@@ -86,13 +86,14 @@
 
 连接级参数（`MONGODB_URI`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`）**不能**放进 MongoDB 运行时配置：运行时配置存在 MongoDB 里，改 Mongo 连接串会出现「读配置要先连库、连库要先读配置」的自举问题；已经建立的连接也不会因为快照变化自动切换。因此它们单独放在启动层文件，管理后台只负责编辑：
 
-- **文件位置**：CLI 选定 `.env` 同目录的 `deployment-settings.json`；直接 `node dist/main` 时为工作目录下的同名文件。`bootstrap()` 在创建 Nest 应用之前读取并写入 `process.env`，因此部署文件优先于 `.env` 和进程环境变量。
-- **页面**：侧栏「部署配置」（`/admin/#/deployment`）展示当前进程生效值、文件覆盖值、配置文件路径与 revision；保存只写文件，**重启进程后生效**，页面用 `requiresRestart` 提示。保存采用 `baseRevision` 乐观锁，冲突返回 `409`。
-- **连接测试**：保存前可分别试连 MongoDB（短超时连接 + `ping`）和 Redis（连接 + `PING`）；只测试、不写文件、不改当前连接，错误信息脱敏。
+- CLI 使用选定 `.env` 同目录的 `deployment-settings.json`。直接运行 `node dist/main` 时读取工作目录下的同名文件。`bootstrap()` 在导入 Nest 应用模块、触发环境校验前写入启动覆盖，因此生产模式可以单独通过部署文件提供 `MONGODB_URI`。
+- 侧栏「部署配置」（`/admin/#/deployment`）区分当前进程生效值、文件覆盖值和可继承的启动值。恢复继承会移除对应的文件覆盖。试连和 `requiresRestart` 使用应用文件覆盖前捕获的启动值计算重启后的配置。生产环境需要有效的启动 `MONGODB_URI` 才能恢复继承。
+- 保存前可试连 MongoDB 和 Redis。MongoDB 连接串使用驱动的 URI 解析器校验结构。预览和试连成功消息仅展示协议、主机列表和库名，失败消息按错误类型生成。
 - **安全**：文件权限 `0600`；覆盖写前把旧文件备份为 `deployment-settings.json.bak`；Mongo 连接串与 Redis 密码在 API 响应里只返回脱敏预览和「已配置」，真实值不下发浏览器；写请求要求会话 + Origin + CSRF。
 - **风险与恢复**：Mongo 地址写错会导致下次启动失败、管理后台也打不开。恢复方式：把 `.bak` 改回 `deployment-settings.json`，或删除该文件回退到 `.env`。Docker / PM2 部署需要把该文件（或其目录）挂载/持久化，否则重建后配置丢失；部署文件存在时，compose 里的 `MONGODB_URI` / `REDIS_*` 环境变量会被覆盖。
 - **启动校验**：部署文件损坏、结构版本不兼容或值非法时启动直接失败（fail fast），不会带着半截连接配置启动。
-- **并发写**：`baseRevision` 只做单次读取与保存之间的乐观校验；部署配置是本地文件，没有跨进程 CAS，多实例/多进程同时向同一挂载文件保存时可能后写覆盖。连接配置建议只在单个管理实例上修改。
+- 同一进程按文件路径串行执行读版本、备份和原子替换。两个保存请求使用同一 `baseRevision` 时，后处理的请求收到 `409 revision_conflict`。同一挂载文件由单个管理进程负责写入。
+- Redis 启动密码绑定到启动配置的地址和端口，文件中的密码绑定到文件的目标。更换目标并需要替换已有密码时，请同时提交新目标的密码，或选择「无密码」（`set.REDIS_PASSWORD: ""`）。恢复启动密码时须同时使用启动目标。历史文件若只覆盖目标，换地址后的 Redis 会以无密码连接，管理员可在页面补上专用密码。
 - **测试连接等于让服务端访问候选地址**：这是管理员显式操作的试连能力（Mongo ping / Redis PING），也意味着后台会话可让进程连接任意主机；与其他管理写接口一样必须限制在可信网络并通过网关保护。
 
 ## 2. 可以在后台修改的 17 个键
@@ -112,7 +113,7 @@
 | 新闻简报 | `NEWS_BRIEF_TOP_ITEMS_PER_SOURCE` | 整数，1–20，单位条 | 下一次新闻简报的候选抽取与历史查询 |
 | 新闻简报 | `NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY` | 整数，3–10，单位条 | 下一次新闻简报，与板块自身的条数上限共同生效（取较小值） |
 | 共用模型 | `AI_MODEL` | 去除首尾空白后 1–128 字符 | 两类简报的下一次生成；请求发往当前的模型接口地址 |
-| 共用模型 | `OPENAI_API_BASE_URL` | 留空，或 http/https URL（≤2048 字符，禁止内嵌用户名密码） | 两类简报的下一次生成；留空使用 SDK 默认地址。修改后 `OPENAI_API_KEY` 会发往新地址，只应填可信端点 |
+| 共用模型 | `OPENAI_API_BASE_URL` | 与启动地址同协议、主机和端口的 http/https URL（≤2048 字符，禁止内嵌用户信息） | 可调整接口路径。仅当 SDK 默认地址同源时才允许留空 |
 | 共用模型 | `AI_MAX_RETRIES` | 整数，0–5，单位次 | 两类简报的下一次生成；`0` 表示关闭 SDK 的 HTTP 重试，内容解析重试另有规则 |
 | X 帖子 | `X_POSTS_ENABLED` | 布尔值 | 下一次访客请求与每分钟同步扫描；关闭后访客页和接口返回 404，调度器停止采集 |
 | X 帖子 | `SOCIALDATA_API_KEY` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次 SocialData 请求（资料校验、试查、同步与手动同步）；响应只返回是否已配置 |
@@ -124,7 +125,7 @@
 - 列表型字段的可选值在运行时生成：来源来自来源发现（`HotListsService.getAllSourcesWithMetadata()`），板块来自代码内的 `NEWS_CATEGORY_PROFILES`。提交未知选项会被拒绝。
 - 校验会 trim 字符串、去掉列表项首尾空白，但**不会**去重或排序：重复项是错误，顺序由管理员决定。
 - 启动值**不**按后台表单范围重新校验。旧部署可能配置了超出表单范围的值（例如历史遗留的 `CACHE_TTL`），后台仍能展示并允许「恢复继承」。
-- `OPENAI_API_BASE_URL` 是唯一可在线修改的供应商地址。它本身不是密钥，但决定服务端把 `OPENAI_API_KEY` 发往哪个主机：注册表只接受 http/https、拒绝 URL 内嵌用户名/密码，允许留空表示回退 SDK 默认地址；字段说明会提示「修改后 API Key 会发往新地址，请只填写可信端点」。生产环境仍建议用出网白名单限制可访问的模型端点。
+- `OPENAI_API_KEY` 与启动模型地址同源绑定。后台对地址的写入和简报模型调用都会校验协议、主机和端口，模型客户端拒绝自动重定向。升级前保存的异源覆盖会使模型调用失败，可在后台恢复继承或提交同源地址。更换模型来源时，在部署配置中一并设置地址和对应密钥后重启。
 - `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，按**只写不读**处理：`GET/PATCH /api/admin/settings` 只返回 `secret`、`configured`、`baselineConfigured`，`baselineValue` / `effectiveValue` 固定为空串；覆盖项原文只存在 `runtime_settings` 里供业务读取，页面保存后只显示「已配置」，不能回显。恢复继承即回到 `.env` 中的密钥。
 - 其余供应商密钥、连接参数、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 和来源 enabled/interval 不在白名单内，见[第 12 节已知限制](#_12-已知限制-首版)。
 
@@ -202,7 +203,7 @@ AdminModeGuard（非 manage 直接 404）
 
 - 业务代码**只读快照**，永远不直接查 `runtime_settings`；请求路径上没有数据库往返。
 - 读设置（`GET /api/admin/settings`）会先向主库刷新一次版本，避免返回过期 `revision` 让用户白填；读操作不写文档。
-- 快照只接受首次加载或**更新**的版本：慢轮询不能覆盖刚保存的结果。后台保存成功后由接收实例直接安装已提交版本。
+- 主库读取结果可应用恢复后的较早版本。文档不存在时恢复到版本 0 的启动配置。读取过程中已有新快照发布时，服务保留该快照。恢复完成前发起的写入若稍后才返回确认，服务会重新读取主库。
 - 存储暂时不可用时**不会清空已有快照**——已初始化的业务继续用最后一份验证通过的配置，恢复连接后主动刷新。
 
 ## 4. 数据模型、索引与版本语义
@@ -224,7 +225,7 @@ TTL 索引只负责**后台清理**，是否过期由应用按 `expiresAt` 判�
 - 覆盖集**没有变化**（`set`/`reset` 计算后与当前覆盖集等价）时不写库、不递增版本，返回当前版本。
 - 恢复继承最后一个键时**仍然递增版本**并保留文档，避免仍开着旧页面的客户端重新命中「版本 0」。
 - `revision` 是整份文档（覆盖集）的版本，不是单键版本；`changes` 里每条记录的是该次提交的 `setKeys` / `resetKeys`。
-- 更新用 `findOneAndUpdate({ _id: "global", revision: baseRevision }, ...)` 一次写入覆盖集、`$inc` 版本、`$push` + `$slice: -100` 追加审计；匹配数为 0 返回 `409`。状态与审计在同一文档内原子提交，适用于单节点 MongoDB。
+- 更新前校验主库文档的结构与完整覆盖集。更新用 `findOneAndUpdate({ _id: "global", schemaVersion: 1, revision: baseRevision }, ...)` 一次写入覆盖集、递增版本并追加最近 100 条审计。版本冲突返回 `409`，存量文档结构或覆盖值不兼容返回 `503`。
 - 校验失败（未知键、`set` 与 `reset` 重叠、`reset` 重复、类型或范围非法、选项不存在）整批拒绝返回 `400`，不会写一半。
 - 文档 `schemaVersion` 不等于 1 时，实例把状态标记为 `incompatible`：业务返回 503、后台设置接口也返回 503，**不覆盖原始文档**（方便回退程序版本）。
 
@@ -296,7 +297,7 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `GET /api/admin/settings` | Cookie | `200`，`{ revision, fields, groups }`；每行含 `key/group/label/type/min/max/format/options/baselineValue/effectiveValue/source/appliesOn`；密钥字段另含 `secret/configured/baselineConfigured`，且两个 value 字段恒为空串 |
 | `PATCH /api/admin/settings` | Cookie + Origin + CSRF | `200`，返回同结构的已提交配置；请求体 `{ baseRevision, set?, reset? }` |
 | `GET /api/admin/settings/history?limit=20` | Cookie | `200`，`{ items: [{ revision, at, actor, setKeys, resetKeys }] }`，`limit` 1–100，默认 20 |
-| `GET /api/admin/deployment-settings` | Cookie | `200`，`{ file, revision, updatedAt, updatedBy, requiresRestart, fields }`；敏感字段只返回脱敏预览与是否已配置 |
+| `GET /api/admin/deployment-settings` | Cookie | `200`，`{ file, revision, updatedAt, updatedBy, requiresRestart, fields }`。各字段带 `baselinePreview`，敏感字段另带 `baselineConfigured` |
 | `PATCH /api/admin/deployment-settings` | Cookie + Origin + CSRF | `200`，写入启动层 `deployment-settings.json`（**重启后生效**）；请求体 `{ baseRevision, set?, reset? }`，冲突 `409 revision_conflict` |
 | `POST /api/admin/deployment-settings/test` | Cookie + Origin + CSRF | `200`，`{ mongodb: { ok, message }, redis: { ok, message } }`；只试连不写文件 |
 | `GET /api/admin/tasks` | Cookie | `200` 与 `{ tasks }`，包含实时启用状态、Cron、时区和最近执行 |

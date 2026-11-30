@@ -38,7 +38,7 @@ openssl rand -base64 48 | tr '+/' '-_' | tr -d '='
 | --- | --- | --- |
 | `REDIS_HOST` | `127.0.0.1` | Redis 主机。可在管理后台「部署配置」覆盖（写入 `deployment-settings.json`，重启后生效） |
 | `REDIS_PORT` | `6379` | Redis 端口。可在管理后台「部署配置」覆盖（重启后生效） |
-| `REDIS_PASSWORD` | 空 | Redis 密码。可在管理后台「部署配置」覆盖（只写不读，重启后生效） |
+| `REDIS_PASSWORD` | 空 | Redis 密码，绑定到同一配置层的 `REDIS_HOST` 和 `REDIS_PORT`。可在管理后台「部署配置」覆盖或显式选择无密码，重启后生效 |
 | `CACHE_TTL` | `3600` | 热榜缓存时间，单位秒 |
 | `MONGODB_URI` | `mongodb://localhost:27017/daily-hot-api` | MongoDB 连接字符串。`NODE_ENV=production` 时必填，缺失会启动失败；Docker 镜像和 `ecosystem.config.cjs` 都设置了 `NODE_ENV=production`。可在管理后台「部署配置」覆盖（写入 `deployment-settings.json`，**重启后生效**；写错会导致下次启动失败，旧文件备份为 `.bak`） |
 
@@ -119,7 +119,7 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 | 变量 | 示例值 | 说明 |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | `skxxx` | OpenAI SDK 兼容服务的密钥 |
-| `OPENAI_API_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 API Base URL。可在「运行时配置 → 共用模型」覆盖，留空回退 SDK 默认地址；修改后 `OPENAI_API_KEY` 会发往该地址，只应填可信端点 |
+| `OPENAI_API_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 API Base URL。启动值绑定 `OPENAI_API_KEY` 的协议、主机和端口，留空使用 SDK 默认地址。可在「运行时配置 → 共用模型」提交同源覆盖 |
 | `AI_MODEL` | `deepseek-v4-flash` | 简报生成模型名 |
 | `TAVILY_API_KEY` | `tvly-dev-xxx` | Tavily Search API Key |
 | `TAVILY_MAX_RESULTS` | `5` | 每个搜索请求最多结果数 |

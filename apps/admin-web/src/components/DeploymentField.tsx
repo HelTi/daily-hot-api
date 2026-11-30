@@ -32,6 +32,12 @@ function currentValueText(field: AdminDeploymentField): string {
   return field.currentPreview ? `${state}（${field.currentPreview}）` : state;
 }
 
+function baselineValueText(field: AdminDeploymentField): string {
+  if (!field.secret) return field.baselinePreview || '—';
+  const state = field.baselineConfigured ? '已配置' : '未配置';
+  return field.baselinePreview ? `${state}（${field.baselinePreview}）` : state;
+}
+
 /** 启动层文件里覆盖值的展示文本；敏感字段不回显真实值。 */
 function overrideValueText(field: AdminDeploymentField): string {
   if (!field.secret) return field.overridePreview || '—';
@@ -57,7 +63,7 @@ function secretPlaceholder(field: AdminDeploymentField): string {
   if (field.currentConfigured) {
     return '当前使用启动配置中的密码，输入新密码以覆盖';
   }
-  return '未配置密码，留空表示无密码';
+  return '填写 Redis 密码';
 }
 
 /** 自定义模式下输入框下方的说明：讲清留空/覆盖/空密码的含义。 */
@@ -76,15 +82,9 @@ function customHint(field: AdminDeploymentField): string {
         field.max ?? 65535
       } 之间的整数；重启后生效。`;
     case 'REDIS_PASSWORD':
-      if (field.overridden) {
-        return field.overrideConfigured
-          ? '只写不读，保存后只显示「已配置」；留空保存会保留现有密码。要恢复启动配置请选择「继承启动配置」。'
-          : '当前文件覆盖为显式无密码；输入新密码会写入覆盖。';
-      }
-      if (field.currentConfigured) {
-        return '只写不读；留空并保存表示显式无密码（会覆盖启动配置中的密码）。';
-      }
-      return '只写不读；当前未配置密码，留空并保存不会改变配置。';
+      return field.overrideConfigured
+        ? '留空会保留当前目标的密码。更换地址或端口时，请填写新目标的密码或选择「无密码」。'
+        : '填写新目标使用的密码。启动配置中的密码仅用于启动配置的地址和端口。';
     default:
       return '';
   }
@@ -198,6 +198,9 @@ export function DeploymentField({
         >
           <Radio.Button value="inherit">继承启动配置</Radio.Button>
           <Radio.Button value="custom">自定义（重启后生效）</Radio.Button>
+          {field.key === 'REDIS_PASSWORD' && (
+            <Radio.Button value="no-password">无密码</Radio.Button>
+          )}
         </Radio.Group>
       </Flex>
 
@@ -231,16 +234,18 @@ export function DeploymentField({
               {customHint(field)}
             </Typography.Text>
           </Flex>
+        ) : entry.mode === 'no-password' ? (
+          <Typography.Text type="secondary">
+            试连和重启后均使用无密码连接。
+          </Typography.Text>
         ) : (
           <Typography.Text
             type={field.overridden ? undefined : 'secondary'}
             style={{ fontSize: 13 }}
           >
             {field.overridden
-              ? `保存后会删除该键的文件覆盖，重启后使用当前进程的启动配置：${currentValueText(
-                  field,
-                )}`
-              : `继承启动配置：${currentValueText(field)}（当前没有文件覆盖）`}
+              ? `保存并重启后使用启动配置 ${baselineValueText(field)}`
+              : `继承启动配置 ${baselineValueText(field)}`}
           </Typography.Text>
         )}
       </div>

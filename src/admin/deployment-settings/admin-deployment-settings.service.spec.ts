@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import * as deploymentBootstrap from '../../deployment-settings/deployment-settings.bootstrap';
 import {
   DEPLOYMENT_SETTINGS_FILE_ENV,
   DEPLOYMENT_SETTINGS_FILE_NAME,
@@ -29,6 +30,7 @@ describe('AdminDeploymentSettingsService', () => {
   } as unknown as ConfigService;
 
   beforeEach(async () => {
+    running.REDIS_PASSWORD = '';
     dir = await mkdtemp(join(tmpdir(), 'dha-deployment-admin-'));
     file = join(dir, DEPLOYMENT_SETTINGS_FILE_NAME);
     process.env[DEPLOYMENT_SETTINGS_FILE_ENV] = file;
@@ -47,6 +49,7 @@ describe('AdminDeploymentSettingsService', () => {
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
     process.env = { ...original };
     await rm(dir, { recursive: true, force: true });
   });
@@ -80,7 +83,7 @@ describe('AdminDeploymentSettingsService', () => {
     expect(mongo).toMatchObject({
       secret: true,
       currentConfigured: true,
-      currentPreview: 'mongodb://***@db-host:27017/daily-hot-api',
+      currentPreview: 'mongodb://db-host:27017/daily-hot-api',
       overridden: false,
       overridePreview: '',
     });
@@ -129,7 +132,8 @@ describe('AdminDeploymentSettingsService', () => {
     const response = await service.update({
       baseRevision: 1,
       set: {
-        MONGODB_URI: 'mongodb://user:new-pass@new-db:27017/app',
+        MONGODB_URI:
+          'mongodb://user:new-pass@new-db:27017/app?proxyPassword=options-fixture',
         REDIS_PASSWORD: 'redis-secret',
       },
     });
@@ -138,7 +142,7 @@ describe('AdminDeploymentSettingsService', () => {
     expect(mongo).toMatchObject({
       overridden: true,
       overrideConfigured: true,
-      overridePreview: 'mongodb://***@new-db:27017/app',
+      overridePreview: 'mongodb://new-db:27017/app',
     });
     const redisPassword = response.fields.find(
       (field) => field.key === 'REDIS_PASSWORD',
@@ -150,6 +154,7 @@ describe('AdminDeploymentSettingsService', () => {
     });
     const json = JSON.stringify(response);
     expect(json).not.toContain('new-pass');
+    expect(json).not.toContain('options-fixture');
     expect(json).not.toContain('redis-secret');
 
     // 文件本身需要保存原文，重启后业务才能读取。
@@ -174,6 +179,73 @@ describe('AdminDeploymentSettingsService', () => {
     ).toMatchObject({ overridden: false, currentPreview: '127.0.0.1' });
   });
 
+  it('重启后恢复继承使用原始启动地址试连并标记待重启', async () => {
+    await seed(1, { MONGODB_URI: running.MONGODB_URI });
+    const baselineUri = 'mongodb://startup-db:27018/app';
+    jest
+      .spyOn(deploymentBootstrap, 'getStartupDeploymentSettings')
+      .mockReturnValue({
+        baseline: {
+          MONGODB_URI: baselineUri,
+          REDIS_HOST: '127.0.0.1',
+          REDIS_PORT: 6379,
+          REDIS_PASSWORD: '',
+        },
+        requiresMongoUri: true,
+      });
+    const afterRestart = new AdminDeploymentSettingsService(
+      config,
+      tester as unknown as DeploymentConnectionTester,
+    );
+    await expect(afterRestart.get()).resolves.toMatchObject({
+      requiresRestart: false,
+    });
+    await afterRestart.test({ reset: ['MONGODB_URI'] });
+    expect(tester.testAll).toHaveBeenCalledWith(
+      expect.objectContaining({ MONGODB_URI: baselineUri }),
+    );
+
+    const response = await afterRestart.update({
+      baseRevision: 1,
+      reset: ['MONGODB_URI'],
+    });
+    expect(response).toMatchObject({ revision: 2, requiresRestart: true });
+    expect(
+      response.fields.find(({ key }) => key === 'MONGODB_URI'),
+    ).toMatchObject({
+      overridden: false,
+      currentPreview: 'mongodb://db-host:27017/daily-hot-api',
+      baselinePreview: baselineUri,
+    });
+  });
+
+  it('保留生产环境的 Mongo 覆盖，直到有可继承的启动连接串', async () => {
+    await seed(1, { MONGODB_URI: running.MONGODB_URI });
+    jest
+      .spyOn(deploymentBootstrap, 'getStartupDeploymentSettings')
+      .mockReturnValue({
+        baseline: {
+          MONGODB_URI: '',
+          REDIS_HOST: '127.0.0.1',
+          REDIS_PORT: 6379,
+          REDIS_PASSWORD: '',
+        },
+        requiresMongoUri: true,
+      });
+    const afterRestart = new AdminDeploymentSettingsService(
+      config,
+      tester as unknown as DeploymentConnectionTester,
+    );
+    await expect(
+      afterRestart.update({ baseRevision: 1, reset: ['MONGODB_URI'] }),
+    ).rejects.toMatchObject({
+      response: {
+        fieldErrors: [expect.objectContaining({ field: 'MONGODB_URI' })],
+      },
+    });
+    await expect(afterRestart.get()).resolves.toMatchObject({ revision: 1 });
+  });
+
   it('没有实际变化时不写文件、不递增 revision', async () => {
     await service.update({
       baseRevision: 0,
@@ -194,6 +266,104 @@ describe('AdminDeploymentSettingsService', () => {
     ).rejects.toMatchObject({
       response: { code: 'revision_conflict', currentRevision: 4 },
     });
+  });
+
+  it('串行处理并发保存，重新提交冲突的变更时保留先前的修改与备份', async () => {
+    await seed(4, {});
+    const first = service.update({
+      baseRevision: 4,
+      set: { REDIS_HOST: 'cache-host' },
+    });
+    const second = service.update({
+      baseRevision: 4,
+      set: { REDIS_PORT: 6380 },
+    });
+    await Promise.all([
+      expect(first).resolves.toMatchObject({ revision: 5 }),
+      expect(second).rejects.toMatchObject({
+        response: { code: 'revision_conflict', currentRevision: 5 },
+      }),
+    ]);
+
+    await expect(
+      service.update({ baseRevision: 5, set: { REDIS_PORT: 6380 } }),
+    ).resolves.toMatchObject({ revision: 6 });
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+      revision: 6,
+      overrides: { REDIS_HOST: 'cache-host', REDIS_PORT: 6380 },
+    });
+    expect(JSON.parse(await readFile(`${file}.bak`, 'utf8'))).toMatchObject({
+      revision: 5,
+      overrides: { REDIS_HOST: 'cache-host' },
+    });
+  });
+
+  it('更换 Redis 目标时要求显式选择凭据，启动密码只用于启动目标', async () => {
+    running.REDIS_PASSWORD = 'startup-fixture';
+    const secured = new AdminDeploymentSettingsService(
+      config,
+      tester as unknown as DeploymentConnectionTester,
+    );
+    const set = { REDIS_HOST: 'new-cache' };
+    const credentialRequired = {
+      response: {
+        code: 'invalid_request',
+        fieldErrors: [expect.objectContaining({ field: 'REDIS_PASSWORD' })],
+      },
+    };
+    await expect(secured.test({ set })).rejects.toMatchObject(
+      credentialRequired,
+    );
+    await expect(
+      secured.update({ baseRevision: 0, set }),
+    ).rejects.toMatchObject(credentialRequired);
+    expect(tester.testAll).not.toHaveBeenCalled();
+    await expect(readFile(file, 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+
+    await secured.test({ set: { ...set, REDIS_PASSWORD: '' } });
+    expect(tester.testAll).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        REDIS_HOST: 'new-cache',
+        REDIS_PASSWORD: '',
+      }),
+    );
+    await secured.update({
+      baseRevision: 0,
+      set: { ...set, REDIS_PASSWORD: 'new-fixture' },
+    });
+    await expect(
+      secured.test({ reset: ['REDIS_PASSWORD'] }),
+    ).rejects.toMatchObject(credentialRequired);
+    await secured.test({ reset: ['REDIS_HOST', 'REDIS_PASSWORD'] });
+    expect(tester.testAll).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        REDIS_HOST: '127.0.0.1',
+        REDIS_PASSWORD: 'startup-fixture',
+      }),
+    );
+  });
+
+  it('文件里的 Redis 密码绑定当前保存的端口', async () => {
+    await seed(1, { REDIS_PORT: 6380, REDIS_PASSWORD: 'file-fixture' });
+    await expect(service.test({ reset: ['REDIS_PORT'] })).rejects.toMatchObject(
+      {
+        response: {
+          fieldErrors: [expect.objectContaining({ field: 'REDIS_PASSWORD' })],
+        },
+      },
+    );
+    expect(tester.testAll).not.toHaveBeenCalled();
+    await service.test({
+      set: { REDIS_PORT: 6381, REDIS_PASSWORD: 'different-fixture' },
+    });
+    expect(tester.testAll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        REDIS_PORT: 6381,
+        REDIS_PASSWORD: 'different-fixture',
+      }),
+    );
   });
 
   it('非法值/未知键返回字段级错误，且不写文件', async () => {

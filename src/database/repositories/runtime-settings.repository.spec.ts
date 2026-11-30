@@ -9,6 +9,7 @@ import {
 
 describe('RuntimeSettingsRepository', () => {
   const findOne = jest.fn();
+  const read = jest.fn();
   const create = jest.fn();
   const findOneAndUpdate = jest.fn();
   const repository = new RuntimeSettingsRepository({
@@ -18,6 +19,7 @@ describe('RuntimeSettingsRepository', () => {
   } as unknown as Model<RuntimeSettingsDocument>);
 
   const lean = (value: unknown) => ({
+    read,
     lean: () => Promise.resolve(value),
   });
 
@@ -39,6 +41,7 @@ describe('RuntimeSettingsRepository', () => {
 
   beforeEach(() => {
     findOne.mockReset();
+    read.mockReset().mockReturnThis();
     create.mockReset();
     findOneAndUpdate.mockReset();
   });
@@ -106,6 +109,7 @@ describe('RuntimeSettingsRepository', () => {
 
     expect(findOneAndUpdate.mock.calls[0][0]).toEqual({
       _id: RUNTIME_SETTINGS_ID,
+      schemaVersion: RUNTIME_SETTINGS_SCHEMA_VERSION,
       revision: 4,
     });
   });
@@ -131,7 +135,11 @@ describe('RuntimeSettingsRepository', () => {
     });
 
     const [filter, update, options] = findOneAndUpdate.mock.calls[0];
-    expect(filter).toEqual({ _id: RUNTIME_SETTINGS_ID, revision: 4 });
+    expect(filter).toEqual({
+      _id: RUNTIME_SETTINGS_ID,
+      schemaVersion: RUNTIME_SETTINGS_SCHEMA_VERSION,
+      revision: 4,
+    });
     expect(update.$set.overrides).toEqual({ CACHE_TTL: 30 });
     expect(update.$set.updatedAt).toBeInstanceOf(Date);
     expect(update.$inc).toEqual({ revision: 1 });
@@ -197,5 +205,6 @@ describe('RuntimeSettingsRepository', () => {
     findOne.mockReturnValue(lean(null));
 
     await expect(repository.findByKey()).resolves.toBeNull();
+    expect(read).toHaveBeenCalledWith('primary');
   });
 });

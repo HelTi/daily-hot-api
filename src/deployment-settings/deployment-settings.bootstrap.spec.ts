@@ -6,7 +6,10 @@ import {
   DEPLOYMENT_SETTINGS_FILE_NAME,
   DEPLOYMENT_SETTINGS_SCHEMA_VERSION,
 } from './deployment-settings.registry';
-import { loadDeploymentSettings } from './deployment-settings.bootstrap';
+import {
+  getStartupDeploymentSettings,
+  loadDeploymentSettings,
+} from './deployment-settings.bootstrap';
 
 describe('deployment-settings.bootstrap', () => {
   let dir: string;
@@ -18,10 +21,20 @@ describe('deployment-settings.bootstrap', () => {
     dir = await mkdtemp(join(tmpdir(), 'dha-deployment-bootstrap-'));
     envFile = join(dir, '.env');
     file = join(dir, DEPLOYMENT_SETTINGS_FILE_NAME);
+    jest.spyOn(process, 'cwd').mockReturnValue(dir);
+    for (const key of [
+      'MONGODB_URI',
+      'REDIS_HOST',
+      'REDIS_PORT',
+      'REDIS_PASSWORD',
+    ]) {
+      delete process.env[key];
+    }
     await writeFile(envFile, 'MONGODB_URI=mongodb://from-env/app\n', 'utf8');
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
     process.env = { ...original };
     await rm(dir, { recursive: true, force: true });
   });
@@ -53,6 +66,9 @@ describe('deployment-settings.bootstrap', () => {
       'REDIS_PORT',
     ]);
     expect(process.env.MONGODB_URI).toBe('mongodb://from-file:27017/app');
+    expect(getStartupDeploymentSettings()?.baseline.MONGODB_URI).toBe(
+      'mongodb://from-env/app',
+    );
     expect(process.env.REDIS_HOST).toBe('cache-file');
     expect(process.env.REDIS_PORT).toBe('6380');
     expect(process.env[DEPLOYMENT_SETTINGS_FILE_ENV]).toBe(file);
@@ -63,6 +79,47 @@ describe('deployment-settings.bootstrap', () => {
 
     expect(applied).toEqual({ path: file, applied: [] });
     expect(process.env[DEPLOYMENT_SETTINGS_FILE_ENV]).toBe(file);
+  });
+
+  it('从与启动校验一致的环境和 .env 读取生产模式', async () => {
+    delete process.env.NODE_ENV;
+    await writeFile(envFile, 'NODE_ENV=production\n');
+    await loadDeploymentSettings(null);
+    expect(getStartupDeploymentSettings()).toMatchObject({
+      baseline: { MONGODB_URI: '' },
+      requiresMongoUri: true,
+    });
+  });
+
+  it.each([
+    ['启动地址可继承密码', { REDIS_HOST: 'trusted-cache' }, 'startup-fixture'],
+    [
+      '历史文件更换 Redis 地址后停用继承的密码',
+      { REDIS_HOST: 'other-cache' },
+      '',
+    ],
+    [
+      '新目标使用文件中明确配置的密码',
+      { REDIS_HOST: 'other-cache', REDIS_PASSWORD: 'file-fixture' },
+      'file-fixture',
+    ],
+  ])('%s', async (_label, overrides, appliedPassword) => {
+    await writeFile(
+      envFile,
+      'REDIS_HOST=trusted-cache\nREDIS_PASSWORD=startup-fixture\n',
+    );
+    await writeFile(
+      file,
+      JSON.stringify({
+        schemaVersion: DEPLOYMENT_SETTINGS_SCHEMA_VERSION,
+        revision: 1,
+        overrides,
+      }),
+    );
+
+    await loadDeploymentSettings(null);
+
+    expect(process.env.REDIS_PASSWORD).toBe(appliedPassword);
   });
 
   it('文件不合法时启动失败，信息带路径但不含配置值', async () => {
