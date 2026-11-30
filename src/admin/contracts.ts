@@ -5,12 +5,24 @@
  * 运行时依赖（不能 import Nest、mongoose 或任何 npm 包），否则前端就必须把
  * 服务端依赖打进浏览器包。前端通过 tsconfig 路径别名 `import type` 引用。
  */
+import type {
+  XPostAccountInfo,
+  XPostItem,
+  XPostsSyncStatus,
+} from '../x-posts/x-posts.types';
+export type {
+  XPostItem,
+  XPostQuote,
+  XPostQuoteAuthor,
+  XPostsPage,
+} from '../x-posts/x-posts.types';
 
 /** 管理模式。与 `ADMIN_MODE` 的取值一一对应。 */
 export type AdminMode = 'off' | 'read' | 'manage';
 
-/** 设置分组，决定后台页面的分栏。 */
-export type AdminSettingGroup = 'hot' | 'daily-brief' | 'news-brief' | 'model';
+/** 设置分组，决定设置页的标签页。 */
+export type AdminSettingGroup =
+  'hot' | 'daily-brief' | 'news-brief' | 'model' | 'x-posts';
 
 /** 设置控件类型。 */
 export type AdminSettingType = 'integer' | 'boolean' | 'string' | 'list';
@@ -42,8 +54,10 @@ export interface AdminSettingField {
   maxLength?: number;
   /** true 表示顺序有意义，界面需要提供上下移动。 */
   ordered: boolean;
-  /** true 表示允许空列表。 */
+  /** true 表示允许空列表；字符串字段为空时表示「使用默认值」。 */
   allowEmpty: boolean;
+  /** 字符串字段的格式约束：url 只接受 http/https 且不含用户名密码。 */
+  format?: 'url';
   /** 多选项与列表的可选值；整数字段没有。 */
   options?: AdminSettingOption[];
   /** 进程启动时由环境变量 / 配置文件解析出的值。 */
@@ -54,12 +68,23 @@ export interface AdminSettingField {
   /** 生效时机说明。 */
   appliesOn: string;
   description?: string;
+  /**
+   * 密钥类字段：`baselineValue` / `effectiveValue` 已被脱敏成空串，
+   * 真实值永远不返回浏览器，界面只展示是否已配置。
+   */
+  secret?: boolean;
+  /** 密钥字段当前生效值是否非空（已配置）。仅 `secret` 字段提供。 */
+  configured?: boolean;
+  /** 密钥字段的启动配置是否非空（已配置）。仅 `secret` 字段提供。 */
+  baselineConfigured?: boolean;
 }
 
-/** 分组元数据，决定后台页面分栏的标题与顺序。 */
+/** 分组元数据，决定后台页面分栏的标题、顺序与引导文案。 */
 export interface AdminSettingGroupInfo {
   group: AdminSettingGroup;
   label: string;
+  /** 分组说明：设置页在分组内容上方展示，帮助管理员理解这一组配置的作用。 */
+  description?: string;
 }
 
 /** 分组视图：把字段按分组切好，前端无需重复实现分组逻辑。 */
@@ -79,6 +104,7 @@ export interface AdminSessionInfo {
   username: string;
   expiresAt: string;
   csrfToken: string;
+  xPostsEnabled?: true;
 }
 
 /** 提交一组变更。省略的键保留原有覆盖状态。 */
@@ -122,7 +148,8 @@ export type AdminErrorCode =
   | 'rate_limited'
   | 'task_running'
   | 'unavailable'
-  | 'internal_error';
+  | 'internal_error'
+  | `x_${string}`;
 
 /** 字段级错误，客户端据此定位表单行。 */
 export interface AdminFieldError {
@@ -142,7 +169,8 @@ export interface AdminErrorBody {
 }
 
 /** 定时任务中心支持的任务键。 */
-export type AdminTaskKey = 'hot-data-fetch' | 'daily-brief' | 'news-brief';
+export type AdminTaskKey =
+  'hot-data-fetch' | 'daily-brief' | 'news-brief' | 'x-posts-sync';
 
 /** 一次任务执行的状态。 */
 export type AdminTaskRunStatus = 'running' | 'success' | 'failed';
@@ -212,4 +240,169 @@ export interface AdminTaskTriggerResponse {
   runId: string;
   taskKey: AdminTaskKey;
   status: 'running';
+}
+
+export interface AdminXPostAccount extends XPostAccountInfo {
+  id: string;
+  enabled: boolean;
+  visible: boolean;
+  intervalMinutes: number;
+  availability: 'public' | 'review_required';
+  revision: number;
+  status: XPostsSyncStatus;
+  pendingPages: boolean;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  nextSyncAt: string | null;
+  consecutiveFailures: number;
+  lastErrorCode: string | null;
+}
+
+export interface AdminXPostProviderState {
+  providerConfigured: boolean;
+  usage: {
+    day: string;
+    requests: number;
+    requestLimit: number;
+    returnedPosts: number;
+    emptySearches: number;
+    estimatedUsd: number;
+    resetsAt: string;
+    blockedUntil: string | null;
+    blockCode: string | null;
+  };
+}
+
+export interface AdminXPostAccountFilters {
+  q?: string;
+  state?: 'enabled' | 'paused' | 'review_required';
+  visibility?: 'public' | 'hidden';
+}
+
+export interface AdminXPostAccountsResponse extends AdminXPostProviderState {
+  items: AdminXPostAccount[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface AdminXPostAccountDetail extends AdminXPostProviderState {
+  account: AdminXPostAccount;
+  postCount: number;
+  lastProfileCheckedAt: string | null;
+}
+
+export interface AdminXPostFilters {
+  q?: string;
+  type?: XPostItem['type'];
+  media?: 'with';
+}
+
+export interface AdminXPostFeedItem extends XPostItem {
+  author: XPostAccountInfo & { id: string };
+}
+
+export interface AdminXPostFeedPage {
+  items: AdminXPostFeedItem[];
+  nextCursor: string | null;
+}
+
+export interface AdminXPostAccountCreate {
+  username: string;
+  intervalMinutes?: number;
+  enabled?: boolean;
+  visible?: boolean;
+}
+
+export interface AdminXPostAccountPatch extends Omit<
+  AdminXPostAccountCreate,
+  'username'
+> {
+  baseRevision: number;
+}
+
+export interface AdminXPostPreview {
+  account: XPostAccountInfo;
+  items: XPostItem[];
+  monitoredAccountId: string | null;
+}
+
+/** 部署配置分组：MongoDB / Redis。 */
+export type AdminDeploymentGroup = 'mongodb' | 'redis';
+
+/** 部署配置键（启动层，重启生效）。 */
+export type AdminDeploymentKey =
+  'MONGODB_URI' | 'REDIS_HOST' | 'REDIS_PORT' | 'REDIS_PASSWORD';
+
+/**
+ * 部署配置的一行。
+ *
+ * 这些值不在 MongoDB 运行时快照里：`current*` 是当前进程启动时的生效值，
+ * `baseline*` 来自启动环境，`override*` 来自部署文件。敏感字段只返回脱敏预览与「已配置」。
+ */
+export interface AdminDeploymentField {
+  key: AdminDeploymentKey;
+  group: AdminDeploymentGroup;
+  groupLabel: string;
+  label: string;
+  type: 'string' | 'integer';
+  /** 含凭据/密码：真实值不下发浏览器。 */
+  secret: boolean;
+  min?: number;
+  max?: number;
+  maxLength?: number;
+  appliesOn: string;
+  description?: string;
+  /** 当前进程实际生效值的展示值（敏感字段已脱敏）。 */
+  currentPreview: string;
+  /** 敏感字段：当前进程生效值是否已配置。 */
+  currentConfigured?: boolean;
+  /** 删除文件覆盖后，启动配置会提供的值。 */
+  baselinePreview: string;
+  /** 敏感字段：是否有可继承的启动配置。 */
+  baselineConfigured?: boolean;
+  /** 启动层文件里是否存在显式覆盖。 */
+  overridden: boolean;
+  /** 文件覆盖值的展示值（敏感字段已脱敏；无覆盖时为空串）。 */
+  overridePreview: string;
+  /** 敏感字段：文件覆盖值是否已配置；无覆盖时为 undefined。 */
+  overrideConfigured?: boolean;
+}
+
+/** `GET /api/admin/deployment-settings` 的成功响应。 */
+export interface AdminDeploymentSettingsResponse {
+  /** 启动层配置文件绝对路径，方便运维挂载/恢复。 */
+  file: string;
+  revision: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  /** 文件里的覆盖值与当前进程生效值是否不同（即重启后才会变化）。 */
+  requiresRestart: boolean;
+  fields: AdminDeploymentField[];
+}
+
+/** `PATCH /api/admin/deployment-settings` 的请求体。 */
+export interface AdminDeploymentCommitRequest {
+  baseRevision: number;
+  set?: Record<string, unknown>;
+  reset?: string[];
+}
+
+/** `POST /api/admin/deployment-settings/test` 的请求体。 */
+export interface AdminDeploymentTestRequest {
+  set?: Record<string, unknown>;
+  reset?: string[];
+}
+
+/** 单个连接目标的测试结果。 */
+export interface AdminDeploymentTestResult {
+  target: AdminDeploymentGroup;
+  ok: boolean;
+  message: string;
+}
+
+/** `POST /api/admin/deployment-settings/test` 的成功响应。 */
+export interface AdminDeploymentTestResponse {
+  mongodb: AdminDeploymentTestResult;
+  redis: AdminDeploymentTestResult;
 }

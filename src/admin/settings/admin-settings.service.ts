@@ -15,7 +15,6 @@ import {
   EditableOverride,
   EditableSettingKey,
   isEditableSettingKey,
-  normalizeOverrides,
   overridesEqual,
   validateSettingValue,
 } from '../../runtime-settings/settings.registry';
@@ -29,9 +28,6 @@ import type {
 
 /** 审计里的操作主体：首版只有一个管理员角色。 */
 const ADMIN_ACTOR = 'admin';
-
-/** 与运行时配置服务一致的最小结构版本。 */
-const SUPPORTED_SCHEMA_VERSION = 1;
 
 /**
  * 后台配置的读写。
@@ -50,7 +46,6 @@ export class AdminSettingsService {
 
   /** 读取配置。先刷新一次主库版本，避免返回过期 revision 让用户白填一遍。 */
   async getSettings(): Promise<AdminSettingsResponse> {
-    this.runtimeSettings.assertWritable();
     await this.runtimeSettings.refresh();
     this.runtimeSettings.assertWritable();
     if (!this.runtimeSettings.isReady()) {
@@ -131,28 +126,33 @@ export class AdminSettingsService {
         fieldErrors.push({ field: key, message: result.message });
         continue;
       }
+      if (
+        key === 'OPENAI_API_BASE_URL' &&
+        typeof result.value === 'string' &&
+        !this.runtimeSettings.isTrustedOpenAiBaseUrl(result.value)
+      ) {
+        fieldErrors.push({
+          field: key,
+          message: '只允许使用与启动配置相同的协议、主机和端口',
+        });
+        continue;
+      }
       Object.assign(validated, { [key]: result.value });
     }
     if (fieldErrors.length > 0) {
       throw invalidSettings(fieldErrors);
     }
 
-    const record = await this.withStorage(() => this.repository.findByKey());
-    if (record && record.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
-      throw new ServiceUnavailableException({
-        code: 'unavailable',
-        message: '运行时配置文档结构不兼容，已禁止写入',
-      });
-    }
-
-    const currentRevision = record?.revision ?? 0;
+    const current = await this.withStorage(() =>
+      this.runtimeSettings.readStoredSettings(),
+    );
+    this.runtimeSettings.assertWritable();
+    const currentRevision = current.revision;
     if (dto.baseRevision !== currentRevision) {
       throw revisionConflict(currentRevision);
     }
 
-    const currentOverrides = record
-      ? normalizeOverrides(record.overrides, context)
-      : {};
+    const currentOverrides = current.overrides;
     const candidate: EditableOverride = { ...currentOverrides, ...validated };
     for (const key of resetKeys) {
       delete candidate[key as EditableSettingKey];
@@ -160,10 +160,6 @@ export class AdminSettingsService {
 
     if (overridesEqual(currentOverrides, candidate)) {
       // 覆盖集确实没有变化：不写库、不递增版本（版本号的语义是「覆盖集变了」）。
-      this.runtimeSettings.installCommitted({
-        revision: currentRevision,
-        overrides: currentOverrides,
-      });
       return this.runtimeSettings.buildSettingsResponse();
     }
 
@@ -176,7 +172,7 @@ export class AdminSettingsService {
     };
 
     try {
-      if (!record) {
+      if (!current.exists) {
         // 首次修改用 insertOne；并发首写会撞重复主键，转换成 409。
         await this.repository.insertInitial({
           overrides: candidate,
@@ -204,10 +200,14 @@ export class AdminSettingsService {
       throw this.storageUnavailable(error);
     }
 
-    this.runtimeSettings.installCommitted({
-      revision: change.revision,
-      overrides: candidate,
-    });
+    await this.runtimeSettings.installCommitted(
+      {
+        revision: change.revision,
+        overrides: candidate,
+      },
+      current.restoreGeneration,
+    );
+    this.runtimeSettings.assertWritable();
     this.logger.log(
       `运行时配置已更新：版本 ${change.revision}` +
         (setKeys.length > 0 ? `，设置 ${setKeys.join(',')}` : '') +
@@ -218,8 +218,12 @@ export class AdminSettingsService {
 
   /** 冲突时尽量给出主库真实版本；读不到就退回已知版本 + 1。 */
   private async readCurrentRevision(fallback: number): Promise<number> {
-    const latest = await this.repository.findByKey().catch(() => null);
-    return latest?.revision ?? fallback;
+    try {
+      return (await this.runtimeSettings.readStoredSettings()).revision;
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      return fallback;
+    }
   }
 
   private async withStorage<T>(operation: () => Promise<T>): Promise<T> {

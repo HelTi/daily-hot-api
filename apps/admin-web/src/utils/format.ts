@@ -15,9 +15,15 @@ export function formatFieldValue(
   }
   if (typeof value === 'boolean') return value ? '开启' : '关闭';
   const text = String(value);
+  if (text.length === 0) return '（留空）';
   return field.type === 'integer' && field.unit
     ? `${text} ${field.unit}`
     : text;
+}
+
+/** 密钥字段只展示「已配置 / 未配置」，真实值不会下发到浏览器。 */
+export function formatSecretState(configured: boolean | undefined): string {
+  return configured ? '已配置' : '未配置';
 }
 
 /** 服务端的 ISO 时间转成 `YYYY-MM-DD HH:mm:ss`，解析失败时原样展示。 */

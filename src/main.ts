@@ -1,11 +1,11 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { prepareAdminRuntime } from './admin/auth/admin-credentials';
+import { loadDeploymentSettings } from './deployment-settings/deployment-settings.bootstrap';
 import { installPathScopedCors, mountAdminWeb } from './admin/admin-http';
 import type { AdminModeValue } from './config/validation.schema';
 
@@ -64,6 +64,9 @@ export interface BootstrapOptions {
 export async function bootstrap(
   options: BootstrapOptions = {},
 ): Promise<NestExpressApplication> {
+  // ConfigModule.forRoot() 在导入 AppModule 时就会执行环境校验。
+  await loadDeploymentSettings(options.envFile ?? null);
+  const { AppModule } = await import('./app.module');
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.enableShutdownHooks();
 

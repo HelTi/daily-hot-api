@@ -22,6 +22,7 @@ export interface NewsBriefRuntimeParams {
   topItemsPerSource: number;
   maxItemsPerCategory: number;
   aiModel: string;
+  openaiBaseUrl: string;
   aiMaxRetries: number;
 }
 
@@ -49,6 +50,7 @@ export class NewsBriefConfigService {
         'NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY',
       ),
       aiModel: this.runtimeSettings.get('AI_MODEL'),
+      openaiBaseUrl: this.runtimeSettings.get('OPENAI_API_BASE_URL'),
       aiMaxRetries: this.runtimeSettings.get('AI_MAX_RETRIES'),
     };
   }
@@ -174,11 +176,8 @@ export class NewsBriefConfigService {
     return this.configService.getOrThrow<string>('OPENAI_API_KEY');
   }
 
-  /** 未配置时返回 undefined：OpenAI SDK 用 `??` 兜底 baseURL。 */
-  get openaiBaseUrl(): string | undefined {
-    return (
-      this.configService.getOrThrow<string>('OPENAI_API_BASE_URL') || undefined
-    );
+  resolveOpenAiBaseUrl(value: string): string {
+    return this.runtimeSettings.resolveOpenAiBaseUrl(value);
   }
 
   /** 全部已注册板块（含未启用的），供只读接口做 code 合法性校验。 */

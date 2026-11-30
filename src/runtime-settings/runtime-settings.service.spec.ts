@@ -23,8 +23,13 @@ describe('RuntimeSettingsService', () => {
     NEWS_BRIEF_CATEGORIES: 'finance,tech',
     NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
+    OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
     AI_MODEL: 'baseline-model',
     AI_MAX_RETRIES: 2,
+    X_POSTS_ENABLED: true,
+    SOCIALDATA_API_KEY: 'baseline-socialdata-key',
+    SOCIALDATA_TIMEOUT_MS: 15000,
+    X_POSTS_DAILY_REQUEST_LIMIT: 600,
   };
 
   type AdminMode = 'off' | 'read' | 'manage';
@@ -247,6 +252,31 @@ describe('RuntimeSettingsService', () => {
   });
 
   describe('失效状态', () => {
+    it('已保存的异源模型地址在发起鉴权请求前被拦截，配置仍可读取和修复', async () => {
+      const repository = buildRepository();
+      repository.findByKey.mockResolvedValue(
+        settingsRecord(3, {
+          OPENAI_API_BASE_URL: 'https://other-provider.example/v1',
+        }),
+      );
+      const runtimeSettings = createService({
+        mode: 'manage',
+        repository,
+        connection: buildConnection(),
+      });
+      await runtimeSettings.initialize(sources);
+
+      expect(runtimeSettings.isReady()).toBe(true);
+      expect(() => runtimeSettings.assertWritable()).not.toThrow();
+      const resolveModel = () =>
+        runtimeSettings.resolveOpenAiBaseUrl(
+          runtimeSettings.get('OPENAI_API_BASE_URL'),
+        );
+      expectUnavailable(resolveModel);
+      await runtimeSettings.installCommitted({ revision: 4, overrides: {} }, 0);
+      expect(resolveModel()).toBe('https://api.deepseek.com/v1');
+    });
+
     it('marks an incompatible schemaVersion as incompatible and blocks readers', async () => {
       const repository = buildRepository();
       repository.findByKey.mockResolvedValue(
@@ -355,23 +385,32 @@ describe('RuntimeSettingsService', () => {
       });
       await runtimeSettings.initialize(sources);
 
-      runtimeSettings.installCommitted({
-        revision: 2,
-        overrides: { AI_MODEL: 'same-revision' },
-      });
+      await runtimeSettings.installCommitted(
+        {
+          revision: 2,
+          overrides: { AI_MODEL: 'same-revision' },
+        },
+        0,
+      );
       expect(runtimeSettings.get('AI_MODEL')).toBe('v2-model');
 
-      runtimeSettings.installCommitted({
-        revision: 1,
-        overrides: { AI_MODEL: 'older' },
-      });
+      await runtimeSettings.installCommitted(
+        {
+          revision: 1,
+          overrides: { AI_MODEL: 'older' },
+        },
+        0,
+      );
       expect(runtimeSettings.get('AI_MODEL')).toBe('v2-model');
       expect(runtimeSettings.getCurrentRevision()).toBe(2);
 
-      runtimeSettings.installCommitted({
-        revision: 3,
-        overrides: { AI_MODEL: 'v3-model' },
-      });
+      await runtimeSettings.installCommitted(
+        {
+          revision: 3,
+          overrides: { AI_MODEL: 'v3-model' },
+        },
+        0,
+      );
       expect(runtimeSettings.get('AI_MODEL')).toBe('v3-model');
       expect(runtimeSettings.getCurrentRevision()).toBe(3);
       expect(runtimeSettings.getStatus()).toMatchObject({
@@ -379,6 +418,75 @@ describe('RuntimeSettingsService', () => {
         revision: 3,
       });
     });
+  });
+
+  it('keeps a delayed primary read from rolling back a newer local commit', async () => {
+    const repository = buildRepository();
+    repository.findByKey.mockResolvedValue(settingsRecord(4));
+    const runtimeSettings = createService({
+      mode: 'manage',
+      repository,
+      connection: buildConnection(),
+    });
+    await runtimeSettings.initialize(sources);
+
+    let resolveRead!: (record: RuntimeSettingsRecord) => void;
+    const result = new Promise<RuntimeSettingsRecord>((resolve) => {
+      resolveRead = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      repository.findByKey.mockImplementationOnce(() => {
+        resolve();
+        return result;
+      });
+    });
+    const refresh = runtimeSettings.refresh();
+    await started;
+    await runtimeSettings.installCommitted(
+      { revision: 5, overrides: { CACHE_TTL: 500 } },
+      0,
+    );
+    resolveRead(settingsRecord(4));
+    await refresh;
+
+    expect(runtimeSettings.getCurrentRevision()).toBe(5);
+    expect(runtimeSettings.get('CACHE_TTL')).toBe(500);
+  });
+
+  it('reconciles delayed write acknowledgements after storage is restored', async () => {
+    const repository = buildRepository();
+    repository.findByKey.mockResolvedValue(
+      settingsRecord(4, { CACHE_TTL: 900 }),
+    );
+    const runtimeSettings = createService({
+      mode: 'manage',
+      repository,
+      connection: buildConnection(),
+    });
+    await runtimeSettings.initialize(sources);
+    const beforeRestore = await runtimeSettings.readStoredSettings();
+
+    repository.findByKey.mockResolvedValue(
+      settingsRecord(2, { CACHE_TTL: 300 }),
+    );
+    await runtimeSettings.refresh();
+    await runtimeSettings.installCommitted(
+      { revision: 5, overrides: { CACHE_TTL: 500 } },
+      beforeRestore.restoreGeneration,
+    );
+    expect(runtimeSettings.getStatus()).toMatchObject({
+      revision: 2,
+      state: 'ready',
+    });
+    expect(runtimeSettings.get('CACHE_TTL')).toBe(300);
+
+    repository.findByKey.mockResolvedValue(null);
+    await runtimeSettings.refresh();
+    expect(runtimeSettings.requireSnapshot()).toMatchObject({
+      revision: 0,
+      origin: 'baseline',
+    });
+    expect(runtimeSettings.get('CACHE_TTL')).toBe(3600);
   });
 
   describe('get()', () => {

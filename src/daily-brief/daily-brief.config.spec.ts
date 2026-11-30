@@ -14,7 +14,6 @@ describe('DailyBriefConfigService', () => {
     BRIEF_SEARCH_PROVIDERS: 'tavily, deepseek',
     AI_TIMEOUT_MS: 120000,
     OPENAI_API_KEY: 'sk-test',
-    OPENAI_API_BASE_URL: '',
     TAVILY_API_KEY: '',
     TAVILY_MAX_RESULTS: 5,
     TAVILY_TIMEOUT_MS: 10000,
@@ -42,6 +41,7 @@ describe('DailyBriefConfigService', () => {
   const isRuntimeReady = jest.fn(() => true);
   const runtimeSettings = {
     get: runtimeGet,
+    resolveOpenAiBaseUrl: jest.fn(() => 'https://api.openai.com/v1'),
     isReady: isRuntimeReady,
   };
 
@@ -58,6 +58,7 @@ describe('DailyBriefConfigService', () => {
       BRIEF_TOP_ITEMS_PER_SOURCE: 10,
       BRIEF_MAX_TOPICS: 12,
       AI_MODEL: 'deepseek-v4-flash',
+      OPENAI_API_BASE_URL: 'https://api.openai.com/v1',
       AI_MAX_RETRIES: 0,
     };
     getOrThrow.mockClear();
@@ -135,7 +136,7 @@ describe('DailyBriefConfigService', () => {
     expect(config.aiMaxRetries).toBe(0);
   });
 
-  it('captures all five runtime parameters in one call', () => {
+  it('captures all six runtime parameters in one call', () => {
     runtimeValues.BRIEF_SOURCES = ['cls', 'jin10'];
     runtimeValues.BRIEF_TOP_ITEMS_PER_SOURCE = 4;
     runtimeValues.BRIEF_MAX_TOPICS = 6;
@@ -148,10 +149,11 @@ describe('DailyBriefConfigService', () => {
       topItemsPerSource: 4,
       maxTopics: 6,
       aiModel: 'snapshot-model',
+      openaiBaseUrl: 'https://api.openai.com/v1',
       aiMaxRetries: 1,
     });
     // 一次拿齐，避免生成过程中多次读快照拿到不同版本。
-    expect(runtimeGet).toHaveBeenCalledTimes(5);
+    expect(runtimeGet).toHaveBeenCalledTimes(6);
   });
 
   it('reports runtime readiness', () => {
@@ -162,13 +164,10 @@ describe('DailyBriefConfigService', () => {
     expect(config.isRuntimeReady()).toBe(false);
   });
 
-  it('normalises an empty OPENAI_API_BASE_URL to undefined', () => {
-    // OpenAI SDK 用 `??` 兜底 baseURL，空字符串会让它拼出错误的地址
+  it('uses the validated model endpoint from runtime settings', () => {
     const config = buildConfig();
-    expect(config.openaiBaseUrl).toBeUndefined();
-
-    values.OPENAI_API_BASE_URL = 'https://api.deepseek.com';
-    expect(config.openaiBaseUrl).toBe('https://api.deepseek.com');
+    expect(config.resolveOpenAiBaseUrl('')).toBe('https://api.openai.com/v1');
+    expect(runtimeSettings.resolveOpenAiBaseUrl).toHaveBeenCalledWith('');
   });
 
   it('reports whether Tavily is configured', () => {

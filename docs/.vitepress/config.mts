@@ -70,6 +70,7 @@ export default defineConfig({
               text: '新闻简报前端接入',
               link: '/development/news-brief-frontend',
             },
+            { text: 'X 帖子模块设计', link: '/development/x-posts-design' },
             {
               text: '架构评审与优化建议',
               link: '/development/architecture-review',

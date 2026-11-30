@@ -63,6 +63,7 @@ export class RuntimeSettingsRepository {
   async findByKey(): Promise<RuntimeSettingsRecord | null> {
     const doc = await this.runtimeSettingsModel
       .findOne({ _id: RUNTIME_SETTINGS_ID })
+      .read('primary')
       .lean();
 
     return doc ? toRuntimeSettingsRecord(doc) : null;
@@ -101,7 +102,7 @@ export class RuntimeSettingsRepository {
   }
 
   /**
-   * 按版本替换覆盖集：只有 `revision === baseRevision` 时才成功。
+   * 同时匹配文档结构版本与提交基于的 revision，防止升级期间覆盖新结构。
    *
    * 覆盖集、递增版本和最近 100 条审计在同一文档内一次写入，未匹配（被别人先
    * 提交）返回 `null`，由调用方映射为 409。
@@ -111,7 +112,11 @@ export class RuntimeSettingsRepository {
   ): Promise<RuntimeSettingsRecord | null> {
     const updated = await this.runtimeSettingsModel
       .findOneAndUpdate(
-        { _id: RUNTIME_SETTINGS_ID, revision: input.baseRevision },
+        {
+          _id: RUNTIME_SETTINGS_ID,
+          schemaVersion: RUNTIME_SETTINGS_SCHEMA_VERSION,
+          revision: input.baseRevision,
+        },
         {
           $set: {
             overrides: input.overrides,

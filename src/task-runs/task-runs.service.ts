@@ -24,7 +24,7 @@ export interface FinishTaskRunOptions {
 /**
  * 定时任务执行记录的读写。
  *
- * 三个调度器（热榜 / 每日简报 / 新闻简报）和管理后台共用同一份实现，
+ * 调度器和管理后台共用同一份实现，
  * 保证「Cron 执行」与「手动触发」在记录口径、并发锁和超时回收上完全一致。
  */
 @Injectable()
@@ -32,6 +32,10 @@ export class TaskRunsService {
   private readonly logger = new Logger(TaskRunsService.name);
 
   constructor(private readonly repository: TaskRunRepository) {}
+
+  ensureIndexes(): Promise<void> {
+    return this.repository.ensureIndexes();
+  }
 
   /**
    * 抢占一次执行权。

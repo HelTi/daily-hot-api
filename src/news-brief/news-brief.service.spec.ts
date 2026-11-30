@@ -78,6 +78,7 @@ describe('NewsBriefService generate', () => {
     topItemsPerSource: number;
     maxItemsPerCategory: number;
     aiModel: string;
+    openaiBaseUrl: string;
     aiMaxRetries: number;
   };
   let service: NewsBriefService;
@@ -89,6 +90,7 @@ describe('NewsBriefService generate', () => {
       topItemsPerSource: 8,
       maxItemsPerCategory: 8,
       aiModel: 'snapshot-model',
+      openaiBaseUrl: 'https://api.openai.com/snapshot/v1',
       aiMaxRetries: 1,
     };
     config = {
@@ -304,6 +306,7 @@ describe('NewsBriefService generate', () => {
     // 模型与重试次数来自入口捕获的运行时快照，不是 getModel()
     expect(analyzeNewsBrief.mock.calls[0][1]).toEqual({
       model: 'snapshot-model',
+      baseUrl: 'https://api.openai.com/snapshot/v1',
       maxRetries: 1,
     });
     expect(markSuccess).toHaveBeenCalledWith(
@@ -520,22 +523,30 @@ describe('NewsBriefService generate', () => {
     expect(search).not.toHaveBeenCalled();
   });
 
-  it('uses the runtime snapshot model for the AI request and the record', async () => {
+  it('keeps the captured model and address across categories when runtime settings change', async () => {
     // 配置对象上残留的旧值不能被读：认领、请求与落库必须用快照里的同一个模型。
     config.model = 'stale-config-model';
     runtimeParams.aiModel = 'snapshot-model';
     runtimeParams.aiMaxRetries = 0;
+    runtimeParams.categories = ['tech', 'finance'];
     mockFreshSourceItems(execute);
 
-    await service.generate({ category: 'tech', force: true });
+    const generation = service.generate({ force: true });
+    runtimeParams.openaiBaseUrl = 'https://api.openai.com/updated/v1';
+    await generation;
 
     expect(claimGeneration.mock.calls[0][0]).toMatchObject({
       model: 'snapshot-model',
     });
     expect(analyzeNewsBrief.mock.calls[0][1]).toEqual({
       model: 'snapshot-model',
+      baseUrl: 'https://api.openai.com/snapshot/v1',
       maxRetries: 0,
     });
+    expect(analyzeNewsBrief).toHaveBeenCalledTimes(2);
+    expect(analyzeNewsBrief.mock.calls[1][1]).toEqual(
+      analyzeNewsBrief.mock.calls[0][1],
+    );
     expect(markSuccess).toHaveBeenCalledWith(
       expect.any(String),
       'daily',

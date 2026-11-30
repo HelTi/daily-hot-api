@@ -14,6 +14,7 @@ import { TokenModule } from './token/token.module';
 import { AdminModule } from './admin/admin.module';
 import { RuntimeSettingsModule } from './runtime-settings/runtime-settings.module';
 import { RuntimeSettingsBootstrap } from './runtime-settings/runtime-settings.bootstrap';
+import { XPostsModule } from './x-posts/x-posts.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { RuntimeSettingsBootstrap } from './runtime-settings/runtime-settings.bo
     SchedulerModule,
     TokenModule,
     RuntimeSettingsModule,
+    XPostsModule,
     AdminModule,
   ],
   controllers: [AppController],

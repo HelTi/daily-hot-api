@@ -19,7 +19,7 @@ import type {
   DraftMode,
   DraftRaw,
 } from '../hooks/useSettingsDraft';
-import { formatFieldValue } from '../utils/format';
+import { formatFieldValue, formatSecretState } from '../utils/format';
 
 /**
  * 单行设置编辑器。
@@ -56,6 +56,13 @@ export function SettingField({
   onValueChange,
 }: SettingFieldProps) {
   const baseline = entry.mode === 'baseline';
+  // 密钥字段的真实值不下发到浏览器，只能展示「是否已配置」。
+  const effectiveText = field.secret
+    ? formatSecretState(field.configured)
+    : formatFieldValue(field, field.effectiveValue);
+  const baselineText = field.secret
+    ? formatSecretState(field.baselineConfigured)
+    : formatFieldValue(field, field.baselineValue);
 
   return (
     <Flex vertical gap={12}>
@@ -72,6 +79,7 @@ export function SettingField({
               来源：
               {field.source === 'override' ? '后台覆盖' : '继承启动配置'}
             </Tag>
+            {field.secret && <Tag color="magenta">密钥</Tag>}
             {dirty && <Tag color="gold">未保存</Tag>}
           </Space>
           {field.description && (
@@ -96,11 +104,11 @@ export function SettingField({
         <Typography.Text type="secondary">
           当前生效值：
           <Typography.Text strong style={{ fontSize: 13 }}>
-            {formatFieldValue(field, field.effectiveValue)}
+            {effectiveText}
           </Typography.Text>
         </Typography.Text>
         <Typography.Text type="secondary">
-          启动值：{formatFieldValue(field, field.baselineValue)}
+          启动值：{baselineText}
         </Typography.Text>
         <Typography.Text type="secondary">
           生效时机：{field.appliesOn}
@@ -111,9 +119,7 @@ export function SettingField({
         {baseline ? (
           <Typography.Text type="secondary">
             保存后使用启动值：
-            <Typography.Text strong>
-              {formatFieldValue(field, field.baselineValue)}
-            </Typography.Text>
+            <Typography.Text strong>{baselineText}</Typography.Text>
             {field.source === 'override' && '（将删除现有覆盖项）'}
           </Typography.Text>
         ) : (
@@ -216,20 +222,52 @@ function OverrideControl({
         </Space>
       );
     case 'string':
+      if (field.secret) {
+        return (
+          <Flex vertical gap={4} style={{ maxWidth: 480 }}>
+            <Input.Password
+              value={typeof raw === 'string' ? raw : ''}
+              maxLength={field.maxLength}
+              disabled={disabled}
+              aria-label={field.label}
+              autoComplete="new-password"
+              spellCheck={false}
+              placeholder={
+                field.configured
+                  ? '已配置，输入新密钥以替换'
+                  : '输入 SocialData API Key'
+              }
+              onChange={(event) => onChange(event.target.value)}
+            />
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              密钥只写不读：保存后只显示「已配置」，不展示原文；需要回到启动配置时选择「继承启动配置」。
+            </Typography.Text>
+          </Flex>
+        );
+      }
       return (
-        <Flex vertical gap={4} style={{ maxWidth: 480 }}>
+        <Flex vertical gap={4} style={{ maxWidth: 560 }}>
           <Input
             value={typeof raw === 'string' ? raw : ''}
             maxLength={field.maxLength}
             disabled={disabled}
             aria-label={field.label}
+            inputMode={field.format === 'url' ? 'url' : undefined}
+            placeholder={
+              field.format === 'url'
+                ? 'https://api.openai.com/v1（留空使用 SDK 默认地址）'
+                : field.allowEmpty
+                  ? '留空表示使用默认值'
+                  : undefined
+            }
             onChange={(event) => onChange(event.target.value)}
           />
-          {field.maxLength !== undefined && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              最多 {field.maxLength} 个字符
-            </Typography.Text>
-          )}
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {field.maxLength !== undefined
+              ? `最多 ${field.maxLength} 个字符`
+              : ''}
+            {field.allowEmpty && '；留空表示使用默认值'}
+          </Typography.Text>
         </Flex>
       );
     case 'list':

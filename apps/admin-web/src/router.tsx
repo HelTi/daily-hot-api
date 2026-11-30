@@ -12,15 +12,17 @@ const listeners = new Set<() => void>();
 let hashchangeBound = false;
 
 /** 把 `#/settings`、`#settings`、`/settings?x=1` 统一成 `/settings`。 */
-function normalizePath(input: string): string {
+function normalizeLocation(input: string): string {
   const raw = input.replace(/^#/, '').trim();
-  if (!raw || raw === '/') return '/';
-  const path = (raw.startsWith('/') ? raw : `/${raw}`).split('?')[0] ?? '/';
-  return path || '/';
+  return raw.startsWith('/') ? raw : `/${raw}`;
+}
+
+function currentLocation(): string {
+  return normalizeLocation(window.location.hash);
 }
 
 function currentPath(): string {
-  return normalizePath(window.location.hash);
+  return currentLocation().split('?', 1)[0] || '/';
 }
 
 function notify(): void {
@@ -43,9 +45,19 @@ export function useRoute(): string {
   return useSyncExternalStore(subscribe, currentPath, currentPath);
 }
 
+/** 完整 hash 路由，用于筛选条件与返回链接。 */
+export function useRouteLocation(): string {
+  return useSyncExternalStore(subscribe, currentLocation, currentLocation);
+}
+
+export function routeQuery(location: string): URLSearchParams {
+  const start = location.indexOf('?');
+  return new URLSearchParams(start < 0 ? '' : location.slice(start + 1));
+}
+
 /** 命令式跳转；会写入浏览器历史，刷新后仍停留在同一页面。 */
 export function navigate(to: string): void {
-  const target = normalizePath(to);
+  const target = normalizeLocation(to);
   const nextHash = `#${target}`;
   if (window.location.hash === nextHash) {
     notify();
@@ -64,7 +76,7 @@ interface LinkProps {
 
 /** 站内链接；点击走 hash 跳转，保留浏览器默认的「新标签打开」行为。 */
 export function Link({ to, className, current, onClick, children }: LinkProps) {
-  const href = `#${normalizePath(to)}`;
+  const href = `#${normalizeLocation(to)}`;
   return (
     <a
       href={href}

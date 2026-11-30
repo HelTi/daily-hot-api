@@ -38,7 +38,12 @@ export interface EditableSettings {
   NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: number;
   NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: number;
   AI_MODEL: string;
+  OPENAI_API_BASE_URL: string;
   AI_MAX_RETRIES: number;
+  X_POSTS_ENABLED: boolean;
+  SOCIALDATA_API_KEY: string;
+  SOCIALDATA_TIMEOUT_MS: number;
+  X_POSTS_DAILY_REQUEST_LIMIT: number;
 }
 
 export type EditableSettingKey = keyof EditableSettings;
@@ -60,21 +65,54 @@ export interface SettingDefinition {
   maxLength?: number;
   /** 顺序有意义（界面需要上下移动）。 */
   ordered: boolean;
-  /** 是否允许空列表。 */
+  /** 是否允许空列表；字符串字段为空时表示「使用默认值」。 */
   allowEmpty: boolean;
+  /** 字符串格式约束：url 只接受 http/https 且不含用户名/密码。 */
+  format?: 'url';
   /** 列表型字段的可选值来源。 */
   optionDomain?: SettingOptionDomain;
   /** 生效时机。 */
   appliesOn: string;
   description?: string;
+  /**
+   * 密钥类字段：值只写不读。后台响应只返回是否已配置，真实值不下发；
+   * 数据库里的覆盖项仍是原文，供业务读取。
+   */
+  secret?: boolean;
 }
 
-/** 分组顺序即后台页面的分栏顺序。 */
+/** 分组顺序即设置页标签页的顺序。 */
 export const SETTING_GROUPS: readonly AdminSettingGroupInfo[] = [
-  { group: 'hot', label: '热榜与缓存' },
-  { group: 'daily-brief', label: '每日简报' },
-  { group: 'news-brief', label: '新闻简报' },
-  { group: 'model', label: '共用模型' },
+  {
+    group: 'hot',
+    label: '热榜与缓存',
+    description:
+      '热榜抓取、HTTP 超时与默认缓存时长。保存后对之后的热榜请求生效，已写入的缓存按各自到期时间过期。',
+  },
+  {
+    group: 'daily-brief',
+    label: '每日简报',
+    description:
+      '每日简报的生成来源、候选规模与主题上限。保存后对下一次生成任务生效，正在生成的这一轮不受影响。',
+  },
+  {
+    group: 'news-brief',
+    label: '新闻简报',
+    description:
+      '新闻简报启用的板块与候选规模。保存后对下一次生成任务生效，历史数据仍可按任意已注册板块查询。',
+  },
+  {
+    group: 'model',
+    label: '共用模型',
+    description:
+      '每日简报与新闻简报共用的模型标识、接口地址与 SDK 重试次数。在线修改模型地址时，协议、主机和端口须与启动配置一致。',
+  },
+  {
+    group: 'x-posts',
+    label: 'X 帖子',
+    description:
+      'X 监控账号的采集开关、SocialData 凭据与请求额度。保存后对之后的访客请求和同步扫描生效；账号名单与同步间隔仍在「X 帖子 → 监控配置」中管理。',
+  },
 ];
 
 /** 注册表：顺序即表单行顺序。 */
@@ -200,7 +238,21 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     maxLength: 128,
     ordered: false,
     allowEmpty: false,
-    appliesOn: '两类简报的下一次生成；请求仍发往部署时配置的供应商地址',
+    appliesOn: '两类简报的下一次生成；请求发往当前的模型接口地址',
+  },
+  {
+    key: 'OPENAI_API_BASE_URL',
+    group: 'model',
+    label: '模型接口地址',
+    type: 'string',
+    format: 'url',
+    maxLength: 2048,
+    ordered: false,
+    allowEmpty: true,
+    appliesOn:
+      '用于两类简报的模型请求，鉴权密钥绑定到启动配置指定的协议、主机和端口',
+    description:
+      '可以修改接口路径。留空使用 SDK 默认地址，且该地址须与启动配置同源；选择「继承启动配置」可恢复启动地址。',
   },
   {
     key: 'AI_MAX_RETRIES',
@@ -214,6 +266,55 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     allowEmpty: false,
     appliesOn:
       '两类简报的下一次生成；0 表示关闭 SDK 的 HTTP 重试，内容解析重试另有规则',
+  },
+  {
+    key: 'X_POSTS_ENABLED',
+    group: 'x-posts',
+    label: '启用 X 帖子模块',
+    type: 'boolean',
+    ordered: false,
+    allowEmpty: false,
+    appliesOn:
+      '下一次访客请求与同步扫描；关闭后访客页和接口返回 404，调度器停止采集',
+    description:
+      '等同于 .env 的 X_POSTS_ENABLED，后台覆盖优先。关闭不会删除已存档帖子。',
+  },
+  {
+    key: 'SOCIALDATA_API_KEY',
+    group: 'x-posts',
+    label: 'SocialData API Key',
+    type: 'string',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次 SocialData 请求（资料校验、试查、搜索同步与手动同步）',
+    description:
+      '只写不读：保存后页面只显示是否已配置，不展示原文。留空不能保存；恢复继承会回到启动配置（.env）中的值。',
+  },
+  {
+    key: 'SOCIALDATA_TIMEOUT_MS',
+    group: 'x-posts',
+    label: 'SocialData 请求超时',
+    type: 'integer',
+    unit: '毫秒',
+    min: 1000,
+    max: 30000,
+    ordered: false,
+    allowEmpty: false,
+    appliesOn: '下一次 SocialData 请求；与本批同步剩余时间取较小值',
+  },
+  {
+    key: 'X_POSTS_DAILY_REQUEST_LIMIT',
+    group: 'x-posts',
+    label: '每日请求上限',
+    type: 'integer',
+    unit: '次',
+    min: 1,
+    max: 100000,
+    ordered: false,
+    allowEmpty: false,
+    appliesOn: '下一次付费请求的额度判断；按上海时区自然日零点重置',
   },
 ];
 
@@ -303,12 +404,40 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
       'NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY',
     ),
     AI_MODEL: config.getOrThrow<string>('AI_MODEL'),
+    OPENAI_API_BASE_URL: config.getOrThrow<string>('OPENAI_API_BASE_URL'),
     AI_MAX_RETRIES: config.getOrThrow<number>('AI_MAX_RETRIES'),
+    X_POSTS_ENABLED: config.getOrThrow<boolean>('X_POSTS_ENABLED'),
+    SOCIALDATA_API_KEY: config.getOrThrow<string>('SOCIALDATA_API_KEY'),
+    SOCIALDATA_TIMEOUT_MS: config.getOrThrow<number>('SOCIALDATA_TIMEOUT_MS'),
+    X_POSTS_DAILY_REQUEST_LIMIT: config.getOrThrow<number>(
+      'X_POSTS_DAILY_REQUEST_LIMIT',
+    ),
   };
 }
 
 export type SettingValidationResult =
   { ok: true; value: AdminSettingValue } | { ok: false; message: string };
+
+/**
+ * URL 类设置只接受 http/https，且禁止内嵌用户名/密码。
+ *
+ * 服务器另外按启动配置校验在线变更的来源和模型请求的目标。
+ */
+function validateUrlValue(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return '必须是合法的 URL（例如 https://api.openai.com/v1）';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return '只支持 http/https 地址';
+  }
+  if (url.username || url.password) {
+    return '地址不能包含用户名或密码';
+  }
+  return null;
+}
 
 /**
  * 校验并规范化单个覆盖值。
@@ -350,7 +479,9 @@ export function validateSettingValue(
       }
       const value = raw.trim();
       if (value.length === 0) {
-        return { ok: false, message: '不能为空' };
+        return definition.allowEmpty
+          ? { ok: true, value: '' }
+          : { ok: false, message: '不能为空' };
       }
       if (
         definition.maxLength !== undefined &&
@@ -360,6 +491,10 @@ export function validateSettingValue(
           ok: false,
           message: `长度不能超过 ${definition.maxLength} 个字符`,
         };
+      }
+      if (definition.format === 'url') {
+        const error = validateUrlValue(value);
+        if (error) return { ok: false, message: error };
       }
       return { ok: true, value };
     }
@@ -458,11 +593,14 @@ export function buildSettingFields(args: {
       overrides,
       definition.key,
     );
+    const baselineValue = baseline[definition.key];
     const effectiveValue = mergeSettings(baseline, overrides)[definition.key];
     const group = SETTING_GROUPS.find(
       (item) => item.group === definition.group,
     );
     const options = listSettingOptions(definition.key, context);
+    // 密钥只写不读：真实值留在快照里供业务读取，HTTP 响应只给「是否已配置」。
+    const secret = definition.secret === true;
     return {
       key: definition.key,
       group: definition.group,
@@ -477,9 +615,17 @@ export function buildSettingFields(args: {
         : {}),
       ordered: definition.ordered,
       allowEmpty: definition.allowEmpty,
+      ...(definition.format !== undefined ? { format: definition.format } : {}),
       ...(options ? { options } : {}),
-      baselineValue: baseline[definition.key],
-      effectiveValue,
+      ...(secret
+        ? {
+            secret: true,
+            configured: isConfiguredSecret(effectiveValue),
+            baselineConfigured: isConfiguredSecret(baselineValue),
+          }
+        : {}),
+      baselineValue: secret ? '' : baselineValue,
+      effectiveValue: secret ? '' : effectiveValue,
       source: overridden ? 'override' : 'baseline',
       appliesOn: definition.appliesOn,
       ...(definition.description !== undefined
@@ -489,13 +635,21 @@ export function buildSettingFields(args: {
   });
 }
 
-/** 分组视图，方便前端直接渲染分栏。 */
+/** 密钥字段的「已配置」判定：非空字符串即视为已配置。 */
+function isConfiguredSecret(value: AdminSettingValue): boolean {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/** 分组视图，方便前端直接渲染标签页与分组说明。 */
 export function buildSettingGroupView(
   fields: AdminSettingField[],
 ): AdminSettingGroupView[] {
   return SETTING_GROUPS.map((group) => ({
     group: group.group,
     label: group.label,
+    ...(group.description !== undefined
+      ? { description: group.description }
+      : {}),
     fields: fields.filter((field) => field.group === group.group),
   }));
 }

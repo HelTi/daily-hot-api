@@ -35,6 +35,7 @@ src/
   cli/                    npm CLI: start/stop/status/restart/logs
   http/                   Shared HTTP client for source fetching
   token/                  Token/signature helpers for selected sources
+  deployment-settings/    Startup-layer Mongo/Redis connection overrides (deployment-settings.json)
 
 docs/
   *.md                    Feature notes and maintenance context for future AI agents
@@ -75,7 +76,7 @@ DAILY_HOT_API_HOME=/tmp/dha-home node bin/daily-hot-api.js stop
 
 ## CLI（npm 包）
 
-`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。当前已发布 `0.2.0`（新增管理后台）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
+`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。当前已发布 `0.2.0`（新增管理后台），本次准备发布 `0.3.0`（新增 X 帖子监控，管理后台增强）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
 
 代码结构：
 
@@ -393,6 +394,10 @@ src/runtime-settings/
   runtime-settings.service.ts     只读快照、版本、15 秒轮询、就绪/不兼容状态
   runtime-settings.bootstrap.ts   在来源发现完成后初始化（AppModule provider）
   runtime-settings.module.ts      只依赖 DatabaseModule，禁止反向依赖业务模块
+src/deployment-settings/
+  deployment-settings.registry.ts 启动层连接配置白名单、校验、脱敏、Mongo 默认地址
+  deployment-settings.store.ts    deployment-settings.json 原子读写（0600、.bak 备份）、路径解析
+  deployment-settings.bootstrap.ts bootstrap() 创建 Nest 前把覆盖写入 process.env
 src/admin/
   contracts.ts                    服务端与前端共用的纯类型（不得引入运行时依赖）
   admin-http.ts                   分路径 CORS、/admin 静态资源与跳转
@@ -402,16 +407,17 @@ src/admin/
   tasks/                          GET /api/admin/tasks、GET /api/admin/tasks/runs、
                                   POST /api/admin/tasks/:taskKey/run（202 + 进程内异步执行）
   dto/task.dto.ts                 执行记录查询参数（page/limit/taskKey/status 白名单）
+  deployment-settings/            GET/PATCH /api/admin/deployment-settings、POST .../test；连接测试与重启提示
 src/task-runs/
-  task.registry.ts                三个可管理任务的注册表（键、展示名、staleAfterMinutes）；键不可改名
+  task.registry.ts                可管理任务的注册表（键、展示名、staleAfterMinutes）；键不可改名
   task-runs.service.ts            执行记录：抢占（先 reclaimStale 再 insert running）、收尾、分页查询
-  task-runs.module.ts             只依赖 DatabaseModule，供三个调度器与 AdminModule 导入
+  task-runs.module.ts             只依赖 DatabaseModule，供调度器与 AdminModule 导入
 src/database/schemas/task-run.schema.ts
                                   task_runs：唯一 running 部分索引、TTL 30 天、任务/状态过滤
 src/database/repositories/task-run.repository.ts
                                   insertRunning / finish / list / findLatestByTaskKeys / reclaimStale
 apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router；
-                                  页面：登录 / 运行时配置 / 变更记录 / 定时任务）
+                                  页面：登录 / 运行时配置 / 部署配置 / 变更记录 / 定时任务）
 ```
 
 三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。`read`/`manage` 依赖 MongoDB（会话、覆盖、执行记录）；没有数据库的 npm 用户应保持 `off`，此时启动日志会提示、前端 503 文案也会说明需要 MongoDB。
@@ -419,15 +425,18 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 关键不变量：
 
 - **快照是每次请求的配置来源**。业务代码不要在构造函数里缓存可编辑配置；读取走 `RuntimeSettingsService.get()`（缓存/HTTP）或 `requireSnapshot()`（请求入口，未就绪返回 503）。Cron 回调在 `isReady()` 为 false 时跳过本轮。
-- 可编辑键只有 `settings.registry.ts` 里的 12 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`AI_MAX_RETRIES`。供应商密钥、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
+- 可编辑键只有 `settings.registry.ts` 里的 17 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`OPENAI_API_BASE_URL`、`AI_MAX_RETRIES`、`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`。其中 `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，且**只写不读**：设置接口只返回 `secret` / `configured` / `baselineConfigured`，真实值不下发浏览器；MongoDB 覆盖项保留原文供业务读取。`OPENAI_API_BASE_URL` 是唯一可在线修改的供应商地址：在线修改须与启动地址同协议、主机和端口；留空只允许同源的 SDK 默认地址。两类简报在发出请求前再次校验，并拒绝自动重定向。其余供应商密钥（`OPENAI_API_KEY`、`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY`）、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
 - 覆盖集按「键是否存在」判断：`false`、`0`、`[]`、与启动值相同的显式值都算覆盖；`reset` 才删除键。覆盖集没变化时不写库也不递增版本；恢复最后一个键仍保留文档并递增版本。
-- 版本语义：文档缺失 = 版本 0；首次修改 `insertOne` 写版本 1；之后 `findOneAndUpdate({revision: baseRevision})` 原子替换并 `$push` 审计（`$slice: -100`）；版本不匹配一律 `409` + `currentRevision`。
-- 配置读取失败**不清空**已有快照（断连时业务继续用最后一份）；首次成功前依赖快照的请求 503。文档 `schemaVersion` 不兼容时设置接口 503 且禁止写入。
-- 每日/新闻简报在**生成入口捕获一次参数快照**并显式传进候选抽取、模型调用与落库（新闻简报放进已有 `GenerationRun`），运行中途保存配置不影响本轮，记录里的模型与实际请求一致。
+- **连接配置不能进运行时白名单**：`MONGODB_URI`、`REDIS_*` 是启动层配置，运行时配置存在 MongoDB 里会产生自举问题。它们只保存在 `.env` 同目录（直接用 `node dist/main` 时是 cwd）的 `deployment-settings.json`，由 `bootstrap()` 在导入 `AppModule` 前写入 `process.env`（部署文件优先于 `.env` / 进程环境变量）。管理后台「部署配置」页（`/admin/#/deployment`）只编辑该文件，**重启进程后生效**；不能把这些键加进 `settings.registry.ts`。
+- **部署配置安全**：文件必须 `0600`，覆盖写前备份 `.bak`；MongoDB 在 API 中只展示协议、主机列表和库名，Redis 密码只显示是否已配置；试连和恢复继承基于应用文件覆盖前的启动值，生产环境须有可用的启动 MongoDB 连接串才能移除覆盖；写接口要求会话 + Origin + CSRF；文件损坏/结构版本不兼容时启动 fail fast，不能带半截配置启动。`deployment-settings.json` 已在 `.gitignore`，Docker/PM2 部署需挂载持久化；写错 Mongo 地址会导致下次启动失败，恢复方式是改回 `.bak` 或删除文件回退 `.env`。
+- 部署配置保存按文件路径串行执行读版本、备份和原子替换。同进程的版本冲突返回 `409 revision_conflict`，共享挂载文件由单个管理进程写入。Redis 密码绑定目标的地址和端口。更换 Redis 目标时，保存和试连要求为新目标明确提供密码或选择无密码。启动密码仅供启动目标使用。试连会让服务端访问候选地址，应限制在可信网络。
+- 版本语义：文档缺失 = 版本 0；首次修改 `insertOne` 写版本 1；此后先校验主库的完整覆盖集，再用 `findOneAndUpdate({schemaVersion, revision: baseRevision})` 原子替换并追加审计。版本冲突返回 `409` + `currentRevision`，不兼容的主库文档返回 503。
+- 配置读取失败**不清空**已有快照（断连时业务继续用最后一份）；首次成功前依赖快照的请求 503。主库恢复后重新发布读到的版本，文档缺失时恢复为版本 0 的启动值。在新快照发布前开始的读取无法覆盖它，恢复前发起的写入若延迟确认则重新读取主库。
+- 每日/新闻简报在**生成入口捕获一次参数快照**（含模型地址）并显式传进候选抽取、模型调用与落库（新闻简报放进已有 `GenerationRun`），运行中途保存配置不影响本轮，记录里的模型与实际请求一致。
 - 凭据只从部署者选定的 `.env` 文件读取（`bootstrap({ envFile })`，CLI 传 `--config`）。启动失败只列字段名、不回显值。会话 Cookie `dha_admin_session`（HttpOnly、SameSite=Strict、Path=/api/admin，HTTPS 时 Secure），会话摘要存 Mongo，凭据版本标签用 HMAC 绑定账号+密码+会话密钥，换密码/换密钥后旧会话立即失效。
 - 写请求（含登录、退出）Origin 必须与 `ADMIN_ORIGIN` 完全一致，带请求体时必须是 JSON；登录后额外校验 `X-CSRF-Token`。登录限流 10 次/15 分钟/IP。
 - CORS 按路径分派：公开 API 用 `ALLOWED_DOMAIN`，`/api/admin` 不下发任何 CORS 头（仅同源）。`/admin` 静态资源只在 `manage` 模式挂载。
-- **定时任务执行记录与并发锁**：三个调度器的 Cron 与后台手动触发都走 `TaskRunsService.startRun()` → 执行 → `finishRun()`，记录写进 `task_runs`。`taskKey + status='running'` 的唯一部分索引是**全集群唯一锁**（Cron 与手动触发共用）：抢不到时 Cron 记 warn 跳过本轮，手动触发返回 `409`（`code: "task_running"`）。进程崩溃留下的 running 记录在读取任务概览（`getTasks`）或该任务下次 `startRun` 前按 `staleAfterMinutes`（热榜 15 / 每日简报 30 / 新闻简报 30）回收为 failed（读时回收是为了不让「执行中」永久禁用手动触发），`finishRun` 只更新仍为 running 的记录（迟到的收尾不会覆盖已回收记录）。执行记录写不进去（Mongo 不可用）时 Cron 跳过本轮，不在无记录的情况下执行任务。记录 TTL 30 天（按 `startedAt`），后台分页只覆盖这段时间。
+- **定时任务执行记录与并发锁**：各调度器的 Cron 与后台手动触发都走 `TaskRunsService.startRun()` → 执行 → `finishRun()`，记录写进 `task_runs`。`taskKey + status='running'` 的唯一部分索引提供全集群锁。抢不到时 Cron 记 warn 跳过本轮，手动触发返回 `409`（`code: "task_running"`）。读取任务概览或下次触发前按注册表的 `staleAfterMinutes` 回收遗留的 running 记录，热榜为 15 分钟，两类简报各 30 分钟，X 帖子为 5 分钟。`finishRun` 只更新仍为 running 的记录。Mongo 不可用时 Cron 跳过本轮。执行记录按 `startedAt` 保留 30 天。
 - **执行记录没有历史回填**：`task_runs` 从本功能上线后开始记录，上线前的 Cron 执行无法补记；热榜 Cron 还需 `SCHEDULER_AUTO_START=true`（默认 false）才会注册。任务概览返回 `nextRunAt`（用与调度器相同的 `cron` 库/时区计算，停用时为 null），记录列表支持 `trigger=cron|manual` 过滤——排查「为什么没有自动记录」时先看这两项。
 - **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。调度器启停仍是运维行为（`/api/scheduler/*`、`/api/briefs/scheduler/*`、`/api/news-briefs/scheduler/*`），后台只展示实时状态，不提供启停。
 
@@ -440,6 +449,8 @@ ADMIN_PASSWORD=             # manage 必填，16–128 字符，仅从 .env 文�
 ADMIN_ORIGIN=               # manage 必填，完整 Origin（非回环地址必须 https），如 https://ops.example.com
 ADMIN_SESSION_SECRET=       # manage 必填，≥32 随机字节的 Base64URL（43 字符起）
 ```
+
+部署配置（启动层，重启生效）API：`GET/PATCH /api/admin/deployment-settings`、`POST /api/admin/deployment-settings/test`，实现位于 `src/admin/deployment-settings/` 与 `src/deployment-settings/`。
 
 验证（构建后，建议用独立 Mongo 库与端口）：
 
@@ -490,17 +501,26 @@ Aggregation pipelines must stay MongoDB 6.0 compatible: the server and local dev
 
 ## Scheduler Notes
 
-There are three scheduler areas:
+Scheduler modules:
 
 - `src/scheduler`: hot data fetching. MongoDB backup is an external operation documented in `docs/operations/volumes.md`.
 - `src/daily-brief/daily-brief.scheduler.ts`: AI daily brief generation.
 - `src/news-brief/news-brief.scheduler.ts`: generic news brief generation.
+- `src/x-posts/x-posts.scheduler.ts`: X account polling. It scans due accounts every minute and applies each account's sync interval.
 
-All use `SchedulerRegistry` and cron jobs, and all three cron entries record runs through
+All use `SchedulerRegistry` and cron jobs, and each cron entry records runs through
 `TaskRunsService` (`src/task-runs/`) — see the Admin Console section for the lock/stale rules;
 do not add a second, per-scheduler run-history implementation.
 
 Avoid adding another `ScheduleModule.forRoot()` unless necessary. If refactoring scheduler modules, ensure cron registration still works at app startup.
+
+## X Posts Module
+
+- Design and API contract are in `docs/development/x-posts-design.md`. `X_POSTS_ENABLED` defaults to false. Admin account management uses `ADMIN_MODE=manage`.
+- `X_POSTS_ENABLED` / `SOCIALDATA_API_KEY` / `SOCIALDATA_TIMEOUT_MS` / `X_POSTS_DAILY_REQUEST_LIMIT` 可被运行时配置覆盖：`XPostsConfigService` 通过 `RuntimeSettingsService.getCurrentOverrides()` 判断覆盖、未覆盖时回退启动配置（`ADMIN_MODE=off` 或快照未就绪也不影响 X 帖子模块启动）。扫描 Cron 常驻注册，`runScheduled()` 每轮读一次配置，因此后台开关/密钥保存后无需重启；`getStatus().enabled` 同时要求已注册、模块开启且密钥非空。
+- Visitors use `/x-posts` or `GET /api/x-posts/accounts/:username/posts` to read stored posts from public watch accounts. Admin preview and synchronization use the SocialData Bearer key and share a MongoDB request quota.
+- Bind accounts to the X user ID and verify authors before storage. Persist the page checkpoint after idempotent post writes. Advance `lastSeenTweetId` only after completing the incremental search. Cron and manual runs share the `x-posts-sync` task lock with a 5-minute stale threshold.
+- The X e2e suite uses a fixture SocialData client and an isolated database. Run it with `X_POSTS_TEST_MONGO_URI` pointing to a test MongoDB instance.
 
 ## Frontend Documentation
 

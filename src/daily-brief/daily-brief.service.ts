@@ -183,7 +183,11 @@ export class DailyBriefService {
         items: inputItems,
         searchEvidence,
       },
-      { model: runtime.aiModel, maxRetries: runtime.aiMaxRetries },
+      {
+        model: runtime.aiModel,
+        baseUrl: runtime.openaiBaseUrl,
+        maxRetries: runtime.aiMaxRetries,
+      },
     );
 
     const brief = await this.dailyBriefRepository.markSuccess(

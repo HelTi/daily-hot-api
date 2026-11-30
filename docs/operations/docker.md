@@ -135,3 +135,19 @@ docker compose up -d
 ```
 
 更新前先阅读变更说明，并为 MongoDB 数据创建备份。数据卷管理见[数据卷与备份](/operations/volumes)。
+
+## 部署配置文件的持久化（管理后台「部署配置」）
+
+管理后台的「部署配置」页会把 MongoDB / Redis 连接参数写入应用启动配置文件（`.env`）同目录的 `deployment-settings.json`。该文件在**重启容器后**生效，且含连接串/Redis 密码：
+
+- 需要把文件或所在目录挂载到宿主机，否则容器重建后配置丢失、回退到 compose / `-e` 环境变量。
+- 示例（文件已存在时挂载单文件）：
+
+```yaml
+volumes:
+  - ./deployment-settings.json:/app/deployment-settings.json
+```
+
+- 文件不存在时容器启动不受影响（回退到环境变量）。**不要**把该文件提交到 Git（已在 `.gitignore` 中忽略）。
+- 写错 MongoDB 地址会导致容器启动失败、后台不可用；恢复方式：用同目录的 `deployment-settings.json.bak` 覆盖回去，或删除该文件回退到 `.env` / compose 环境变量。
+

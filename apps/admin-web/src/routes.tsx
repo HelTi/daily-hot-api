@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import {
   App as AntdApp,
   Avatar,
@@ -14,11 +14,13 @@ import {
   type MenuProps,
 } from 'antd';
 import {
+  DatabaseOutlined,
   GithubOutlined,
   HistoryOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  ReadOutlined,
   ScheduleOutlined,
   SettingOutlined,
   UserOutlined,
@@ -27,11 +29,23 @@ import { describeAdminError } from './api/admin';
 import { LoadingState } from './components/Feedback';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
 import { useSession } from './hooks/useSession';
+import { DeploymentPage } from './pages/DeploymentPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { SettingsPage } from './pages/settings/SettingsPage';
 import { TasksPage } from './pages/TasksPage';
-import { navigate, useRoute } from './router';
+import {
+  accountIdFromPath,
+  isXPostsPath,
+  POSTS_PATH,
+} from './pages/x-posts/navigation';
+import { navigate, routeQuery, useRoute, useRouteLocation } from './router';
+
+const XPostsPage = lazy(() =>
+  import('./pages/XPostsPage').then(({ XPostsPage }) => ({
+    default: XPostsPage,
+  })),
+);
 
 /** 项目仓库地址：侧边栏底部的 GitHub 入口。 */
 const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
@@ -39,14 +53,19 @@ const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
   '/settings': '运行时配置',
+  '/deployment': '部署配置',
   '/history': '变更记录',
   '/tasks': '定时任务',
+  '/x-posts': 'X 帖子',
+  '/x-posts/config': '监控配置',
 };
 
-const MENU_ITEMS: MenuProps['items'] = [
+const MENU_ITEMS: NonNullable<MenuProps['items']> = [
   { key: '/settings', icon: <SettingOutlined />, label: '运行时配置' },
+  { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
+  { key: '/x-posts', icon: <ReadOutlined />, label: 'X 帖子' },
 ];
 
 function Redirect({ to }: { to: string }) {
@@ -63,11 +82,16 @@ function AppLayout({ children }: { children: ReactNode }) {
   const { session, logout } = useSession();
   const { isDirty } = useLeaveGuard();
   const path = useRoute();
+  const xPosts = isXPostsPath(path);
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const siderWidth = collapsed ? 64 : 220;
-  const pageTitle = PAGE_TITLES[path] ?? '管理后台';
+  const pageTitle =
+    PAGE_TITLES[path] ?? (accountIdFromPath(path) ? '账号详情' : '管理后台');
+  const breadcrumb = [{ title: '管理后台' }, { title: pageTitle }];
+  if (xPosts && path !== POSTS_PATH)
+    breadcrumb.splice(1, 0, { title: 'X 帖子' });
   const username = session?.username ?? '管理员';
 
   /**
@@ -189,7 +213,7 @@ function AppLayout({ children }: { children: ReactNode }) {
           <div className="sider-menu">
             <Menu
               mode="inline"
-              selectedKeys={[path]}
+              selectedKeys={[xPosts ? POSTS_PATH : path]}
               items={MENU_ITEMS}
               onClick={({ key }) => handleMenuClick(key)}
               style={{ borderInlineEnd: 0 }}
@@ -228,6 +252,7 @@ function AppLayout({ children }: { children: ReactNode }) {
         }}
       >
         <Layout.Header
+          className={xPosts ? 'x-posts-admin-header' : undefined}
           style={{
             position: 'sticky',
             top: 0,
@@ -248,7 +273,7 @@ function AppLayout({ children }: { children: ReactNode }) {
               aria-label={collapsed ? '展开菜单' : '折叠菜单'}
               onClick={() => setCollapsed((value) => !value)}
             />
-            <Breadcrumb items={[{ title: '管理后台' }, { title: pageTitle }]} />
+            <Breadcrumb items={breadcrumb} />
           </Flex>
           <Dropdown menu={userMenu} trigger={['click']} placement="bottomRight">
             <Button type="text" icon={<UserOutlined />}>
@@ -258,7 +283,11 @@ function AppLayout({ children }: { children: ReactNode }) {
         </Layout.Header>
 
         <Layout.Content
-          style={{ padding: 24, minHeight: 'calc(100vh - 64px)' }}
+          className={xPosts ? 'x-posts-admin-content' : undefined}
+          style={{
+            padding: xPosts ? undefined : 24,
+            minHeight: 'calc(100vh - 64px)',
+          }}
         >
           <div style={{ maxWidth: 1200, margin: '0 auto' }}>{children}</div>
         </Layout.Content>
@@ -268,15 +297,23 @@ function AppLayout({ children }: { children: ReactNode }) {
 }
 
 export function AdminApp() {
-  const { status, error, retryRestore } = useSession();
+  const { status, error, retryRestore, session } = useSession();
   const path = useRoute();
+  const location = useRouteLocation();
 
   if (status === 'checking') {
     return <LoadingState text="正在确认登录状态…" />;
   }
 
   if (path === '/login') {
-    if (status === 'authenticated') return <Redirect to="/settings" />;
+    if (status === 'authenticated') {
+      const next = routeQuery(location).get('next');
+      return (
+        <Redirect
+          to={next && isXPostsPath(next.split('?', 1)[0]) ? next : '/settings'}
+        />
+      );
+    }
     return <LoginPage />;
   }
 
@@ -297,14 +334,23 @@ export function AdminApp() {
         </div>
       );
     }
-    // 未登录访问受保护页面：统一回登录页。
-    return <Redirect to="/login" />;
+    const next = isXPostsPath(path)
+      ? '?' + new URLSearchParams({ next: location }).toString()
+      : '';
+    return <Redirect to={'/login' + next} />;
   }
 
   if (path === '/settings') {
     return (
       <AppLayout>
         <SettingsPage />
+      </AppLayout>
+    );
+  }
+  if (path === '/deployment') {
+    return (
+      <AppLayout>
+        <DeploymentPage />
       </AppLayout>
     );
   }
@@ -316,9 +362,22 @@ export function AdminApp() {
     );
   }
   if (path === '/tasks') {
+    const taskKey =
+      routeQuery(location).get('taskKey') === 'x-posts-sync'
+        ? 'x-posts-sync'
+        : undefined;
     return (
       <AppLayout>
-        <TasksPage />
+        <TasksPage key={taskKey ?? 'all'} initialTaskKey={taskKey} />
+      </AppLayout>
+    );
+  }
+  if (isXPostsPath(path)) {
+    return (
+      <AppLayout>
+        <Suspense fallback={<LoadingState text="正在加载 X 帖子…" />}>
+          <XPostsPage enabled={session?.xPostsEnabled === true} />
+        </Suspense>
       </AppLayout>
     );
   }

@@ -198,6 +198,24 @@ curl -X DELETE 'http://localhost:6689/api/news-briefs/history?olderThan=1y&categ
 
 响应结构与字段说明见[数据结构](/reference/data-structures)；前端聚合、分页和状态处理见[新闻简报前端接入](/development/news-brief-frontend)；功能与配置说明见[通用新闻简报](/guide/news-brief)。
 
+## X 名人帖子
+
+开启 `X_POSTS_ENABLED=true` 后，访客可以通过 `/x-posts` 输入用户名或主页链接，也可调用以下只读接口。两种方式都读取 MongoDB 已保存的公开监控账号和帖子。
+
+| 方法与路径 | 响应 |
+| --- | --- |
+| `GET /api/x-posts/accounts` | 公开监控账号目录 `{ items, nextCursor }` |
+| `GET /api/x-posts/accounts/:username/posts` | 单账号帖子 `{ account, sync, items, nextCursor }` |
+
+两路接口均接受 `limit`（1–50，默认 20）和 `cursor`。下一页传回上一次返回的 `nextCursor`。帖子按发布时间倒序，时间为 UTC ISO 8601，推文 ID 为字符串。账号存在而暂无帖子时返回 `200` 与空数组，未公开的账号返回 `404`。启用模块后数据库不可用时返回 `503`。
+
+```bash
+curl 'http://localhost:6689/api/x-posts/accounts?limit=20'
+curl 'http://localhost:6689/api/x-posts/accounts/OpenAI/posts?limit=20'
+```
+
+管理员可在 `/admin/#/x-posts` 浏览归档，在 `/admin/#/x-posts/config` 试查公开账号并配置监控。管理接口及请求和响应示例见 [X 帖子模块](/development/x-posts-design#_5-api-契约)。
+
 ## 校验与错误
 
 服务启用了全局请求校验：

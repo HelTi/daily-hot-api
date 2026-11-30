@@ -14,7 +14,7 @@
 
 ## 管理后台
 
-管理后台与运行时覆盖默认关闭，相关变量只在需要在线修改配置时使用。三种模式：`off`（默认，完全不启用）、`read`（读取同一套覆盖但不开放页面与接口）、`manage`（开放登录页与后台 API）。详见[管理后台与运行时配置](../development/admin-console.md)。
+管理后台与运行时覆盖默认关闭，相关变量只在需要在线修改配置时使用。三种模式：`off`（默认，完全不启用）、`read`（读取同一套覆盖但不开放页面与接口）、`manage`（开放登录页与后台 API）。开启后可在「运行时配置」中覆盖 17 个业务键（热榜、两类简报、共用模型、X 帖子）；覆盖优先于本表的启动值。详见[管理后台与运行时配置](../development/admin-console.md)。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -36,11 +36,11 @@ openssl rand -base64 48 | tr '+/' '-_' | tr -d '='
 
 | 变量 | 示例值 | 说明 |
 | --- | --- | --- |
-| `REDIS_HOST` | `127.0.0.1` | Redis 主机 |
-| `REDIS_PORT` | `6379` | Redis 端口 |
-| `REDIS_PASSWORD` | 空 | Redis 密码 |
+| `REDIS_HOST` | `127.0.0.1` | Redis 主机。可在管理后台「部署配置」覆盖（写入 `deployment-settings.json`，重启后生效） |
+| `REDIS_PORT` | `6379` | Redis 端口。可在管理后台「部署配置」覆盖（重启后生效） |
+| `REDIS_PASSWORD` | 空 | Redis 密码，绑定到同一配置层的 `REDIS_HOST` 和 `REDIS_PORT`。可在管理后台「部署配置」覆盖或显式选择无密码，重启后生效 |
 | `CACHE_TTL` | `3600` | 热榜缓存时间，单位秒 |
-| `MONGODB_URI` | `mongodb://localhost:27017/daily-hot-api` | MongoDB 连接字符串。`NODE_ENV=production` 时必填，缺失会启动失败；Docker 镜像和 `ecosystem.config.cjs` 都设置了 `NODE_ENV=production` |
+| `MONGODB_URI` | `mongodb://localhost:27017/daily-hot-api` | MongoDB 连接字符串。`NODE_ENV=production` 时必填，缺失会启动失败；Docker 镜像和 `ecosystem.config.cjs` 都设置了 `NODE_ENV=production`。可在管理后台「部署配置」覆盖（写入 `deployment-settings.json`，**重启后生效**；写错会导致下次启动失败，旧文件备份为 `.bak`） |
 
 Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热点和每日简报依赖 MongoDB 持久化。
 
@@ -52,6 +52,19 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 | `IGNORE_SAVE_SOURCES` | `v2ex,...` | 不写入历史数据库的来源，逗号分隔 |
 | `SCHEDULER_AUTO_START` | `false` | 启动应用时是否自动启动热点调度器 |
 | `SCHEDULER_CRON_EXPRESSION` | `0 */12 * * *` | 热点调度 Cron 表达式 |
+
+## X 名人帖子
+
+以下四个变量同时是启动配置，并可在管理后台「运行时配置 → X 帖子」中覆盖；保存后不需要重启（扫描 Cron 常驻注册，每轮读取最新配置）。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `X_POSTS_ENABLED` | `false` | 启用 X 帖子访客页和接口。配置 Key 后每分钟检查到期账号。关闭时后台菜单显示启用说明 |
+| `SOCIALDATA_API_KEY` | 空 | 后端调用 SocialData 的凭据。留空时可查看 MongoDB 已存帖子和调整已有监控配置。后台覆盖时**只写不读**，页面只显示是否已配置 |
+| `SOCIALDATA_TIMEOUT_MS` | `15000` | 单次供应商请求的超时，单位毫秒，取值 1000–30000 |
+| `X_POSTS_DAILY_REQUEST_LIMIT` | `600` | 共用 MongoDB 的实例每日可发出的请求次数上限，正整数，北京时间零点重置 |
+
+后台配置账号需要 `ADMIN_MODE=manage`，账号间隔默认 30 分钟，可按账号调整。详见 [X 帖子模块](/development/x-posts-design)。
 
 ## 每日简报
 
@@ -106,7 +119,7 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 | 变量 | 示例值 | 说明 |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | `skxxx` | OpenAI SDK 兼容服务的密钥 |
-| `OPENAI_API_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 API Base URL |
+| `OPENAI_API_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 API Base URL。启动值绑定 `OPENAI_API_KEY` 的协议、主机和端口，留空使用 SDK 默认地址。可在「运行时配置 → 共用模型」提交同源覆盖 |
 | `AI_MODEL` | `deepseek-v4-flash` | 简报生成模型名 |
 | `TAVILY_API_KEY` | `tvly-dev-xxx` | Tavily Search API Key |
 | `TAVILY_MAX_RESULTS` | `5` | 每个搜索请求最多结果数 |

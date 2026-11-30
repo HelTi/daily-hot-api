@@ -13,7 +13,7 @@ import {
   getSettings,
   updateSettings,
 } from '../api/admin';
-import { formatFieldValue } from '../utils/format';
+import { formatFieldValue, formatSecretState } from '../utils/format';
 
 /**
  * 设置页草稿。
@@ -39,6 +39,18 @@ export type SettingsDrafts = Record<string, DraftEntry>;
 export interface DraftChanges {
   set: Record<string, AdminSettingValue>;
   reset: string[];
+}
+
+/**
+ * 一次保存的范围：只提交这些键，成功后也只清理这些键的草稿。
+ *
+ * 设置页按模块分组独立保存，因此保存必须带范围；所有键都提交会误伤其他
+ * 分组里尚未确认的草稿。
+ */
+export interface SaveScope {
+  keys: string[];
+  /** 分组名，用于保存成功提示；省略时使用通用文案。 */
+  label?: string;
 }
 
 export interface ConflictState {
@@ -95,6 +107,22 @@ function rawFromValue(value: AdminSettingValue): DraftRaw {
 export type ParsedDraft =
   { ok: true; value: AdminSettingValue } | { ok: false; message: string };
 
+function validateUrlDraft(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return '必须是合法的 URL（例如 https://api.openai.com/v1）';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return '只支持 http/https 地址';
+  }
+  if (url.username || url.password) {
+    return '地址不能包含用户名或密码';
+  }
+  return null;
+}
+
 export function parseDraftRaw(
   field: AdminSettingField,
   raw: DraftRaw,
@@ -127,12 +155,22 @@ export function parseDraftRaw(
     case 'string': {
       if (typeof raw !== 'string') return { ok: false, message: '请输入文本' };
       const value = raw.trim();
-      if (value.length === 0) return { ok: false, message: '不能为空' };
+      if (value.length === 0) {
+        if (field.allowEmpty && !field.secret) return { ok: true, value: '' };
+        return {
+          ok: false,
+          message: field.secret ? '请输入新的 API Key' : '不能为空',
+        };
+      }
       if (field.maxLength !== undefined && value.length > field.maxLength) {
         return {
           ok: false,
           message: `长度不能超过 ${field.maxLength} 个字符`,
         };
+      }
+      if (field.format === 'url') {
+        const error = validateUrlDraft(value);
+        if (error) return { ok: false, message: error };
       }
       return { ok: true, value };
     }
@@ -288,7 +326,15 @@ export function formatDraftValue(
   entry: DraftEntry,
 ): string {
   if (entry.mode === 'baseline') {
-    return `继承启动配置（${formatFieldValue(field, field.baselineValue)}）`;
+    const baselineText = field.secret
+      ? formatSecretState(field.baselineConfigured)
+      : formatFieldValue(field, field.baselineValue);
+    return `继承启动配置（${baselineText}）`;
+  }
+  if (field.secret) {
+    // 草稿里是新输入的密钥，不能把它回显到页面文案里。
+    const parsed = parseDraftRaw(field, entry.raw);
+    return parsed.ok ? '自定义（将设置新密钥）' : '自定义（未填写密钥）';
   }
   const parsed = parseDraftRaw(field, entry.raw);
   return parsed.ok
@@ -312,6 +358,7 @@ type Action =
   | { type: 'loadFailed'; message: string }
   | { type: 'modeChanged'; field: AdminSettingField; mode: DraftMode }
   | { type: 'rawChanged'; field: AdminSettingField; raw: DraftRaw }
+  | { type: 'draftsDiscarded'; keys: string[] }
   | { type: 'saving' }
   | {
       type: 'saveFailed';
@@ -326,7 +373,12 @@ type Action =
   | { type: 'refreshing' }
   | { type: 'serverRefreshed'; server: AdminSettingsResponse }
   | { type: 'serverRefreshFailed'; message: string }
-  | { type: 'saveSucceeded'; server: AdminSettingsResponse };
+  | {
+      type: 'saveSucceeded';
+      server: AdminSettingsResponse;
+      keys: string[];
+      label?: string;
+    };
 
 function reducer(
   state: SettingsDraftState,
@@ -382,6 +434,19 @@ function reducer(
           raw: action.raw,
         }),
         fieldErrors: omitKey(state.fieldErrors, action.field.key),
+        saveNotice: null,
+      };
+    }
+    case 'draftsDiscarded': {
+      const discarded = new Set(action.keys);
+      const keep = <T>(record: Record<string, T>) =>
+        Object.fromEntries(
+          Object.entries(record).filter(([key]) => !discarded.has(key)),
+        );
+      return {
+        ...state,
+        drafts: keep(state.drafts),
+        fieldErrors: keep(state.fieldErrors),
         saveNotice: null,
       };
     }
@@ -441,17 +506,27 @@ function reducer(
           refreshError: action.message,
         },
       };
-    case 'saveSucceeded':
+    case 'saveSucceeded': {
+      // 只清理本次保存涉及的分组草稿：设置页按模块分别保存，其他模块的
+      // 未保存草稿必须保留，否则切到另一页再保存会把它们的修改一起清掉。
+      const saved = new Set(action.keys);
+      const keep = <T>(record: Record<string, T>) =>
+        Object.fromEntries(
+          Object.entries(record).filter(([key]) => !saved.has(key)),
+        );
       return {
         ...state,
         server: action.server,
-        drafts: {},
-        fieldErrors: {},
+        drafts: normalizeDrafts(action.server.fields, keep(state.drafts)),
+        fieldErrors: keep(state.fieldErrors),
         saving: false,
         saveError: null,
-        saveNotice: `已保存，当前版本 v${action.server.revision}。`,
+        saveNotice: action.label
+          ? `「${action.label}」已保存，当前版本 v${action.server.revision}。`
+          : `已保存，当前版本 v${action.server.revision}。`,
         conflict: null,
       };
+    }
     default:
       return state;
   }
@@ -489,12 +564,6 @@ export function useSettingsDraft() {
     return map;
   }, [fields, state.drafts]);
 
-  const changes = useMemo(
-    () =>
-      state.server ? buildDraftChanges(fields, state.drafts) : emptyChanges(),
-    [fields, state.drafts, state.server],
-  );
-
   const dirtyKeys = useMemo(
     () =>
       fields
@@ -509,16 +578,6 @@ export function useSettingsDraft() {
   );
 
   const dirtyCount = dirtyKeys.length;
-  const validationErrorCount = Object.keys(validationErrors).length;
-  const changeCount = changes.reset.length + Object.keys(changes.set).length;
-  const canSave =
-    state.status === 'ready' &&
-    state.server !== null &&
-    !state.saving &&
-    !(state.conflict?.refreshing ?? false) &&
-    dirtyCount > 0 &&
-    validationErrorCount === 0 &&
-    changeCount > 0;
 
   /** 409 后重新拉取服务器最新值；草稿保留，仅重新归一。 */
   const refreshServer = useCallback(async () => {
@@ -533,40 +592,71 @@ export function useSettingsDraft() {
     }
   }, []);
 
-  const save = useCallback(async () => {
-    if (!canSave || !state.server) return;
-    const payload: AdminCommitRequest = { baseRevision: state.server.revision };
-    if (Object.keys(changes.set).length > 0) payload.set = changes.set;
-    if (changes.reset.length > 0) payload.reset = changes.reset;
-    dispatch({ type: 'saving' });
-    try {
-      dispatch({
-        type: 'saveSucceeded',
-        server: await updateSettings(payload),
-      });
-    } catch (error) {
-      if (error instanceof AdminApiError && error.status === 409) {
+  const save = useCallback(
+    async (scope: SaveScope): Promise<boolean> => {
+      if (!state.server || state.saving) return false;
+      const requested = new Set(scope.keys);
+      const scopedFields = fields.filter((field) => requested.has(field.key));
+      // 客户端的保存按钮已按分组禁用，这里再兜一层：只校验本次要提交的键。
+      const scopedErrors = collectDraftErrors(scopedFields, state.drafts);
+      if (Object.keys(scopedErrors).length > 0) {
         dispatch({
-          type: 'saveConflict',
-          expectedRevision: state.server.revision,
-          currentRevision: error.currentRevision ?? null,
+          type: 'saveFailed',
+          message: '本页有未通过校验的字段，请先修正后再保存。',
+          fieldErrors: scopedErrors,
         });
-        await refreshServer();
-        return;
+        return false;
       }
-      dispatch({
-        type: 'saveFailed',
-        message:
-          error instanceof AdminApiError && (error.fieldErrors?.length ?? 0) > 0
-            ? `${describeAdminError(error)}（部分字段未通过校验，请按标红提示修改）`
-            : describeAdminError(error),
-        fieldErrors:
-          error instanceof AdminApiError
-            ? fieldErrorsToRecord(error.fieldErrors)
-            : {},
-      });
-    }
-  }, [canSave, changes, refreshServer, state.server]);
+      const scopedChanges = buildDraftChanges(scopedFields, state.drafts);
+      const setCount = Object.keys(scopedChanges.set).length;
+      if (setCount === 0 && scopedChanges.reset.length === 0) return false;
+      const payload: AdminCommitRequest = {
+        baseRevision: state.server.revision,
+      };
+      if (setCount > 0) payload.set = scopedChanges.set;
+      if (scopedChanges.reset.length > 0) payload.reset = scopedChanges.reset;
+      dispatch({ type: 'saving' });
+      try {
+        const server = await updateSettings(payload);
+        dispatch({
+          type: 'saveSucceeded',
+          server,
+          keys: scope.keys,
+          ...(scope.label !== undefined ? { label: scope.label } : {}),
+        });
+        return true;
+      } catch (error) {
+        if (error instanceof AdminApiError && error.status === 409) {
+          dispatch({
+            type: 'saveConflict',
+            expectedRevision: state.server.revision,
+            currentRevision: error.currentRevision ?? null,
+          });
+          await refreshServer();
+          return false;
+        }
+        dispatch({
+          type: 'saveFailed',
+          message:
+            error instanceof AdminApiError &&
+            (error.fieldErrors?.length ?? 0) > 0
+              ? `${describeAdminError(error)}（部分字段未通过校验，请按标红提示修改）`
+              : describeAdminError(error),
+          fieldErrors:
+            error instanceof AdminApiError
+              ? fieldErrorsToRecord(error.fieldErrors)
+              : {},
+        });
+        return false;
+      }
+    },
+    [fields, refreshServer, state.drafts, state.saving, state.server],
+  );
+
+  /** 放弃指定键的草稿（设置页的「放弃本页修改」）。 */
+  const discard = useCallback((keys: string[]) => {
+    dispatch({ type: 'draftsDiscarded', keys });
+  }, []);
 
   const setMode = useCallback((field: AdminSettingField, mode: DraftMode) => {
     dispatch({ type: 'modeChanged', field, mode });
@@ -587,14 +677,12 @@ export function useSettingsDraft() {
     saveNotice: state.saveNotice,
     fieldErrors: state.fieldErrors,
     conflict: state.conflict,
-    changes,
     dirtyKeys,
     dirtyCount,
     validationErrors,
-    validationErrorCount,
-    canSave,
     load,
     save,
+    discard,
     refreshServer,
     setMode,
     setRaw,

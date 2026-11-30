@@ -1,5 +1,9 @@
 import type {
   AdminCommitRequest,
+  AdminDeploymentCommitRequest,
+  AdminDeploymentSettingsResponse,
+  AdminDeploymentTestRequest,
+  AdminDeploymentTestResponse,
   AdminErrorBody,
   AdminErrorCode,
   AdminFieldError,
@@ -11,6 +15,16 @@ import type {
   AdminTaskRunsResponse,
   AdminTasksResponse,
   AdminTaskTriggerResponse,
+  AdminXPostAccount,
+  AdminXPostAccountCreate,
+  AdminXPostAccountDetail,
+  AdminXPostAccountFilters,
+  AdminXPostAccountPatch,
+  AdminXPostAccountsResponse,
+  AdminXPostFeedPage,
+  AdminXPostFilters,
+  AdminXPostPreview,
+  XPostsPage,
 } from '@contracts';
 
 /**
@@ -288,6 +302,35 @@ export function getHistory(limit = 20): Promise<AdminHistoryResponse> {
   return request<AdminHistoryResponse>(`/settings/history?limit=${safeLimit}`);
 }
 
+/**
+ * 部署配置：MongoDB / Redis 连接参数。
+ *
+ * 这些值不在 MongoDB 运行时快照里，而是启动层文件；保存只写文件，
+ * 必须重启进程才生效，响应带 `requiresRestart` 供页面提示。
+ */
+export function getDeploymentSettings(): Promise<AdminDeploymentSettingsResponse> {
+  return request<AdminDeploymentSettingsResponse>('/deployment-settings');
+}
+
+export function updateDeploymentSettings(
+  payload: AdminDeploymentCommitRequest,
+): Promise<AdminDeploymentSettingsResponse> {
+  return request<AdminDeploymentSettingsResponse>('/deployment-settings', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+/** 试连「文件覆盖 + 本次草稿」合并后的连接；只建立临时连接，不写文件。 */
+export function testDeploymentSettings(
+  payload: AdminDeploymentTestRequest,
+): Promise<AdminDeploymentTestResponse> {
+  return request<AdminDeploymentTestResponse>('/deployment-settings/test', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
 /** 定时任务概览：实时调度状态 + 每个任务最近一次执行。 */
 export function getTasks(): Promise<AdminTasksResponse> {
   return request<AdminTasksResponse>('/tasks');
@@ -320,4 +363,80 @@ export function triggerTask(
     `/tasks/${encodeURIComponent(taskKey)}/run`,
     { method: 'POST', body: {} },
   );
+}
+
+export function listXPostAccounts(
+  page: number,
+  limit: number,
+  filters: AdminXPostAccountFilters = {},
+): Promise<AdminXPostAccountsResponse> {
+  const query = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  if (filters.q) query.set('q', filters.q);
+  if (filters.state) query.set('state', filters.state);
+  if (filters.visibility) query.set('visibility', filters.visibility);
+  return request('/x-posts/accounts?' + query.toString());
+}
+
+export function getXPostAccount(id: string): Promise<AdminXPostAccountDetail> {
+  return request(xPostAccountPath(id));
+}
+
+export function getXPostFeed(
+  filters: AdminXPostFilters,
+  cursor?: string,
+): Promise<AdminXPostFeedPage> {
+  return request('/x-posts/posts?' + xPostQuery(filters, cursor));
+}
+
+export function previewXPosts(username: string): Promise<AdminXPostPreview> {
+  return request('/x-posts/preview', { method: 'POST', body: { username } });
+}
+
+export function addXPostAccount(
+  input: AdminXPostAccountCreate,
+): Promise<AdminXPostAccount> {
+  return request('/x-posts/accounts', { method: 'POST', body: input });
+}
+
+export function editXPostAccount(
+  id: string,
+  input: AdminXPostAccountPatch,
+): Promise<AdminXPostAccount> {
+  return request(xPostAccountPath(id), { method: 'PATCH', body: input });
+}
+
+export function getXPostArchive(
+  id: string,
+  filters: AdminXPostFilters,
+  cursor?: string,
+): Promise<XPostsPage> {
+  return request(
+    xPostAccountPath(id) + '/posts?' + xPostQuery(filters, cursor),
+  );
+}
+
+function xPostQuery(filters: AdminXPostFilters, cursor?: string): string {
+  const query = new URLSearchParams();
+  if (filters.q) query.set('q', filters.q);
+  if (filters.type) query.set('type', filters.type);
+  if (filters.media) query.set('media', filters.media);
+  if (cursor) query.set('cursor', cursor);
+  return query.toString();
+}
+
+export function syncXPostAccount(
+  id: string,
+): Promise<AdminTaskTriggerResponse> {
+  return request(xPostAccountPath(id) + '/sync', { method: 'POST' });
+}
+
+export function revalidateXPostAccount(id: string): Promise<AdminXPostAccount> {
+  return request(xPostAccountPath(id) + '/revalidate', { method: 'POST' });
+}
+
+function xPostAccountPath(id: string): string {
+  return '/x-posts/accounts/' + encodeURIComponent(id);
 }
