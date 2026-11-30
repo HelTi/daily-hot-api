@@ -30,6 +30,7 @@ describe('settings.registry', () => {
     NEWS_BRIEF_CATEGORIES: 'finance,tech',
     NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
+    OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
     AI_MODEL: 'deepseek-v4-flash',
     AI_MAX_RETRIES: 2,
     X_POSTS_ENABLED: true,
@@ -300,6 +301,7 @@ describe('settings.registry', () => {
       NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
       NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
       AI_MODEL: 'deepseek-v4-flash',
+      OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
       AI_MAX_RETRIES: 2,
       X_POSTS_ENABLED: true,
       SOCIALDATA_API_KEY: 'baseline-socialdata-key',
@@ -380,7 +382,7 @@ describe('settings.registry', () => {
       groups
         .find((group) => group.group === 'model')
         ?.fields.map((field) => field.key),
-    ).toEqual(['AI_MODEL', 'AI_MAX_RETRIES']);
+    ).toEqual(['AI_MODEL', 'OPENAI_API_BASE_URL', 'AI_MAX_RETRIES']);
     expect(
       groups
         .find((group) => group.group === 'x-posts')
@@ -430,6 +432,76 @@ describe('settings.registry', () => {
       secret: true,
       configured: false,
       baselineConfigured: false,
+    });
+  });
+
+  it('模型接口地址允许留空，只接受无凭据的 http/https URL', () => {
+    expect(validateSettingValue('OPENAI_API_BASE_URL', '', context)).toEqual({
+      ok: true,
+      value: '',
+    });
+    expect(
+      validateSettingValue(
+        'OPENAI_API_BASE_URL',
+        '  https://api.deepseek.com/v1  ',
+        context,
+      ),
+    ).toEqual({ ok: true, value: 'https://api.deepseek.com/v1' });
+    expect(
+      validateSettingValue(
+        'OPENAI_API_BASE_URL',
+        'http://127.0.0.1:11434/v1',
+        context,
+      ),
+    ).toEqual({ ok: true, value: 'http://127.0.0.1:11434/v1' });
+    expect(
+      validateSettingValue(
+        'OPENAI_API_BASE_URL',
+        'ftp://example.test/v1',
+        context,
+      ),
+    ).toMatchObject({ ok: false, message: '只支持 http/https 地址' });
+    expect(
+      validateSettingValue('OPENAI_API_BASE_URL', 'not a url', context),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateSettingValue(
+        'OPENAI_API_BASE_URL',
+        'https://user:pass@example.test/v1',
+        context,
+      ),
+    ).toMatchObject({ ok: false, message: '地址不能包含用户名或密码' });
+    expect(
+      validateSettingValue(
+        'OPENAI_API_BASE_URL',
+        'https://example.test/' + 'x'.repeat(2048),
+        context,
+      ),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateSettingValue('OPENAI_API_BASE_URL', null, context),
+    ).toMatchObject({ ok: false });
+  });
+
+  it('buildSettingFields 为接口地址暴露 url 格式与允许留空', () => {
+    const field = fieldOf({}, 'OPENAI_API_BASE_URL');
+
+    expect(field).toMatchObject({
+      type: 'string',
+      format: 'url',
+      allowEmpty: true,
+      baselineValue: 'https://api.deepseek.com/v1',
+      effectiveValue: 'https://api.deepseek.com/v1',
+      source: 'baseline',
+    });
+    expect(
+      fieldOf(
+        { OPENAI_API_BASE_URL: 'https://api.openai.com/v1' },
+        'OPENAI_API_BASE_URL',
+      ),
+    ).toMatchObject({
+      effectiveValue: 'https://api.openai.com/v1',
+      source: 'override',
     });
   });
 

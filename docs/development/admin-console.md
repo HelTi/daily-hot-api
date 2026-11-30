@@ -6,7 +6,7 @@
 
 管理后台允许管理员在浏览器里修改一小部分运行时配置。配置不直接改 `.env`，也不改业务代码：后台把「覆盖项」写进 MongoDB，每个实例维护一份**只读快照**，业务请求从快照取值。实例重启后覆盖仍然生效。
 
-登录后有三张页面：运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）和定时任务（`/admin/#/tasks`）。
+登录后侧栏提供运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口在模块启用后出现。
 
 ## 1. 功能与用户可见行为
 
@@ -48,7 +48,7 @@
 - **缓存 TTL**（`CACHE_TTL`）：只影响之后使用默认 TTL 的缓存写入；来源或调用方显式传入的 TTL 优先；已写入的缓存按各自到期时间过期。
 - **HTTP 超时**（`REQUEST_TIMEOUT`）：只影响之后的、未显式指定超时的上游请求（GET 与 POST 都适用）。
 - **热榜默认值**（`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`）：下一次热榜请求生效；请求里显式指定 `rss` 的仍以请求为准。
-- **两类简报**（来源、条数、板块、模型、重试）：下一次生成任务生效。每次生成在**入口捕获一次只读参数快照**并显式传递，因此生成中途保存不会改变正在跑的这次；本次写库记录的模型名与实际请求一致。
+- **两类简报**（来源、条数、板块、模型、接口地址、重试）：下一次生成任务生效。每次生成在**入口捕获一次只读参数快照**并显式传递，因此生成中途保存不会改变正在跑的这次；本次写库记录的模型名与实际请求一致。
 - **X 帖子**（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）：下一次访客请求、SocialData 调用与每分钟同步扫描生效。扫描 Cron 常驻注册，每轮读一次配置，因此开关/密钥保存后不需要重启进程；关闭模块只停止采集和接口，不删除已存帖子与监控账号。
 - 首次读取主库成功之前，依赖快照的业务入口返回 `503`（不会在「未知配置」下开始抓取或生成），Cron 任务跳过本次执行；`/health` 仍保持进程存活探测，发布验收看 `/ready`。
 
@@ -82,9 +82,22 @@
 
 浏览和筛选只读取 MongoDB。暂停同步会保留帖子，关闭公开会从访客页移除账号。清空 Key 并重启可暂停整个采集。 [接口与同步行为](/development/x-posts-design)
 
-## 2. 可以在后台修改的 16 个键
+### 1.9 部署配置（重启生效）
 
-写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 16 个键，分五组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
+连接级参数（`MONGODB_URI`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`）**不能**放进 MongoDB 运行时配置：运行时配置存在 MongoDB 里，改 Mongo 连接串会出现「读配置要先连库、连库要先读配置」的自举问题；已经建立的连接也不会因为快照变化自动切换。因此它们单独放在启动层文件，管理后台只负责编辑：
+
+- **文件位置**：CLI 选定 `.env` 同目录的 `deployment-settings.json`；直接 `node dist/main` 时为工作目录下的同名文件。`bootstrap()` 在创建 Nest 应用之前读取并写入 `process.env`，因此部署文件优先于 `.env` 和进程环境变量。
+- **页面**：侧栏「部署配置」（`/admin/#/deployment`）展示当前进程生效值、文件覆盖值、配置文件路径与 revision；保存只写文件，**重启进程后生效**，页面用 `requiresRestart` 提示。保存采用 `baseRevision` 乐观锁，冲突返回 `409`。
+- **连接测试**：保存前可分别试连 MongoDB（短超时连接 + `ping`）和 Redis（连接 + `PING`）；只测试、不写文件、不改当前连接，错误信息脱敏。
+- **安全**：文件权限 `0600`；覆盖写前把旧文件备份为 `deployment-settings.json.bak`；Mongo 连接串与 Redis 密码在 API 响应里只返回脱敏预览和「已配置」，真实值不下发浏览器；写请求要求会话 + Origin + CSRF。
+- **风险与恢复**：Mongo 地址写错会导致下次启动失败、管理后台也打不开。恢复方式：把 `.bak` 改回 `deployment-settings.json`，或删除该文件回退到 `.env`。Docker / PM2 部署需要把该文件（或其目录）挂载/持久化，否则重建后配置丢失；部署文件存在时，compose 里的 `MONGODB_URI` / `REDIS_*` 环境变量会被覆盖。
+- **启动校验**：部署文件损坏、结构版本不兼容或值非法时启动直接失败（fail fast），不会带着半截连接配置启动。
+- **并发写**：`baseRevision` 只做单次读取与保存之间的乐观校验；部署配置是本地文件，没有跨进程 CAS，多实例/多进程同时向同一挂载文件保存时可能后写覆盖。连接配置建议只在单个管理实例上修改。
+- **测试连接等于让服务端访问候选地址**：这是管理员显式操作的试连能力（Mongo ping / Redis PING），也意味着后台会话可让进程连接任意主机；与其他管理写接口一样必须限制在可信网络并通过网关保护。
+
+## 2. 可以在后台修改的 17 个键
+
+写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 17 个键，分五组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
 
 | 分组 | 键 | 类型与范围 | 生效时机 / 备注 |
 | --- | --- | --- | --- |
@@ -98,7 +111,8 @@
 | 新闻简报 | `NEWS_BRIEF_CATEGORIES` | 板块注册表中的有序非空列表，禁止重复 | 下一次板块列表、digest 与生成任务；按日期或 latest 查询历史时仍可指定任何已注册板块 |
 | 新闻简报 | `NEWS_BRIEF_TOP_ITEMS_PER_SOURCE` | 整数，1–20，单位条 | 下一次新闻简报的候选抽取与历史查询 |
 | 新闻简报 | `NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY` | 整数，3–10，单位条 | 下一次新闻简报，与板块自身的条数上限共同生效（取较小值） |
-| 共用模型 | `AI_MODEL` | 去除首尾空白后 1–128 字符 | 两类简报的下一次生成；请求仍发往部署时配置的供应商地址 |
+| 共用模型 | `AI_MODEL` | 去除首尾空白后 1–128 字符 | 两类简报的下一次生成；请求发往当前的模型接口地址 |
+| 共用模型 | `OPENAI_API_BASE_URL` | 留空，或 http/https URL（≤2048 字符，禁止内嵌用户名密码） | 两类简报的下一次生成；留空使用 SDK 默认地址。修改后 `OPENAI_API_KEY` 会发往新地址，只应填可信端点 |
 | 共用模型 | `AI_MAX_RETRIES` | 整数，0–5，单位次 | 两类简报的下一次生成；`0` 表示关闭 SDK 的 HTTP 重试，内容解析重试另有规则 |
 | X 帖子 | `X_POSTS_ENABLED` | 布尔值 | 下一次访客请求与每分钟同步扫描；关闭后访客页和接口返回 404，调度器停止采集 |
 | X 帖子 | `SOCIALDATA_API_KEY` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次 SocialData 请求（资料校验、试查、同步与手动同步）；响应只返回是否已配置 |
@@ -110,6 +124,7 @@
 - 列表型字段的可选值在运行时生成：来源来自来源发现（`HotListsService.getAllSourcesWithMetadata()`），板块来自代码内的 `NEWS_CATEGORY_PROFILES`。提交未知选项会被拒绝。
 - 校验会 trim 字符串、去掉列表项首尾空白，但**不会**去重或排序：重复项是错误，顺序由管理员决定。
 - 启动值**不**按后台表单范围重新校验。旧部署可能配置了超出表单范围的值（例如历史遗留的 `CACHE_TTL`），后台仍能展示并允许「恢复继承」。
+- `OPENAI_API_BASE_URL` 是唯一可在线修改的供应商地址。它本身不是密钥，但决定服务端把 `OPENAI_API_KEY` 发往哪个主机：注册表只接受 http/https、拒绝 URL 内嵌用户名/密码，允许留空表示回退 SDK 默认地址；字段说明会提示「修改后 API Key 会发往新地址，请只填写可信端点」。生产环境仍建议用出网白名单限制可访问的模型端点。
 - `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，按**只写不读**处理：`GET/PATCH /api/admin/settings` 只返回 `secret`、`configured`、`baselineConfigured`，`baselineValue` / `effectiveValue` 固定为空串；覆盖项原文只存在 `runtime_settings` 里供业务读取，页面保存后只显示「已配置」，不能回显。恢复继承即回到 `.env` 中的密钥。
 - 其余供应商密钥、连接参数、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 和来源 enabled/interval 不在白名单内，见[第 12 节已知限制](#_12-已知限制-首版)。
 
@@ -144,6 +159,8 @@
 | `src/task-runs/task-runs.service.ts`、`src/task-runs/task-runs.module.ts` | 任务执行记录：抢占（含 stale 回收）、收尾、分页列表；模块只依赖 `DatabaseModule` |
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` 集合：唯一 running 部分索引、TTL 30 天、分页与过滤 |
 | `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、执行记录分页、手动触发与异步执行 |
+| `src/deployment-settings/` | 启动层部署配置：注册表/校验/脱敏、`deployment-settings.json` 原子读写（0600、`.bak` 备份）、`bootstrap()` 加载 |
+| `src/admin/deployment-settings/` | `GET/PATCH /api/admin/deployment-settings`、`POST .../test`；连接测试在 `deployment-connection.tester.ts` |
 | `apps/admin-web/` | 私有 React + Vite 工作区，构建产物复制到 `dist/admin-web/` |
 
 ### 3.2 数据流
@@ -276,9 +293,12 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `POST /api/admin/auth/login` | Origin + JSON | `200`，设置 Cookie，返回 `{ username, expiresAt, csrfToken }` |
 | `GET /api/admin/auth/session` | 会话 Cookie | `200`，返回同一会话信息，用于刷新页面恢复登录态 |
 | `POST /api/admin/auth/logout` | Cookie + Origin + CSRF | `204`，删除会话并清 Cookie |
-| `GET /api/admin/settings` | Cookie | `200`，`{ revision, fields, groups }`；每行含 `key/group/label/type/min/max/options/baselineValue/effectiveValue/source/appliesOn`；密钥字段另含 `secret/configured/baselineConfigured`，且两个 value 字段恒为空串 |
+| `GET /api/admin/settings` | Cookie | `200`，`{ revision, fields, groups }`；每行含 `key/group/label/type/min/max/format/options/baselineValue/effectiveValue/source/appliesOn`；密钥字段另含 `secret/configured/baselineConfigured`，且两个 value 字段恒为空串 |
 | `PATCH /api/admin/settings` | Cookie + Origin + CSRF | `200`，返回同结构的已提交配置；请求体 `{ baseRevision, set?, reset? }` |
 | `GET /api/admin/settings/history?limit=20` | Cookie | `200`，`{ items: [{ revision, at, actor, setKeys, resetKeys }] }`，`limit` 1–100，默认 20 |
+| `GET /api/admin/deployment-settings` | Cookie | `200`，`{ file, revision, updatedAt, updatedBy, requiresRestart, fields }`；敏感字段只返回脱敏预览与是否已配置 |
+| `PATCH /api/admin/deployment-settings` | Cookie + Origin + CSRF | `200`，写入启动层 `deployment-settings.json`（**重启后生效**）；请求体 `{ baseRevision, set?, reset? }`，冲突 `409 revision_conflict` |
+| `POST /api/admin/deployment-settings/test` | Cookie + Origin + CSRF | `200`，`{ mongodb: { ok, message }, redis: { ok, message } }`；只试连不写文件 |
 | `GET /api/admin/tasks` | Cookie | `200` 与 `{ tasks }`，包含实时启用状态、Cron、时区和最近执行 |
 | `GET /api/admin/tasks/runs?page=1&limit=20&taskKey=&status=` | Cookie | `200`，分页 `{ items, total, page, limit }`；`limit` 1–100 |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`） |
@@ -523,8 +543,8 @@ pnpm run dev:admin
 前端是 React 19 + **Ant Design 6** 的单页应用，运行依赖只有 `react`、`react-dom`、`antd`、`@ant-design/icons`。整体是正式后台形态：左侧固定 Sider 菜单（运行时配置 / 变更记录 / 定时任务）+ 右侧 Header/Content。
 
 - **布局与组件**：`src/routes.tsx` 用 antd `Layout`（Sider 宽 220、可折叠、窄屏自动收起；底部只有 GitHub 仓库入口（登录用户与退出在 Header 右上角的下拉菜单里））+ Header（折叠按钮、面包屑、用户下拉退出）+ Content（最大宽度 1200 居中）；页面使用 `Card` / `Table` / `Form` / `InputNumber` / `Switch` / `Select` / `Radio` / `Tag` / `Popconfirm` / `Alert` / `Skeleton` / `Result`。`src/main.tsx` 全局包 `ConfigProvider`（`zh_CN` 语言包 + 主题 token）与 antd `App`，站内反馈统一用 `App.useApp()` 的 `message` / `modal`（不使用静态方法）。
-- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/history`、`/admin/#/tasks`。
-- **交互**：设置页按模块分标签页、每页独立保存（只提交本页字段，切换标签页保留其他页草稿，标签页徽标与页面顶部展示未保存数量，当前标签页写入 `?tab=` 查询串）、每页可单独「放弃本页修改」、页面级「重新加载」二次确认后丢弃全部草稿；「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、密钥字段用密码输入框且只展示「已配置 / 未配置」、`409` 时自动刷新并保留草稿、行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承；定时任务页展示三个任务的实时状态与最近执行、服务端分页的记录表格（任务/状态筛选、详情弹窗）、触发确认，并在有 running 记录期间每 5 秒轮询（结束自动停止），`409`/`404` 分别提示「任务正在执行中」与未知任务。
+- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/deployment`、`/admin/#/history`、`/admin/#/tasks`。
+- **交互**：设置页按模块分标签页、每页独立保存（只提交本页字段，切换标签页保留其他页草稿，标签页徽标与页面顶部展示未保存数量，当前标签页写入 `?tab=` 查询串）、每页可单独「放弃本页修改」、页面级「重新加载」二次确认后丢弃全部草稿；「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、密钥字段用密码输入框且只展示「已配置 / 未配置」、`409` 时自动刷新并保留草稿、行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承；部署配置页展示当前进程连接值、启动层文件覆盖、文件路径与 revision，支持 Mongo/Redis 试连、脱敏密码/连接串、保存前二次确认并提示「重启后生效」；定时任务页展示三个任务的实时状态与最近执行、服务端分页的记录表格（任务/状态筛选、详情弹窗）、触发确认，并在有 running 记录期间每 5 秒轮询（结束自动停止），`409`/`404` 分别提示「任务正在执行中」与未知任务。
 - **契约**：通过 `apps/admin-web/tsconfig.json` 的路径别名 `@contracts` 引用 `src/admin/contracts.ts`，**只能 `import type`**；`contracts.ts` 不允许引入任何运行时依赖（否则服务端依赖会被打进浏览器包）。请求客户端在 `apps/admin-web/src/api/admin.ts`，统一处理同源 Cookie、内存中的 CSRF 令牌和错误映射。
 - **产物体积**：antd 打入单个 chunk 后约 1.17 MB（gzip ≈ 377 KB），CSS 约 3.4 KB。当前未做代码分割；需要进一步优化时可加 `manualChunks` 或按页动态 import。
 - 设计稿 `admin-console-design.md` 是实施前草案，其中「前端声明 react-router / 使用 React Router HashRouter」等描述与最终实现不同；前端实现以本节为准。
@@ -758,9 +778,9 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 
 ## 12. 已知限制（首版）
 
-- **表单范围**：后台只序列化第 2 节列出的 16 个键。以下配置不能在线修改，仍需改 `.env` 并重启：
-  - 除 `SOCIALDATA_API_KEY` 以外的供应商密钥与地址：`OPENAI_API_KEY`、`OPENAI_API_BASE_URL`、`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY` 及各自的超时、结果数等；
-  - 连接与部署参数：`MONGODB_URI`、`REDIS_*`、`PORT`、`HOST`、`ALLOWED_DOMAIN`、`ADMIN_*`；
+- **表单范围**：后台只序列化第 2 节列出的 17 个键。以下配置不能在线修改，仍需改 `.env` 并重启：
+  - 除 `SOCIALDATA_API_KEY`（密钥）与 `OPENAI_API_BASE_URL`（地址）以外的供应商配置：`OPENAI_API_KEY`、`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY`、搜索服务地址及各自的超时、结果数等；
+  - 部署参数：`PORT`、`HOST`、`ALLOWED_DOMAIN`、`ADMIN_*`；`MONGODB_URI` 与 `REDIS_*` 不在运行时配置里，改由启动层「部署配置」管理（重启生效，见 1.9）；
   - 调度：三类调度器的启用开关、Cron 表达式和时区（`SCHEDULER_AUTO_START`、`SCHEDULER_CRON_EXPRESSION`、`BRIEF_ENABLED`、`BRIEF_CRON_EXPRESSION`、`BRIEF_TIMEZONE`、`NEWS_BRIEF_*` 里的开关与 Cron 等）；
   - 采集策略：`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`；
   - 来源自身的 `enabled`、`interval`、`lastFetchAt`：已有独立存储和接口，不进入后台表单。
@@ -770,7 +790,7 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 - **会话不可续期**：绝对 8 小时，没有滑动续期；也没有在界面上主动踢出其他会话的入口（换凭据/密钥并重启可全部失效）。
 - **模式不可热切换**：`ADMIN_MODE` 只在启动时读取，切换必须重启。
 - **多实例最终一致**：保存成功只代表接收写入的实例已生效，其他实例最多约 15 秒 + 查询耗时后更新；没有分布式推送。
-- **调度器启停仍在外部**：定时任务页只展示实时启用状态和 Cron/时区，**不提供启停**。启动、停止、重配继续走既有运维接口：热榜 `/api/scheduler/start|stop|reconfigure`、每日简报 `/api/briefs/scheduler/*`、新闻简报 `/api/news-briefs/scheduler/*`（网关限制写接口）；Cron 表达式和时区仍由 `.env` 决定（不在 16 个可编辑键内）。
+- **调度器启停仍在外部**：定时任务页只展示实时启用状态和 Cron/时区，**不提供启停**。启动、停止、重配继续走既有运维接口：热榜 `/api/scheduler/start|stop|reconfigure`、每日简报 `/api/briefs/scheduler/*`、新闻简报 `/api/news-briefs/scheduler/*`（网关限制写接口）；Cron 表达式和时区仍由 `.env` 决定（不在 17 个可编辑键内）。
 - **手动触发不可 force、不可取消**：`POST /api/admin/tasks/:taskKey/run` 没有 `force` 参数，简报已有成功记录时会复用/跳过板块；也没有取消或中断执行中任务的接口，只能等它结束，进程中断留下的 running 在打开任务页或下次触发时按 `staleAfterMinutes` 回收。
 - **执行记录绑定业务执行**：Cron 与手动触发都要先写 `running` 记录；Mongo 不可用导致记录写不进去时，Cron 会跳过本轮（不会在没有记录的情况下执行任务），手动触发返回 `503`。
 - **执行记录只保留 30 天**：TTL 索引按 `startedAt` 删除，后台分页看不到更早的历史；分页 `limit` 上限 100。
@@ -778,6 +798,6 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 - **新闻简报全板块跳过**：板块全部因「已有成功记录」而跳过时记为 `success`（看 `summary.categories` 的 `status: "skipped"`）；只有全部板块都 `failed` 才记为失败。
 - **存储不可用时的读行为**：已有快照的实例 `GET /settings` 可能返回最后一次成功同步的版本（可能不是最新），保存和历史接口返回 503；首次读取成功前所有依赖快照的业务入口返回 503。
 - **未配置数据库时的提示**：`ADMIN_MODE=read|manage` 且 `MONGODB_URI` 为空时，启动日志会明确提示「需要 MongoDB，仅需热榜 API 请设置 ADMIN_MODE=off」；配置了但连不上时，运行时配置服务在首次读取失败的错误日志里带同样的提示，前端 503 文案也会提到需要 MongoDB。
-- **前端路由**：纯 hash 路由（`/admin/#/login`、`#/settings`、`#/history`、`#/tasks`），不提供 history 回退的深链接；入口 HTML 每次回源校验。
+- **前端路由**：纯 hash 路由（`/admin/#/login`、`#/settings`、`#/deployment`、`#/history`、`#/tasks`），不提供 history 回退的深链接；入口 HTML 每次回源校验。
 - **静态资源缺失**：`manage` 模式下如果 `dist/admin-web/` 不存在（例如只跑了 `build:server`），启动日志会报「管理后台静态资源缺失」，页面 404，但 `/api/admin` 仍可用。跑一次 `pnpm run build` 即可。
 - **密码格式**：按原文校验，不做强度校验以外的规则；长度 16–128 字符，部署时自行使用足够随机的密码。

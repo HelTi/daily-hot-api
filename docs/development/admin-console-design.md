@@ -51,9 +51,11 @@
 | `AI_MODEL` | 去除首尾空白后 1–128 字符的模型标识 | 两类简报的下一次生成。模型由部署时选定的供应商提供 |
 | `AI_MAX_RETRIES` | 整数，0–5 次，0 表示关闭 SDK 的 HTTP 重试 | 两类简报的下一次生成。财经简报的内容解析重试另有现行规则 |
 
-> 实施后的扩展：X 帖子模块的四项配置（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）后来也加入白名单，共 16 个键、五个分组。`SOCIALDATA_API_KEY` 是唯一可在线编辑的供应商密钥，按只写不读处理（响应只返回 `secret/configured/baselineConfigured`）。当前行为以 [管理后台与运行时配置](./admin-console.md) 为准。
+> 实施后的扩展：X 帖子模块的四项配置（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）和共用模型接口地址 `OPENAI_API_BASE_URL` 后来也加入白名单，共 17 个键、五个分组。`SOCIALDATA_API_KEY` 是唯一可在线编辑的供应商密钥，按只写不读处理（响应只返回 `secret/configured/baselineConfigured`）；`OPENAI_API_BASE_URL` 是唯一可在线编辑的供应商地址（http/https、禁止内嵌凭据、允许留空）。当前行为以 [管理后台与运行时配置](./admin-console.md) 为准。
 
-**部署层负责的配置**包括监听地址和端口、`MONGODB_URI`、`REDIS_*`、`ALLOWED_DOMAIN`、管理员凭据、供应商密钥和 `OPENAI_API_BASE_URL`。后台接口只序列化上表字段。供应商地址与密钥一起由部署者维护，网页改模型时只能把请求发送到既有目的地。
+**部署层负责的配置**包括监听地址和端口、`MONGODB_URI`、`REDIS_*`、`ALLOWED_DOMAIN`、管理员凭据与供应商密钥。后台接口只序列化白名单字段。实施后的扩展把 `OPENAI_API_BASE_URL` 加入了白名单：地址本身不是密钥，但决定 `OPENAI_API_KEY` 发往哪个主机，因此页面必须提示风险并只接受 http/https、无内嵌凭据的地址；`OPENAI_API_KEY` 等其他供应商密钥仍由部署者维护。
+
+**后续扩展：部署配置页（启动层，重启生效）**。MongoDB 与 Redis 连接参数不能进运行时配置：运行时覆盖存在 MongoDB 里，改 Mongo 连接串无法自举；已建立的连接也不会随快照热切换。实施时新增独立「部署配置」页（`/admin/#/deployment`），把 `MONGODB_URI`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD` 写入 `.env` 同目录的 `deployment-settings.json`（首次启动/重启时由 `bootstrap()` 在创建 Nest 应用前合入 `process.env`，优先于 `.env`）。保存只写文件并返回 `requiresRestart`，连接参数重启后生效；保存前可分别试连 Mongo/Redis；文件 `0600`、覆盖写前备份 `.bak`、Mongo 连接串与 Redis 密码在 API 中脱敏，损坏或非法时启动 fail fast。Docker/PM2 需挂载持久化该文件；写错 Mongo 地址会导致下次启动失败，改回 `.bak` 或删除文件回退 `.env`。
 
 **调度和采集策略**继续按现有分工维护。三类调度器的启用、Cron 和时区属于部署设置，已有启停接口控制进程内状态。`IGNORE_SAVE_SOURCES` 同时被调度器和抓取任务在构造时缓存。`NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 属于运维权限开关。来源各自的 `enabled`、`interval`、`lastFetchAt` 已有独立的存储和接口。以上字段均不进入首版表单。网关继续限制现有生成、删除和调度写接口，新增管理员会话只授权 `/api/admin`。 [网关与端口](/operations/gateway)
 
@@ -219,7 +221,7 @@ apps/admin-web/
     components/SettingField.tsx
 ```
 
-- **路由**通过 React Router 的 `HashRouter` 提供 `/admin/#/login`、`/admin/#/settings`、`/admin/#/history`。Vite 的 `base` 设为 `/admin/`。刷新时服务端只需提供 `/admin/` 的入口 HTML，缺失资源和未知 API 正常返回 404。 [React Router 的 HashRouter](https://reactrouter.com/api/declarative-routers/HashRouter) · [Vite 的 base 选项](https://vite.dev/config/shared-options.html#base)
+- **路由**通过 React Router 的 `HashRouter` 提供 `/admin/#/login`、`/admin/#/settings`、`/admin/#/history`；后续扩展增加 `/admin/#/deployment`（部署配置）。Vite 的 `base` 设为 `/admin/`。刷新时服务端只需提供 `/admin/` 的入口 HTML，缺失资源和未知 API 正常返回 404。 [React Router 的 HashRouter](https://reactrouter.com/api/declarative-routers/HashRouter) · [Vite 的 base 选项](https://vite.dev/config/shared-options.html#base)
 - **登录页**调用 `GET /auth/session` 恢复状态，成功后进入设置页。请求客户端统一从 `/api/admin/` 组装同源地址并使用 `credentials: 'same-origin'`。Cookie 由浏览器管理，CSRF 令牌只留在内存中。密码输入提交后清空。
 - **设置页**按热榜、每日简报、新闻简报、共用模型和 X 帖子分成五个标签页，标签页顺序取自注册表的 `SETTING_GROUPS`，每个标签页展示分组说明。每行展示当前值、来源、启动值和生效时机。用户显式选择「自定义」或「继承」，即便自定义值正好等于启动值也能区分。多选控件支持查找来源，要求排序的字段可上下移动。密钥字段（`secret: true`）用密码输入框编辑，仅展示「已配置 / 未配置」，不回显原文。当前标签页写入 `?tab=` 查询串，刷新后保持。
 - **保存交互**维护服务器快照、基础版本和本地修改，并按标签页分别保存：保存只提交当前页的 `set/reset`，成功后只清理本页草稿，其他标签页未保存的草稿保留；标签页徽标与页面顶部展示未保存数量，每页可单独放弃，页面级「重新加载」二次确认后丢弃全部草稿。出现 `409` 时自动刷新服务器值、保留草稿并并列显示当前服务器值与自己的编辑，用户核对后再提交。离开页面时提醒未保存修改。

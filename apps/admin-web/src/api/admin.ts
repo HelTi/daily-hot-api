@@ -1,5 +1,9 @@
 import type {
   AdminCommitRequest,
+  AdminDeploymentCommitRequest,
+  AdminDeploymentSettingsResponse,
+  AdminDeploymentTestRequest,
+  AdminDeploymentTestResponse,
   AdminErrorBody,
   AdminErrorCode,
   AdminFieldError,
@@ -296,6 +300,35 @@ export function updateSettings(
 export function getHistory(limit = 20): Promise<AdminHistoryResponse> {
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
   return request<AdminHistoryResponse>(`/settings/history?limit=${safeLimit}`);
+}
+
+/**
+ * 部署配置：MongoDB / Redis 连接参数。
+ *
+ * 这些值不在 MongoDB 运行时快照里，而是启动层文件；保存只写文件，
+ * 必须重启进程才生效，响应带 `requiresRestart` 供页面提示。
+ */
+export function getDeploymentSettings(): Promise<AdminDeploymentSettingsResponse> {
+  return request<AdminDeploymentSettingsResponse>('/deployment-settings');
+}
+
+export function updateDeploymentSettings(
+  payload: AdminDeploymentCommitRequest,
+): Promise<AdminDeploymentSettingsResponse> {
+  return request<AdminDeploymentSettingsResponse>('/deployment-settings', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+/** 试连「文件覆盖 + 本次草稿」合并后的连接；只建立临时连接，不写文件。 */
+export function testDeploymentSettings(
+  payload: AdminDeploymentTestRequest,
+): Promise<AdminDeploymentTestResponse> {
+  return request<AdminDeploymentTestResponse>('/deployment-settings/test', {
+    method: 'POST',
+    body: payload,
+  });
 }
 
 /** 定时任务概览：实时调度状态 + 每个任务最近一次执行。 */

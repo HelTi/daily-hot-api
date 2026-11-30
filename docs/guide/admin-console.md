@@ -49,14 +49,14 @@
 
 ![运行时配置字段](/images/admin/settings.png)
 
-可以在线修改 16 个配置键，覆盖项保存到 MongoDB，按各自的「生效时机」被业务读取（多数是下一次请求，简报类在下次任务）。配置按五组分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子」五个标签页：
+可以在线修改 17 个配置键，覆盖项保存到 MongoDB，按各自的「生效时机」被业务读取（多数是下一次请求，简报类在下次任务）。配置按五组分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子」五个标签页：
 
 | 分组 | 配置键 |
 | --- | --- |
 | 热榜与缓存 | `CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE` |
 | 每日简报 | `BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS` |
 | 新闻简报 | `NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY` |
-| 共用模型 | `AI_MODEL`、`AI_MAX_RETRIES` |
+| 共用模型 | `AI_MODEL`、`OPENAI_API_BASE_URL`、`AI_MAX_RETRIES` |
 | X 帖子 | `X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT` |
 
 每个字段都会展示：
@@ -75,6 +75,18 @@
 - **版本冲突**：保存基于版本号；如果另一个标签页或另一个实例已经改过配置，会返回冲突并自动拉取最新值，草稿保留、标出服务器值差异，核对后重新保存即可，不会覆盖别人的修改。
 - **X 帖子配置**：开关、SocialData Key、超时与每日请求上限保存后立即生效，不需要重启；关闭模块会让访客页和接口返回 404，但不会删除已存档帖子与监控账号。
 - **密钥只写不读**：`SocialData API Key` 保存后页面只显示「已配置」，不展示原文；需要修改时输入新密钥再保存，选择「继承启动配置」则回到 `.env` 里的值。
+- **模型接口地址**：「共用模型」里的 `模型接口地址` 支持留空（使用 OpenAI SDK 默认地址）或填写 http/https 的 OpenAI 兼容端点。修改后请求会携带 `.env` 中的 `OPENAI_API_KEY` 发往新地址，请只填写你信任的地址。
+
+### 部署配置（重启生效）
+
+![部署配置](/images/admin/deployment.png)
+
+MongoDB 与 Redis 的连接参数不能像业务配置那样即时生效：运行时配置本身就存在 MongoDB 里，改 Mongo 连接串会出现自举问题。因此侧栏「部署配置」（`/admin/#/deployment`）编辑的是**启动层配置文件**：
+
+- 管理 `MONGODB_URI`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`；保存后写入 `.env` 同目录的 `deployment-settings.json`，**重启服务进程后生效**，页面会提示还需要重启。
+- 保存前可以分别「测试连接」MongoDB 和 Redis；连接串与密码在页面和接口里只显示脱敏结果或「已配置」。
+- 每次保存会先备份旧文件为 `deployment-settings.json.bak`；`deployment-settings.json` 含凭据，不要提交到 Git，Docker/PM2 部署需要挂载持久化。
+- **风险**：MongoDB 地址写错会导致下次启动失败、后台也打不开。恢复方法：把 `.bak` 改回 `deployment-settings.json`，或删除该文件回退到 `.env`。
 
 ### 变更记录
 

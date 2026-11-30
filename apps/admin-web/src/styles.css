@@ -693,3 +693,67 @@ body {
     padding: 12px;
   }
 }
+
+/* 部署配置：MongoDB / Redis 启动层连接参数（保存后重启进程生效）。 */
+.deployment-file-path.ant-typography {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.deployment-key-tag.ant-tag {
+  margin-inline-end: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.deployment-card {
+  overflow: hidden;
+}
+
+.deployment-card-body {
+  padding: 20px;
+}
+
+.deployment-field-divider.ant-divider {
+  margin: 16px 0;
+}
+
+.deployment-field-heading {
+  min-width: 260px;
+  flex: 1 1 320px;
+}
+
+.deployment-field-control {
+  max-width: 560px;
+}
+
+.deployment-field-description.ant-typography {
+  font-size: 13px;
+}
+
+.deployment-field-applies.ant-typography {
+  font-size: 12px;
+}
+
+.deployment-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 20px;
+  border: 1px solid #eef1f6;
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+@media (max-width: 600px) {
+  .deployment-card-body {
+    padding: 16px 12px;
+  }
+
+  .deployment-actions {
+    padding: 12px;
+  }
+}

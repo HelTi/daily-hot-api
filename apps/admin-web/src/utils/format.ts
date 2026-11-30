@@ -15,6 +15,7 @@ export function formatFieldValue(
   }
   if (typeof value === 'boolean') return value ? '开启' : '关闭';
   const text = String(value);
+  if (text.length === 0) return '（留空）';
   return field.type === 'integer' && field.unit
     ? `${text} ${field.unit}`
     : text;

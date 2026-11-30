@@ -174,11 +174,12 @@ export class NewsBriefConfigService {
     return this.configService.getOrThrow<string>('OPENAI_API_KEY');
   }
 
-  /** 未配置时返回 undefined：OpenAI SDK 用 `??` 兜底 baseURL。 */
+  /**
+   * 未配置时返回 undefined：OpenAI SDK 用 `??` 兜底 baseURL。
+   * 地址可在后台覆盖；请求会携带已配置的 OPENAI_API_KEY。
+   */
   get openaiBaseUrl(): string | undefined {
-    return (
-      this.configService.getOrThrow<string>('OPENAI_API_BASE_URL') || undefined
-    );
+    return this.runtimeSettings.get('OPENAI_API_BASE_URL') || undefined;
   }
 
   /** 全部已注册板块（含未启用的），供只读接口做 code 合法性校验。 */

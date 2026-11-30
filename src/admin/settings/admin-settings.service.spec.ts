@@ -23,6 +23,7 @@ describe('AdminSettingsService', () => {
     NEWS_BRIEF_CATEGORIES: 'finance,tech',
     NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
+    OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
     AI_MODEL: 'baseline-model',
     AI_MAX_RETRIES: 2,
     X_POSTS_ENABLED: true,

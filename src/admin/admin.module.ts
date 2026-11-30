@@ -20,6 +20,9 @@ import { AdminTasksController } from './tasks/admin-tasks.controller';
 import { AdminTasksService } from './tasks/admin-tasks.service';
 import { XPostsModule } from '../x-posts/x-posts.module';
 import { AdminXPostsController } from './x-posts/admin-x-posts.controller';
+import { AdminDeploymentSettingsController } from './deployment-settings/admin-deployment-settings.controller';
+import { AdminDeploymentSettingsService } from './deployment-settings/admin-deployment-settings.service';
+import { DeploymentConnectionTester } from './deployment-settings/deployment-connection.tester';
 
 /**
  * 管理后台。
@@ -42,11 +45,14 @@ import { AdminXPostsController } from './x-posts/admin-x-posts.controller';
     AdminSettingsController,
     AdminTasksController,
     AdminXPostsController,
+    AdminDeploymentSettingsController,
   ],
   providers: [
     AdminCredentialsService,
     AdminSessionService,
     AdminSettingsService,
+    AdminDeploymentSettingsService,
+    DeploymentConnectionTester,
     AdminTasksService,
     AdminModeGuard,
     AdminOriginGuard,

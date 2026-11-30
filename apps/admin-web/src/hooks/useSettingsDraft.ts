@@ -107,6 +107,22 @@ function rawFromValue(value: AdminSettingValue): DraftRaw {
 export type ParsedDraft =
   { ok: true; value: AdminSettingValue } | { ok: false; message: string };
 
+function validateUrlDraft(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return '必须是合法的 URL（例如 https://api.openai.com/v1）';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return '只支持 http/https 地址';
+  }
+  if (url.username || url.password) {
+    return '地址不能包含用户名或密码';
+  }
+  return null;
+}
+
 export function parseDraftRaw(
   field: AdminSettingField,
   raw: DraftRaw,
@@ -140,6 +156,7 @@ export function parseDraftRaw(
       if (typeof raw !== 'string') return { ok: false, message: '请输入文本' };
       const value = raw.trim();
       if (value.length === 0) {
+        if (field.allowEmpty && !field.secret) return { ok: true, value: '' };
         return {
           ok: false,
           message: field.secret ? '请输入新的 API Key' : '不能为空',
@@ -150,6 +167,10 @@ export function parseDraftRaw(
           ok: false,
           message: `长度不能超过 ${field.maxLength} 个字符`,
         };
+      }
+      if (field.format === 'url') {
+        const error = validateUrlDraft(value);
+        if (error) return { ok: false, message: error };
       }
       return { ok: true, value };
     }

@@ -38,6 +38,7 @@ export interface EditableSettings {
   NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: number;
   NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: number;
   AI_MODEL: string;
+  OPENAI_API_BASE_URL: string;
   AI_MAX_RETRIES: number;
   X_POSTS_ENABLED: boolean;
   SOCIALDATA_API_KEY: string;
@@ -64,8 +65,10 @@ export interface SettingDefinition {
   maxLength?: number;
   /** 顺序有意义（界面需要上下移动）。 */
   ordered: boolean;
-  /** 是否允许空列表。 */
+  /** 是否允许空列表；字符串字段为空时表示「使用默认值」。 */
   allowEmpty: boolean;
+  /** 字符串格式约束：url 只接受 http/https 且不含用户名/密码。 */
+  format?: 'url';
   /** 列表型字段的可选值来源。 */
   optionDomain?: SettingOptionDomain;
   /** 生效时机。 */
@@ -102,7 +105,7 @@ export const SETTING_GROUPS: readonly AdminSettingGroupInfo[] = [
     group: 'model',
     label: '共用模型',
     description:
-      '每日简报与新闻简报共用的模型标识和 SDK 重试次数。保存后对下一次生成生效，请求地址仍由部署配置决定。',
+      '每日简报与新闻简报共用的模型标识、接口地址与 SDK 重试次数。保存后对下一次生成生效；修改接口地址会让请求携带 OPENAI_API_KEY 发往新地址，请只填写可信的 OpenAI 兼容端点。',
   },
   {
     group: 'x-posts',
@@ -235,7 +238,21 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     maxLength: 128,
     ordered: false,
     allowEmpty: false,
-    appliesOn: '两类简报的下一次生成；请求仍发往部署时配置的供应商地址',
+    appliesOn: '两类简报的下一次生成；请求发往当前的模型接口地址',
+  },
+  {
+    key: 'OPENAI_API_BASE_URL',
+    group: 'model',
+    label: '模型接口地址',
+    type: 'string',
+    format: 'url',
+    maxLength: 2048,
+    ordered: false,
+    allowEmpty: true,
+    appliesOn:
+      '两类简报的下一次生成；请求会携带已配置的 OPENAI_API_KEY 发往该地址',
+    description:
+      '留空表示使用 OpenAI SDK 默认地址。只接受 http/https 且不含用户名密码；修改后 API Key 会发往新地址，请只填写可信的 OpenAI 兼容端点。',
   },
   {
     key: 'AI_MAX_RETRIES',
@@ -387,6 +404,7 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
       'NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY',
     ),
     AI_MODEL: config.getOrThrow<string>('AI_MODEL'),
+    OPENAI_API_BASE_URL: config.getOrThrow<string>('OPENAI_API_BASE_URL'),
     AI_MAX_RETRIES: config.getOrThrow<number>('AI_MAX_RETRIES'),
     X_POSTS_ENABLED: config.getOrThrow<boolean>('X_POSTS_ENABLED'),
     SOCIALDATA_API_KEY: config.getOrThrow<string>('SOCIALDATA_API_KEY'),
@@ -399,6 +417,28 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
 
 export type SettingValidationResult =
   { ok: true; value: AdminSettingValue } | { ok: false; message: string };
+
+/**
+ * URL 类设置只接受 http/https，且禁止内嵌用户名/密码。
+ *
+ * 这里不做域名白名单：内部 LLM 网关、私有部署地址都可能是合法目标；地址
+ * 变更的信任边界由页面提示与后台权限承担。
+ */
+function validateUrlValue(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return '必须是合法的 URL（例如 https://api.openai.com/v1）';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return '只支持 http/https 地址';
+  }
+  if (url.username || url.password) {
+    return '地址不能包含用户名或密码';
+  }
+  return null;
+}
 
 /**
  * 校验并规范化单个覆盖值。
@@ -440,7 +480,9 @@ export function validateSettingValue(
       }
       const value = raw.trim();
       if (value.length === 0) {
-        return { ok: false, message: '不能为空' };
+        return definition.allowEmpty
+          ? { ok: true, value: '' }
+          : { ok: false, message: '不能为空' };
       }
       if (
         definition.maxLength !== undefined &&
@@ -450,6 +492,10 @@ export function validateSettingValue(
           ok: false,
           message: `长度不能超过 ${definition.maxLength} 个字符`,
         };
+      }
+      if (definition.format === 'url') {
+        const error = validateUrlValue(value);
+        if (error) return { ok: false, message: error };
       }
       return { ok: true, value };
     }
@@ -570,6 +616,7 @@ export function buildSettingFields(args: {
         : {}),
       ordered: definition.ordered,
       allowEmpty: definition.allowEmpty,
+      ...(definition.format !== undefined ? { format: definition.format } : {}),
       ...(options ? { options } : {}),
       ...(secret
         ? {

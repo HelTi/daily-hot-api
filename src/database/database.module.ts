@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
+import { DEFAULT_MONGODB_URI } from '../deployment-settings/deployment-settings.registry';
 import { HotItem, HotItemSchema } from './schemas/hot-item.schema';
 import { DailyBrief, DailyBriefSchema } from './schemas/daily-brief.schema';
 import { NewsBrief, NewsBriefSchema } from './schemas/news-brief.schema';
@@ -46,9 +47,7 @@ import { XPostUsageRepository } from './repositories/x-post-usage.repository';
   imports: [
     MongooseModule.forRootAsync({
       useFactory: (configService: ConfigService) => ({
-        uri:
-          configService.get<string>('MONGODB_URI') ||
-          'mongodb://localhost:27017/daily-hot-api',
+        uri: configService.get<string>('MONGODB_URI') || DEFAULT_MONGODB_URI,
         lazyConnection: true,
         retryAttempts: 3,
         retryDelay: 2000,

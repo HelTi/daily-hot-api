@@ -6,6 +6,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { prepareAdminRuntime } from './admin/auth/admin-credentials';
+import { loadDeploymentSettings } from './deployment-settings/deployment-settings.bootstrap';
 import { installPathScopedCors, mountAdminWeb } from './admin/admin-http';
 import type { AdminModeValue } from './config/validation.schema';
 
@@ -64,6 +65,9 @@ export interface BootstrapOptions {
 export async function bootstrap(
   options: BootstrapOptions = {},
 ): Promise<NestExpressApplication> {
+  // 连接级参数（Mongo/Redis）无法存进 MongoDB 自举；先应用启动层部署配置，
+  // 再创建 Nest 应用，ConfigModule 后续读取的 .env 不会覆盖这些进程变量。
+  await loadDeploymentSettings(options.envFile ?? null);
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.enableShutdownHooks();
 

@@ -246,19 +246,28 @@ function OverrideControl({
         );
       }
       return (
-        <Flex vertical gap={4} style={{ maxWidth: 480 }}>
+        <Flex vertical gap={4} style={{ maxWidth: 560 }}>
           <Input
             value={typeof raw === 'string' ? raw : ''}
             maxLength={field.maxLength}
             disabled={disabled}
             aria-label={field.label}
+            inputMode={field.format === 'url' ? 'url' : undefined}
+            placeholder={
+              field.format === 'url'
+                ? 'https://api.openai.com/v1（留空使用 SDK 默认地址）'
+                : field.allowEmpty
+                  ? '留空表示使用默认值'
+                  : undefined
+            }
             onChange={(event) => onChange(event.target.value)}
           />
-          {field.maxLength !== undefined && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              最多 {field.maxLength} 个字符
-            </Typography.Text>
-          )}
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {field.maxLength !== undefined
+              ? `最多 ${field.maxLength} 个字符`
+              : ''}
+            {field.allowEmpty && '；留空表示使用默认值'}
+          </Typography.Text>
         </Flex>
       );
     case 'list':

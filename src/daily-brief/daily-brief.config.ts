@@ -132,11 +132,11 @@ export class DailyBriefConfigService {
   /**
    * 未配置时返回 undefined 而不是空字符串：
    * OpenAI SDK 用 `??` 兜底 baseURL，传空字符串会让它拼出错误的地址。
+   *
+   * 地址可在后台覆盖；请求会携带已配置的 OPENAI_API_KEY，修改后立即生效。
    */
   get openaiBaseUrl(): string | undefined {
-    return (
-      this.configService.getOrThrow<string>('OPENAI_API_BASE_URL') || undefined
-    );
+    return this.runtimeSettings.get('OPENAI_API_BASE_URL') || undefined;
   }
 
   get tavilyApiKey(): string {

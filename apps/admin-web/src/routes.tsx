@@ -14,6 +14,7 @@ import {
   type MenuProps,
 } from 'antd';
 import {
+  DatabaseOutlined,
   GithubOutlined,
   HistoryOutlined,
   LogoutOutlined,
@@ -28,6 +29,7 @@ import { describeAdminError } from './api/admin';
 import { LoadingState } from './components/Feedback';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
 import { useSession } from './hooks/useSession';
+import { DeploymentPage } from './pages/DeploymentPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
@@ -51,6 +53,7 @@ const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
   '/settings': '运行时配置',
+  '/deployment': '部署配置',
   '/history': '变更记录',
   '/tasks': '定时任务',
   '/x-posts': 'X 帖子',
@@ -59,6 +62,7 @@ const PAGE_TITLES: Record<string, string> = {
 
 const MENU_ITEMS: NonNullable<MenuProps['items']> = [
   { key: '/settings', icon: <SettingOutlined />, label: '运行时配置' },
+  { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
   { key: '/x-posts', icon: <ReadOutlined />, label: 'X 帖子' },
@@ -340,6 +344,13 @@ export function AdminApp() {
     return (
       <AppLayout>
         <SettingsPage />
+      </AppLayout>
+    );
+  }
+  if (path === '/deployment') {
+    return (
+      <AppLayout>
+        <DeploymentPage />
       </AppLayout>
     );
   }

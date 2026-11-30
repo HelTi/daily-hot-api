@@ -49,6 +49,11 @@ lerna-debug.log*
 .env.production.local
 .env.local
 
+# 启动层部署配置（Mongo/Redis 连接覆盖），由管理后台生成，含凭据。
+deployment-settings.json
+deployment-settings.json.bak
+deployment-settings.json.tmp-*
+
 /apps/admin-web/dist/
 
 # temp directory

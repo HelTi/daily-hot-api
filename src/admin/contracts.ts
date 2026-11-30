@@ -54,8 +54,10 @@ export interface AdminSettingField {
   maxLength?: number;
   /** true 表示顺序有意义，界面需要提供上下移动。 */
   ordered: boolean;
-  /** true 表示允许空列表。 */
+  /** true 表示允许空列表；字符串字段为空时表示「使用默认值」。 */
   allowEmpty: boolean;
+  /** 字符串字段的格式约束：url 只接受 http/https 且不含用户名密码。 */
+  format?: 'url';
   /** 多选项与列表的可选值；整数字段没有。 */
   options?: AdminSettingOption[];
   /** 进程启动时由环境变量 / 配置文件解析出的值。 */
@@ -323,4 +325,80 @@ export interface AdminXPostPreview {
   account: XPostAccountInfo;
   items: XPostItem[];
   monitoredAccountId: string | null;
+}
+
+/** 部署配置分组：MongoDB / Redis。 */
+export type AdminDeploymentGroup = 'mongodb' | 'redis';
+
+/** 部署配置键（启动层，重启生效）。 */
+export type AdminDeploymentKey =
+  'MONGODB_URI' | 'REDIS_HOST' | 'REDIS_PORT' | 'REDIS_PASSWORD';
+
+/**
+ * 部署配置的一行。
+ *
+ * 这些值不在 MongoDB 运行时快照里：`current*` 是当前进程启动时的生效值，
+ * `override*` 是启动层文件里的覆盖值；敏感字段只返回脱敏预览与「已配置」。
+ */
+export interface AdminDeploymentField {
+  key: AdminDeploymentKey;
+  group: AdminDeploymentGroup;
+  groupLabel: string;
+  label: string;
+  type: 'string' | 'integer';
+  /** 含凭据/密码：真实值不下发浏览器。 */
+  secret: boolean;
+  min?: number;
+  max?: number;
+  maxLength?: number;
+  appliesOn: string;
+  description?: string;
+  /** 当前进程实际生效值的展示值（敏感字段已脱敏）。 */
+  currentPreview: string;
+  /** 敏感字段：当前进程生效值是否已配置。 */
+  currentConfigured?: boolean;
+  /** 启动层文件里是否存在显式覆盖。 */
+  overridden: boolean;
+  /** 文件覆盖值的展示值（敏感字段已脱敏；无覆盖时为空串）。 */
+  overridePreview: string;
+  /** 敏感字段：文件覆盖值是否已配置；无覆盖时为 undefined。 */
+  overrideConfigured?: boolean;
+}
+
+/** `GET /api/admin/deployment-settings` 的成功响应。 */
+export interface AdminDeploymentSettingsResponse {
+  /** 启动层配置文件绝对路径，方便运维挂载/恢复。 */
+  file: string;
+  revision: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  /** 文件里的覆盖值与当前进程生效值是否不同（即重启后才会变化）。 */
+  requiresRestart: boolean;
+  fields: AdminDeploymentField[];
+}
+
+/** `PATCH /api/admin/deployment-settings` 的请求体。 */
+export interface AdminDeploymentCommitRequest {
+  baseRevision: number;
+  set?: Record<string, unknown>;
+  reset?: string[];
+}
+
+/** `POST /api/admin/deployment-settings/test` 的请求体。 */
+export interface AdminDeploymentTestRequest {
+  set?: Record<string, unknown>;
+  reset?: string[];
+}
+
+/** 单个连接目标的测试结果。 */
+export interface AdminDeploymentTestResult {
+  target: AdminDeploymentGroup;
+  ok: boolean;
+  message: string;
+}
+
+/** `POST /api/admin/deployment-settings/test` 的成功响应。 */
+export interface AdminDeploymentTestResponse {
+  mongodb: AdminDeploymentTestResult;
+  redis: AdminDeploymentTestResult;
 }

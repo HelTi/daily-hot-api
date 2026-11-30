@@ -20,7 +20,6 @@ describe('NewsBriefConfigService', () => {
     NEWS_BRIEF_SEARCH_PROVIDERS: 'tavily, deepseek',
     AI_TIMEOUT_MS: 120000,
     OPENAI_API_KEY: 'sk-test',
-    OPENAI_API_BASE_URL: '',
   };
   let values: Record<string, unknown>;
 
@@ -58,6 +57,7 @@ describe('NewsBriefConfigService', () => {
       NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
       NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
       AI_MODEL: 'deepseek-v4-flash',
+      OPENAI_API_BASE_URL: '',
       AI_MAX_RETRIES: 2,
     };
     getOrThrow.mockClear();
@@ -176,13 +176,13 @@ describe('NewsBriefConfigService', () => {
     expect(config.manualGenerateEnabled).toBe(true);
   });
 
-  it('normalises an empty OPENAI_API_BASE_URL to undefined', () => {
+  it('reads OPENAI_API_BASE_URL from the runtime snapshot and maps empty to undefined', () => {
     // OpenAI SDK 用 `??` 兜底 baseURL，空字符串会拼出错误地址
     const config = buildConfig();
     expect(config.openaiBaseUrl).toBeUndefined();
 
-    values.OPENAI_API_BASE_URL = 'https://api.deepseek.com';
-    expect(config.openaiBaseUrl).toBe('https://api.deepseek.com');
+    runtimeValues.OPENAI_API_BASE_URL = 'https://api.deepseek.com/v1';
+    expect(config.openaiBaseUrl).toBe('https://api.deepseek.com/v1');
   });
 
   it('lists every registered category, including disabled ones', () => {

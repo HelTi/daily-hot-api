@@ -35,6 +35,7 @@ src/
   cli/                    npm CLI: start/stop/status/restart/logs
   http/                   Shared HTTP client for source fetching
   token/                  Token/signature helpers for selected sources
+  deployment-settings/    Startup-layer Mongo/Redis connection overrides (deployment-settings.json)
 
 docs/
   *.md                    Feature notes and maintenance context for future AI agents
@@ -393,6 +394,10 @@ src/runtime-settings/
   runtime-settings.service.ts     只读快照、版本、15 秒轮询、就绪/不兼容状态
   runtime-settings.bootstrap.ts   在来源发现完成后初始化（AppModule provider）
   runtime-settings.module.ts      只依赖 DatabaseModule，禁止反向依赖业务模块
+src/deployment-settings/
+  deployment-settings.registry.ts 启动层连接配置白名单、校验、脱敏、Mongo 默认地址
+  deployment-settings.store.ts    deployment-settings.json 原子读写（0600、.bak 备份）、路径解析
+  deployment-settings.bootstrap.ts bootstrap() 创建 Nest 前把覆盖写入 process.env
 src/admin/
   contracts.ts                    服务端与前端共用的纯类型（不得引入运行时依赖）
   admin-http.ts                   分路径 CORS、/admin 静态资源与跳转
@@ -402,6 +407,7 @@ src/admin/
   tasks/                          GET /api/admin/tasks、GET /api/admin/tasks/runs、
                                   POST /api/admin/tasks/:taskKey/run（202 + 进程内异步执行）
   dto/task.dto.ts                 执行记录查询参数（page/limit/taskKey/status 白名单）
+  deployment-settings/            GET/PATCH /api/admin/deployment-settings、POST .../test；连接测试与重启提示
 src/task-runs/
   task.registry.ts                可管理任务的注册表（键、展示名、staleAfterMinutes）；键不可改名
   task-runs.service.ts            执行记录：抢占（先 reclaimStale 再 insert running）、收尾、分页查询
@@ -411,7 +417,7 @@ src/database/schemas/task-run.schema.ts
 src/database/repositories/task-run.repository.ts
                                   insertRunning / finish / list / findLatestByTaskKeys / reclaimStale
 apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router；
-                                  页面：登录 / 运行时配置 / 变更记录 / 定时任务）
+                                  页面：登录 / 运行时配置 / 部署配置 / 变更记录 / 定时任务）
 ```
 
 三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。`read`/`manage` 依赖 MongoDB（会话、覆盖、执行记录）；没有数据库的 npm 用户应保持 `off`，此时启动日志会提示、前端 503 文案也会说明需要 MongoDB。
@@ -419,8 +425,11 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 关键不变量：
 
 - **快照是每次请求的配置来源**。业务代码不要在构造函数里缓存可编辑配置；读取走 `RuntimeSettingsService.get()`（缓存/HTTP）或 `requireSnapshot()`（请求入口，未就绪返回 503）。Cron 回调在 `isReady()` 为 false 时跳过本轮。
-- 可编辑键只有 `settings.registry.ts` 里的 16 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`AI_MAX_RETRIES`、`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`。其中 `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，且**只写不读**：设置接口只返回 `secret` / `configured` / `baselineConfigured`，真实值不下发浏览器；MongoDB 覆盖项保留原文供业务读取。其余供应商密钥、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
+- 可编辑键只有 `settings.registry.ts` 里的 17 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`OPENAI_API_BASE_URL`、`AI_MAX_RETRIES`、`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`。其中 `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，且**只写不读**：设置接口只返回 `secret` / `configured` / `baselineConfigured`，真实值不下发浏览器；MongoDB 覆盖项保留原文供业务读取。`OPENAI_API_BASE_URL` 是唯一可在线修改的供应商地址：只接受 http/https、禁止 URL 内嵌凭据、允许留空回退 SDK 默认地址，且页面必须提示「修改后 OPENAI_API_KEY 会发往新地址」。其余供应商密钥（`OPENAI_API_KEY`、`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY`）、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
 - 覆盖集按「键是否存在」判断：`false`、`0`、`[]`、与启动值相同的显式值都算覆盖；`reset` 才删除键。覆盖集没变化时不写库也不递增版本；恢复最后一个键仍保留文档并递增版本。
+- **连接配置不能进运行时白名单**：`MONGODB_URI`、`REDIS_*` 是启动层配置，运行时配置存在 MongoDB 里会产生自举问题。它们只保存在 `.env` 同目录（直接用 `node dist/main` 时是 cwd）的 `deployment-settings.json`，由 `bootstrap()` 在 `NestFactory.create()` 前写入 `process.env`（部署文件优先于 `.env` / 进程环境变量）。管理后台「部署配置」页（`/admin/#/deployment`）只编辑该文件，**重启进程后生效**；不能把这些键加进 `settings.registry.ts`。
+- **部署配置安全**：文件必须 `0600`，覆盖写前备份 `.bak`；`MONGODB_URI` 与 `REDIS_PASSWORD` 在 API 响应里只返回脱敏预览/是否已配置，真实值不下发浏览器；写接口要求会话 + Origin + CSRF；文件损坏/结构版本不兼容时启动 fail fast，不能带半截配置启动。`deployment-settings.json` 已在 `.gitignore`，Docker/PM2 部署需挂载持久化；写错 Mongo 地址会导致下次启动失败，恢复方式是改回 `.bak` 或删除文件回退 `.env`。
+- 部署配置页面保存用 `baseRevision` 乐观锁（文件内 `revision`），冲突 `409 revision_conflict`；连接测试只试连、不写文件、不改当前连接，错误信息脱敏。文件没有跨进程 CAS：多实例同时写同一挂载文件时可能后写覆盖，连接配置应只在单实例后台修改；试连会让服务端访问候选地址，必须限制在可信网络。
 - 版本语义：文档缺失 = 版本 0；首次修改 `insertOne` 写版本 1；之后 `findOneAndUpdate({revision: baseRevision})` 原子替换并 `$push` 审计（`$slice: -100`）；版本不匹配一律 `409` + `currentRevision`。
 - 配置读取失败**不清空**已有快照（断连时业务继续用最后一份）；首次成功前依赖快照的请求 503。文档 `schemaVersion` 不兼容时设置接口 503 且禁止写入。
 - 每日/新闻简报在**生成入口捕获一次参数快照**并显式传进候选抽取、模型调用与落库（新闻简报放进已有 `GenerationRun`），运行中途保存配置不影响本轮，记录里的模型与实际请求一致。
@@ -440,6 +449,8 @@ ADMIN_PASSWORD=             # manage 必填，16–128 字符，仅从 .env 文�
 ADMIN_ORIGIN=               # manage 必填，完整 Origin（非回环地址必须 https），如 https://ops.example.com
 ADMIN_SESSION_SECRET=       # manage 必填，≥32 随机字节的 Base64URL（43 字符起）
 ```
+
+部署配置（启动层，重启生效）API：`GET/PATCH /api/admin/deployment-settings`、`POST /api/admin/deployment-settings/test`，实现位于 `src/admin/deployment-settings/` 与 `src/deployment-settings/`。
 
 验证（构建后，建议用独立 Mongo 库与端口）：
 

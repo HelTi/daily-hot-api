@@ -14,7 +14,6 @@ describe('DailyBriefConfigService', () => {
     BRIEF_SEARCH_PROVIDERS: 'tavily, deepseek',
     AI_TIMEOUT_MS: 120000,
     OPENAI_API_KEY: 'sk-test',
-    OPENAI_API_BASE_URL: '',
     TAVILY_API_KEY: '',
     TAVILY_MAX_RESULTS: 5,
     TAVILY_TIMEOUT_MS: 10000,
@@ -58,6 +57,7 @@ describe('DailyBriefConfigService', () => {
       BRIEF_TOP_ITEMS_PER_SOURCE: 10,
       BRIEF_MAX_TOPICS: 12,
       AI_MODEL: 'deepseek-v4-flash',
+      OPENAI_API_BASE_URL: '',
       AI_MAX_RETRIES: 0,
     };
     getOrThrow.mockClear();
@@ -162,13 +162,13 @@ describe('DailyBriefConfigService', () => {
     expect(config.isRuntimeReady()).toBe(false);
   });
 
-  it('normalises an empty OPENAI_API_BASE_URL to undefined', () => {
+  it('reads OPENAI_API_BASE_URL from the runtime snapshot and maps empty to undefined', () => {
     // OpenAI SDK 用 `??` 兜底 baseURL，空字符串会让它拼出错误的地址
     const config = buildConfig();
     expect(config.openaiBaseUrl).toBeUndefined();
 
-    values.OPENAI_API_BASE_URL = 'https://api.deepseek.com';
-    expect(config.openaiBaseUrl).toBe('https://api.deepseek.com');
+    runtimeValues.OPENAI_API_BASE_URL = 'https://api.deepseek.com/v1';
+    expect(config.openaiBaseUrl).toBe('https://api.deepseek.com/v1');
   });
 
   it('reports whether Tavily is configured', () => {
