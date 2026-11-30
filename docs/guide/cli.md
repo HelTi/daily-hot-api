@@ -292,7 +292,7 @@ CLI 管理的是自己启动的进程（通过状态目录里的 PID），不会
 
 ## 发布到 npm（维护者）
 
-当前已经以 `0.2.0` 发布。发布新版本前先更新版本号，并合并到 `main`：
+当前已发布 `0.2.0`；本次准备发布 `0.3.0`（新增 X 帖子监控，管理后台增强）。发布新版本前先更新版本号，并合并到 `main`：
 
 ```bash
 npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 major
@@ -300,6 +300,7 @@ npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 
 
 最近几个版本的变更：
 
+- `0.3.0`（待发布）：新增 X 帖子监控——管理员在后台维护监控名单，按账号间隔增量同步并把帖子与引用帖快照幂等存档，访客通过 `/x-posts` 与 `/api/x-posts/*` 读取本地存档；新增 `X_POSTS_ENABLED` / `SOCIALDATA_API_KEY` / `SOCIALDATA_TIMEOUT_MS` / `X_POSTS_DAILY_REQUEST_LIMIT` 环境变量，所有供应商调用共享每日请求额度并在后台展示用量。管理后台同步增强：运行时配置按模块分组（17 个键）并支持 X 帖子、模型接口地址在线配置，新增部署连接配置（`deployment-settings.json`，重启后生效）。npm 包包含管理后台前端资源，约 800 kB。
 - `0.2.0`：新增可选管理后台 `/admin/`——运行时配置覆盖（12 个键）、变更记录、定时任务中心（分页执行记录、手动触发、下次自动执行时间）；新增 `ADMIN_MODE` / `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_ORIGIN` / `ADMIN_SESSION_SECRET` 环境变量与 `task_runs` 执行记录（TTL 30 天）。管理后台依赖 MongoDB，没有数据库时保持 `ADMIN_MODE=off`；npm 包因前端静态资源增大到约 675 kB。
 - `0.1.5`：每日简报的 AI 响应出现坏 JSON（例如 `highlights` 之后提前闭合根对象）时自动修复并重试，最多请求 3 次，避免当天简报因单次坏响应直接失败。
 - `0.1.4`：新增通用新闻简报（`/api/news-briefs`，财经/综合/科技/体育四个板块，独立 collection 与调度器）。
