@@ -66,7 +66,7 @@
 
 ### 调度、分页与恢复
 
-1. 模块和供应商均已启用时，`SchedulerRegistry` 注册每分钟扫描。依据 `enabled=true`、`availability=public` 且 `nextSyncAt <= now` 选出到期账号，优先处理等待最久的账号。无到期账号时结束扫描。账号实际频率由 `intervalMinutes` 控制，任务卡片的 Cron 表示扫描频率。
+1. 模块初始化时即在 `SchedulerRegistry` 注册每分钟扫描（开关可在运行时被覆盖，不能在启动时按一次值决定是否注册）。每轮先检查模块开关与供应商凭据，未启用时直接结束；启用后依据 `enabled=true`、`availability=public` 且 `nextSyncAt <= now` 选出到期账号，优先处理等待最久的账号。无到期账号时结束扫描。账号实际频率由 `intervalMinutes` 控制，任务卡片的 Cron 表示扫描频率。
 2. 有到期账号时，使用 `TaskRunsService.startRun()` 获取 `x-posts-sync` 的 MongoDB 全局执行权，再读取到期账号。手动同步指定一个启用账号，可提前执行。任务中心手动触发仍处理到期账号。Cron 和手动共用同一锁，冲突时 Cron 跳过，手动返回 `409 task_running`。每批最多选取 10 个账号，并发 2，执行总时限 90 秒。超时或停止时取消在途 HTTP，未处理账号保持原到期时间。陈旧执行记录按 5 分钟回收。
 3. 首次抓取只读最新一页，最多保留 20 条符合条件的帖子，并以该页已验证的最高推文 ID 建立水位。空页记录成功时间，后续仍以首屏查询建立水位。
 4. 增量抓取以已确认的 `lastSeenTweetId` 为下界。每个账号每批最多读 3 页，每页先对合法帖子执行幂等写入，再保存 `pendingScan`，包含本次查询、续页游标、已读最大和最小 ID。最高 ID 计入已经核对作者但因内容类型过滤的帖子，避免每轮重复查到同一条转推。
@@ -93,7 +93,7 @@ SocialData 搜索每返回一条推文收 0.0002 美元，重复或被过滤的�
 | `SOCIALDATA_TIMEOUT_MS`       | `15000` | 单次请求超时，范围 1000–30000 毫秒，同时受本批剩余时间约束                                                      |
 | `X_POSTS_DAILY_REQUEST_LIMIT` | `600`   | 同一部署的每日请求上限，支持调整为正整数                                                                        |
 
-后台配置沿用 `ADMIN_MODE=manage`，自动同步按模块开关、凭据和账号状态启用。MongoDB 不可用时 X 模块 API 返回 `503`，调度跳过付费采集。开始采集或新增账号前确认任务锁和业务唯一索引就绪。部署者在环境中维护 Key，管理员只能查看配置状态。大陆部署时，从实际运行进程所在网络验证到 `api.socialdata.tools:443` 的 HTTPS。无 Key 探测收到 `401` 表示线路可达。 [大陆节点探测](https://globalping.io/?measurement=21i24NmicXWicvJVC00021Zuf)
+以上四项也是运行时配置的一组键（管理后台「运行时配置 → X 帖子」），后台覆盖优先于启动值，保存后本实例立即生效、其他实例约 15 秒内更新；未覆盖或 `ADMIN_MODE=off` 时继续读启动配置。`SOCIALDATA_API_KEY` 按只写不读处理：设置接口只返回 `secret/configured/baselineConfigured`，页面不展示原文。后台配置沿用 `ADMIN_MODE=manage`，自动同步按模块开关、凭据和账号状态启用。MongoDB 不可用时 X 模块 API 返回 `503`，调度跳过付费采集。开始采集或新增账号前确认任务锁和业务唯一索引就绪。部署者仍可在环境中提供 Key 作为启动值；大陆部署时，从实际运行进程所在网络验证到 `api.socialdata.tools:443` 的 HTTPS。无 Key 探测收到 `401` 表示线路可达。 [大陆节点探测](https://globalping.io/?measurement=21i24NmicXWicvJVC00021Zuf)
 
 ## 5. API 契约
 

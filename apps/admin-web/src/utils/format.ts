@@ -20,6 +20,11 @@ export function formatFieldValue(
     : text;
 }
 
+/** 密钥字段只展示「已配置 / 未配置」，真实值不会下发到浏览器。 */
+export function formatSecretState(configured: boolean | undefined): string {
+  return configured ? '已配置' : '未配置';
+}
+
 /** 服务端的 ISO 时间转成 `YYYY-MM-DD HH:mm:ss`，解析失败时原样展示。 */
 export function formatDateTime(iso: string): string {
   const date = new Date(iso);

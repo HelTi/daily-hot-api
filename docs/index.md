@@ -51,7 +51,7 @@ features:
     linkText: 部署服务
   - icon: 🛠️
     title: 管理后台
-    details: 登录后在浏览器里调整 12 个运行时配置、查看变更记录，并查看定时任务概览、执行记录与手动触发；需要 MongoDB，默认关闭。
+    details: 登录后在浏览器里按模块标签页调整 16 个运行时配置（含 X 帖子开关与 SocialData Key，密钥只写不读）并独立保存、查看变更记录，并查看定时任务概览、执行记录与手动触发；需要 MongoDB，默认关闭。
     link: /guide/admin-console
     linkText: 打开管理后台
   - icon: 🖥️

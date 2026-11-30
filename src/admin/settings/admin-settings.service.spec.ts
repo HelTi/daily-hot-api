@@ -25,6 +25,10 @@ describe('AdminSettingsService', () => {
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
     AI_MODEL: 'baseline-model',
     AI_MAX_RETRIES: 2,
+    X_POSTS_ENABLED: true,
+    SOCIALDATA_API_KEY: 'baseline-socialdata-key',
+    SOCIALDATA_TIMEOUT_MS: 15000,
+    X_POSTS_DAILY_REQUEST_LIMIT: 600,
   };
 
   const configService = {
@@ -253,5 +257,53 @@ describe('AdminSettingsService', () => {
     ).rejects.toMatchObject({ response: { code: 'unavailable' } });
     expect(repository.insertInitial).not.toHaveBeenCalled();
     expect(repository.replaceWithRevision).not.toHaveBeenCalled();
+  });
+
+  it('保存密钥后只返回「已配置」状态，响应与审计都不包含密钥原文', async () => {
+    repository.insertInitial.mockImplementation(
+      (input: {
+        overrides: Record<string, unknown>;
+        change: Record<string, unknown>;
+      }) =>
+        Promise.resolve({
+          schemaVersion: 1,
+          revision: 1,
+          overrides: input.overrides,
+          changes: [input.change],
+          updatedAt: new Date(),
+        }),
+    );
+
+    const response = await service.commit({
+      baseRevision: 0,
+      set: { SOCIALDATA_API_KEY: '  runtime-socialdata-key  ' },
+    });
+
+    const [input] = repository.insertInitial.mock.calls[0] as [
+      { overrides: Record<string, unknown>; change: Record<string, unknown> },
+    ];
+    // 数据库保存 trim 后的原文，供业务读取。
+    expect(input.overrides).toEqual({
+      SOCIALDATA_API_KEY: 'runtime-socialdata-key',
+    });
+    expect(input.change).toMatchObject({
+      setKeys: ['SOCIALDATA_API_KEY'],
+    });
+    // 响应与审计不出现密钥原文。
+    expect(JSON.stringify(response)).not.toContain('runtime-socialdata-key');
+    expect(input.change).not.toHaveProperty('values');
+    expect(
+      response.fields.find((field) => field.key === 'SOCIALDATA_API_KEY'),
+    ).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      baselineValue: '',
+      effectiveValue: '',
+      source: 'override',
+    });
+    expect(runtimeSettings.get('SOCIALDATA_API_KEY')).toBe(
+      'runtime-socialdata-key',
+    );
   });
 });

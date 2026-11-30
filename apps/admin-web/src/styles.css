@@ -637,3 +637,59 @@ body {
     display: none;
   }
 }
+
+/* 运行时配置：按模块分组的标签页。 */
+.settings-card {
+  overflow: hidden;
+}
+
+.settings-tabs .settings-tabs-header {
+  padding: 0 20px;
+}
+
+.settings-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-group-panel {
+  min-height: 260px;
+}
+
+.settings-group-body {
+  padding: 20px;
+}
+
+.settings-group-description.ant-typography {
+  margin: 0 0 16px;
+}
+
+.settings-field-divider.ant-divider {
+  margin: 16px 0;
+}
+
+.settings-group-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid #eef1f6;
+  background: #fafbfc;
+}
+
+@media (max-width: 600px) {
+  .settings-tabs .settings-tabs-header {
+    padding: 0 12px;
+  }
+
+  .settings-group-body {
+    padding: 16px 12px;
+  }
+
+  .settings-group-footer {
+    padding: 12px;
+  }
+}

@@ -641,6 +641,102 @@ runWithMongo('X 帖子模块 (e2e)', () => {
     if (winner) await scheduled.finishRun(winner, { status: 'success' });
   });
 
+  it('applies X settings overrides without restart and never leaks the API key', async () => {
+    type SettingsField = {
+      key: string;
+      secret?: boolean;
+      configured?: boolean;
+      baselineConfigured?: boolean;
+      source?: string;
+      baselineValue?: unknown;
+      effectiveValue?: unknown;
+    };
+    type SettingsBody = {
+      revision: number;
+      fields: SettingsField[];
+    };
+    const fieldOf = (body: SettingsBody, key: string) =>
+      body.fields.find((field) => field.key === key);
+    const adminSettings = () =>
+      api().get('/api/admin/settings').set('Cookie', cookie).expect(200);
+    const commitSettings = (payload: Record<string, unknown>) =>
+      api()
+        .patch('/api/admin/settings')
+        .set('Cookie', cookie)
+        .set('Origin', origin)
+        .set('X-CSRF-Token', csrfToken)
+        .send(payload)
+        .expect(200);
+
+    const initial = (await adminSettings()).body as SettingsBody;
+    expect(fieldOf(initial, 'SOCIALDATA_API_KEY')).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      source: 'baseline',
+      baselineValue: '',
+      effectiveValue: '',
+    });
+    // 响应里不能出现 .env 中的密钥原文。
+    expect(JSON.stringify(initial)).not.toContain('fixture-socialdata-key');
+
+    const committed = (
+      await commitSettings({
+        baseRevision: initial.revision,
+        set: {
+          X_POSTS_ENABLED: false,
+          SOCIALDATA_API_KEY: 'runtime-socialdata-key',
+          SOCIALDATA_TIMEOUT_MS: 3000,
+          X_POSTS_DAILY_REQUEST_LIMIT: 10,
+        },
+      })
+    ).body as SettingsBody;
+    expect(committed.revision).toBe(initial.revision + 1);
+    expect(JSON.stringify(committed)).not.toContain('runtime-socialdata-key');
+    expect(fieldOf(committed, 'SOCIALDATA_API_KEY')).toMatchObject({
+      secret: true,
+      configured: true,
+      source: 'override',
+      effectiveValue: '',
+    });
+
+    // 关闭开关立即生效，不需要重启进程。
+    await api().get('/x-posts').expect(404);
+    await api().get('/api/x-posts/accounts').expect(404);
+    await api()
+      .get('/api/admin/x-posts/accounts')
+      .set('Cookie', cookie)
+      .expect(404);
+    await api()
+      .get('/api/admin/tasks')
+      .set('Cookie', cookie)
+      .expect(200)
+      .expect(({ body }) => {
+        const tasks = (body as { tasks: { key: string }[] }).tasks;
+        expect(tasks.some((task) => task.key === 'x-posts-sync')).toBe(false);
+      });
+
+    // 恢复继承后回到 .env 的配置，路由立即恢复。
+    const restored = (
+      await commitSettings({
+        baseRevision: committed.revision,
+        reset: [
+          'X_POSTS_ENABLED',
+          'SOCIALDATA_API_KEY',
+          'SOCIALDATA_TIMEOUT_MS',
+          'X_POSTS_DAILY_REQUEST_LIMIT',
+        ],
+      })
+    ).body as SettingsBody;
+    expect(fieldOf(restored, 'SOCIALDATA_API_KEY')).toMatchObject({
+      secret: true,
+      configured: true,
+      source: 'baseline',
+    });
+    expect(JSON.stringify(restored)).not.toContain('fixture-socialdata-key');
+    await api().get('/api/x-posts/accounts').expect(200);
+  });
+
   it('returns 404 for X routes when the module is disabled', async () => {
     config.set('X_POSTS_ENABLED', false);
     try {

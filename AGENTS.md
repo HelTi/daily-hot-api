@@ -419,7 +419,7 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 关键不变量：
 
 - **快照是每次请求的配置来源**。业务代码不要在构造函数里缓存可编辑配置；读取走 `RuntimeSettingsService.get()`（缓存/HTTP）或 `requireSnapshot()`（请求入口，未就绪返回 503）。Cron 回调在 `isReady()` 为 false 时跳过本轮。
-- 可编辑键只有 `settings.registry.ts` 里的 12 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`AI_MAX_RETRIES`。供应商密钥、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
+- 可编辑键只有 `settings.registry.ts` 里的 16 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`AI_MAX_RETRIES`、`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`。其中 `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，且**只写不读**：设置接口只返回 `secret` / `configured` / `baselineConfigured`，真实值不下发浏览器；MongoDB 覆盖项保留原文供业务读取。其余供应商密钥、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
 - 覆盖集按「键是否存在」判断：`false`、`0`、`[]`、与启动值相同的显式值都算覆盖；`reset` 才删除键。覆盖集没变化时不写库也不递增版本；恢复最后一个键仍保留文档并递增版本。
 - 版本语义：文档缺失 = 版本 0；首次修改 `insertOne` 写版本 1；之后 `findOneAndUpdate({revision: baseRevision})` 原子替换并 `$push` 审计（`$slice: -100`）；版本不匹配一律 `409` + `currentRevision`。
 - 配置读取失败**不清空**已有快照（断连时业务继续用最后一份）；首次成功前依赖快照的请求 503。文档 `schemaVersion` 不兼容时设置接口 503 且禁止写入。
@@ -506,6 +506,7 @@ Avoid adding another `ScheduleModule.forRoot()` unless necessary. If refactoring
 ## X Posts Module
 
 - Design and API contract are in `docs/development/x-posts-design.md`. `X_POSTS_ENABLED` defaults to false. Admin account management uses `ADMIN_MODE=manage`.
+- `X_POSTS_ENABLED` / `SOCIALDATA_API_KEY` / `SOCIALDATA_TIMEOUT_MS` / `X_POSTS_DAILY_REQUEST_LIMIT` 可被运行时配置覆盖：`XPostsConfigService` 通过 `RuntimeSettingsService.getCurrentOverrides()` 判断覆盖、未覆盖时回退启动配置（`ADMIN_MODE=off` 或快照未就绪也不影响 X 帖子模块启动）。扫描 Cron 常驻注册，`runScheduled()` 每轮读一次配置，因此后台开关/密钥保存后无需重启；`getStatus().enabled` 同时要求已注册、模块开启且密钥非空。
 - Visitors use `/x-posts` or `GET /api/x-posts/accounts/:username/posts` to read stored posts from public watch accounts. Admin preview and synchronization use the SocialData Bearer key and share a MongoDB request quota.
 - Bind accounts to the X user ID and verify authors before storage. Persist the page checkpoint after idempotent post writes. Advance `lastSeenTweetId` only after completing the incremental search. Cron and manual runs share the `x-posts-sync` task lock with a 5-minute stale threshold.
 - The X e2e suite uses a fixture SocialData client and an isolated database. Run it with `X_POSTS_TEST_MONGO_URI` pointing to a test MongoDB instance.

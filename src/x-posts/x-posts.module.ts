@@ -1,6 +1,7 @@
 import { HttpModule } from '@nestjs/axios';
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../database/database.module';
+import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { TaskRunsModule } from '../task-runs/task-runs.module';
 import { SocialDataClient } from './socialdata.client';
 import { XPostsEnabledGuard } from './x-posts-enabled.guard';
@@ -10,7 +11,7 @@ import { XPostsScheduler } from './x-posts.scheduler';
 import { XPostsService } from './x-posts.service';
 
 @Module({
-  imports: [DatabaseModule, TaskRunsModule, HttpModule],
+  imports: [DatabaseModule, RuntimeSettingsModule, TaskRunsModule, HttpModule],
   controllers: [XPostsController],
   providers: [
     XPostsConfigService,

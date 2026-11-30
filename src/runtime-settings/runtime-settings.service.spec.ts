@@ -25,6 +25,10 @@ describe('RuntimeSettingsService', () => {
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
     AI_MODEL: 'baseline-model',
     AI_MAX_RETRIES: 2,
+    X_POSTS_ENABLED: true,
+    SOCIALDATA_API_KEY: 'baseline-socialdata-key',
+    SOCIALDATA_TIMEOUT_MS: 15000,
+    X_POSTS_DAILY_REQUEST_LIMIT: 600,
   };
 
   type AdminMode = 'off' | 'read' | 'manage';

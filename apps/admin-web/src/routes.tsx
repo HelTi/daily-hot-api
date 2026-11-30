@@ -30,7 +30,7 @@ import { useLeaveGuard } from './hooks/useLeaveGuard';
 import { useSession } from './hooks/useSession';
 import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { SettingsPage } from './pages/settings/SettingsPage';
 import { TasksPage } from './pages/TasksPage';
 import {
   accountIdFromPath,

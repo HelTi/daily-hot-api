@@ -72,7 +72,8 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
-    if (!this.config.enabled || !this.config.apiKey) return;
+    // 开关与凭据都可能在运行时被后台覆盖，所以扫描必须常驻注册；
+    // `runScheduled()` 每轮读一次最新配置，关闭或未配置密钥时直接跳过。
     const job = new CronJob(
       CRON,
       () => void this.runScheduled(),
@@ -92,7 +93,11 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
   }
 
   getStatus() {
-    const enabled = this.registry.doesExist('cron', X_POSTS_TASK_KEY);
+    const registered = this.registry.doesExist('cron', X_POSTS_TASK_KEY);
+    // 扫描任务常驻注册，真正的「是否在采集」由运行时开关与密钥决定；
+    // 这样后台打开模块/配置密钥后不需要重启进程。
+    const enabled =
+      registered && this.config.enabled && Boolean(this.config.apiKey);
     return {
       enabled,
       cronExpression: CRON,

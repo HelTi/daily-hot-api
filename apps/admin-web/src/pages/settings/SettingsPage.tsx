@@ -1,30 +1,28 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   App as AntdApp,
+  Badge,
   Button,
   Card,
-  Divider,
   Flex,
   Skeleton,
   Space,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
-import { ReloadOutlined, SaveOutlined } from '@ant-design/icons';
+import { ReloadOutlined } from '@ant-design/icons';
 import type {
   AdminSettingField,
   AdminSettingGroup,
   AdminSettingGroupView,
 } from '@contracts';
-import { ErrorState } from '../components/Feedback';
-import {
-  SettingField,
-  type ConflictComparison,
-} from '../components/SettingField';
-import { useLeaveGuard } from '../hooks/useLeaveGuard';
-import { formatDraftValue, useSettingsDraft } from '../hooks/useSettingsDraft';
-import { formatFieldValue } from '../utils/format';
+import { ErrorState } from '../../components/Feedback';
+import { useLeaveGuard } from '../../hooks/useLeaveGuard';
+import { useSettingsDraft } from '../../hooks/useSettingsDraft';
+import { navigate, routeQuery, useRouteLocation } from '../../router';
+import { SettingsGroupPanel } from './SettingsGroupPanel';
 
 /** 服务端没给 groups 时的兜底：按 groupLabel 首次出现顺序切分字段。 */
 function fallbackGroups(fields: AdminSettingField[]): AdminSettingGroupView[] {
@@ -44,10 +42,22 @@ function fallbackGroups(fields: AdminSettingField[]): AdminSettingGroupView[] {
   return [...byGroup.values()];
 }
 
+/**
+ * 运行时配置页。
+ *
+ * 交互约定：
+ * - 按 `SETTING_GROUPS` 分标签页展示，每页独立「保存本页修改」，只提交本页
+ *   字段；切换标签页不会丢弃其他页的草稿（标签页徽标提示未保存数量）。
+ * - 保存必须显式提交当前页，避免管理员改了一个模块却顺手提交其他模块的
+ *   半成品草稿；版本冲突以整份配置 revision 为准，冲突后自动拉取最新值。
+ * - 页面级「重新加载」会丢弃全部草稿，有草稿时先二次确认。
+ */
 export function SettingsPage() {
   const draft = useSettingsDraft();
   const { setGuard } = useLeaveGuard();
-  const { message } = AntdApp.useApp();
+  const { message, modal } = AntdApp.useApp();
+  const location = useRouteLocation();
+  const [savingGroup, setSavingGroup] = useState<string | null>(null);
 
   // guard 只注册一次，用 ref 读取最新草稿状态，避免每次编辑都重新登记。
   const dirtyCountRef = useRef(draft.dirtyCount);
@@ -87,13 +97,67 @@ export function SettingsPage() {
     if (!draft.saveError) lastErrorRef.current = null;
   }, [draft.saveError, message]);
 
+  const groups = useMemo(() => {
+    if (!draft.server) return [];
+    return draft.server.groups.length > 0
+      ? draft.server.groups
+      : fallbackGroups(draft.server.fields);
+  }, [draft.server]);
+
   const dirtyKeySet = useMemo(
     () => new Set(draft.dirtyKeys),
     [draft.dirtyKeys],
   );
 
+  const dirtyGroups = useMemo(
+    () =>
+      groups.filter((group) =>
+        group.fields.some((field) => dirtyKeySet.has(field.key)),
+      ),
+    [groups, dirtyKeySet],
+  );
+
+  // 当前标签页记在 hash 查询串里，刷新或从其他页面返回时保持原来的分组。
+  const tabParam = routeQuery(location).get('tab');
+  const defaultGroup = groups[0]?.group;
+  const activeGroup = groups.some((group) => group.group === tabParam)
+    ? (tabParam as string)
+    : defaultGroup;
+
+  const handleTabChange = (key: string) => {
+    const params = routeQuery(location);
+    if (key === defaultGroup) params.delete('tab');
+    else params.set('tab', key);
+    const base = location.split('?', 1)[0] || '/settings';
+    const query = params.toString();
+    navigate(query ? `${base}?${query}` : base);
+  };
+
   const handleReload = () => {
-    draft.load();
+    if (draft.dirtyCount === 0) {
+      draft.load();
+      return;
+    }
+    modal.confirm({
+      title: '重新加载配置',
+      content: `将丢弃全部 ${draft.dirtyCount} 项未保存修改，并从服务器重新读取配置。确定继续吗？`,
+      okText: '丢弃并重新加载',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: () => draft.load(),
+    });
+  };
+
+  const handleSaveGroup = async (group: AdminSettingGroupView) => {
+    setSavingGroup(group.group);
+    try {
+      await draft.save({
+        keys: group.fields.map((field) => field.key),
+        label: group.label,
+      });
+    } finally {
+      setSavingGroup(null);
+    }
   };
 
   if (draft.status === 'loading') {
@@ -117,7 +181,7 @@ export function SettingsPage() {
       />
     );
   }
-  if (!draft.server) {
+  if (!draft.server || groups.length === 0) {
     return (
       <ErrorState
         title="没有配置数据"
@@ -128,10 +192,6 @@ export function SettingsPage() {
   }
 
   const server = draft.server;
-  const groups =
-    server.groups.length > 0 ? server.groups : fallbackGroups(server.fields);
-  const setCount = Object.keys(draft.changes.set).length;
-  const resetCount = draft.changes.reset.length;
   const disabled = draft.saving || (draft.conflict?.refreshing ?? false);
 
   return (
@@ -144,52 +204,27 @@ export function SettingsPage() {
             </Typography.Title>
             <Tag color="blue">当前版本 v{server.revision}</Tag>
             {draft.dirtyCount > 0 && (
-              <Tag color="gold">未保存 {draft.dirtyCount} 项</Tag>
+              <Tag
+                color="gold"
+                title={`未保存分组：${dirtyGroups
+                  .map((group) => group.label)
+                  .join('、')}`}
+              >
+                未保存 {draft.dirtyCount} 项 · {dirtyGroups.length} 个分组
+              </Tag>
             )}
           </Space>
           <Typography.Paragraph
             type="secondary"
             style={{ margin: '8px 0 0', maxWidth: 780 }}
           >
-            共 {server.fields.length} 个可在线修改的字段。保存只写入后台覆盖项，
-            各进程按「生效时机」读取新值；覆盖项与启动值分别记录，恢复继承即删除覆盖。
+            {`共 ${server.fields.length} 个可在线修改的字段，按模块分为 ${groups.length} 个标签页。每个标签页独立保存，只提交本页的修改；切换标签页不会丢弃其他页面的草稿。保存只写入后台覆盖项，各进程按「生效时机」读取新值。`}
           </Typography.Paragraph>
         </div>
-        <Space wrap>
-          <Button
-            onClick={handleReload}
-            disabled={draft.saving || draft.dirtyCount === 0}
-          >
-            放弃修改
-          </Button>
-          <Button
-            type="primary"
-            icon={<SaveOutlined />}
-            loading={draft.saving}
-            disabled={!draft.canSave}
-            onClick={() => void draft.save()}
-          >
-            保存修改{draft.dirtyCount > 0 ? `（${draft.dirtyCount}）` : ''}
-          </Button>
-        </Space>
+        <Button icon={<ReloadOutlined />} onClick={handleReload}>
+          重新加载
+        </Button>
       </Flex>
-
-      {draft.dirtyCount > 0 && (
-        <Alert
-          type="info"
-          showIcon
-          message={`未保存修改 ${draft.dirtyCount} 项：提交设置 ${setCount} 项、恢复继承 ${resetCount} 项。`}
-        />
-      )}
-
-      {draft.validationErrorCount > 0 && (
-        <Alert
-          type="warning"
-          showIcon
-          message="部分输入未通过本地校验"
-          description="请先修正标红的字段，校验通过后才能保存。"
-        />
-      )}
 
       {draft.conflict && (
         <Alert
@@ -247,49 +282,61 @@ export function SettingsPage() {
         />
       )}
 
-      {groups.map((group) => (
-        <Card
-          key={group.group}
-          title={group.label}
-          extra={<Tag>{group.fields.length} 项</Tag>}
-        >
-          {group.fields.map((field, index) => {
-            const entry = draft.entries[field.key];
-            if (!entry) return null;
-            const dirty = dirtyKeySet.has(field.key);
-            const conflict: ConflictComparison | null =
-              dirty && draft.conflict
-                ? {
-                    serverValue: `${formatFieldValue(
-                      field,
-                      field.effectiveValue,
-                    )}（${
-                      field.source === 'override' ? '后台覆盖' : '继承启动配置'
-                    }）`,
-                    draftValue: formatDraftValue(field, entry),
-                  }
-                : null;
-            return (
-              <div key={field.key}>
-                {index > 0 && <Divider style={{ margin: '12px 0' }} />}
-                <SettingField
-                  field={field}
-                  entry={entry}
-                  dirty={dirty}
+      <Card className="settings-card" styles={{ body: { padding: 0 } }}>
+        <Tabs
+          activeKey={activeGroup ?? defaultGroup}
+          onChange={handleTabChange}
+          className="settings-tabs"
+          classNames={{ header: 'settings-tabs-header' }}
+          styles={{ header: { margin: 0 } }}
+          items={groups.map((group) => {
+            const groupDirty = group.fields.filter((field) =>
+              dirtyKeySet.has(field.key),
+            ).length;
+            const groupErrors = group.fields.filter(
+              (field) => draft.validationErrors[field.key],
+            ).length;
+            return {
+              key: group.group,
+              label: (
+                <span className="settings-tab-label">
+                  <span>{group.label}</span>
+                  {groupDirty > 0 && (
+                    <Badge
+                      count={groupDirty}
+                      size="small"
+                      color={groupErrors > 0 ? '#ff4d4f' : '#faad14'}
+                      title={`${group.label}：${groupDirty} 项未保存${
+                        groupErrors > 0
+                          ? `，${groupErrors} 项输入未通过校验`
+                          : ''
+                      }`}
+                    />
+                  )}
+                </span>
+              ),
+              children: (
+                <SettingsGroupPanel
+                  group={group}
+                  entries={draft.entries}
+                  dirtyKeys={dirtyKeySet}
+                  validationErrors={draft.validationErrors}
+                  fieldErrors={draft.fieldErrors}
+                  conflict={draft.conflict}
                   disabled={disabled}
-                  error={
-                    draft.fieldErrors[field.key] ??
-                    draft.validationErrors[field.key]
+                  saving={savingGroup === group.group}
+                  onSave={() => void handleSaveGroup(group)}
+                  onDiscard={() =>
+                    draft.discard(group.fields.map((field) => field.key))
                   }
-                  conflict={conflict}
-                  onModeChange={(mode) => draft.setMode(field, mode)}
-                  onValueChange={(raw) => draft.setRaw(field, raw)}
+                  onModeChange={draft.setMode}
+                  onValueChange={draft.setRaw}
                 />
-              </div>
-            );
+              ),
+            };
           })}
-        </Card>
-      ))}
+        />
+      </Card>
     </Flex>
   );
 }

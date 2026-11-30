@@ -1,8 +1,10 @@
 import { ConfigService } from '@nestjs/config';
 import {
   EditableSettings,
+  SETTING_GROUPS,
   SettingOptionsContext,
   buildSettingFields,
+  buildSettingGroupView,
   categorySettingOptions,
   mergeSettings,
   overridesEqual,
@@ -30,6 +32,10 @@ describe('settings.registry', () => {
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
     AI_MODEL: 'deepseek-v4-flash',
     AI_MAX_RETRIES: 2,
+    X_POSTS_ENABLED: true,
+    SOCIALDATA_API_KEY: 'baseline-socialdata-key',
+    SOCIALDATA_TIMEOUT_MS: 15000,
+    X_POSTS_DAILY_REQUEST_LIMIT: 600,
   };
 
   const getOrThrow = jest.fn((key: string) => {
@@ -295,6 +301,10 @@ describe('settings.registry', () => {
       NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
       AI_MODEL: 'deepseek-v4-flash',
       AI_MAX_RETRIES: 2,
+      X_POSTS_ENABLED: true,
+      SOCIALDATA_API_KEY: 'baseline-socialdata-key',
+      SOCIALDATA_TIMEOUT_MS: 15000,
+      X_POSTS_DAILY_REQUEST_LIMIT: 600,
     });
   });
 
@@ -350,5 +360,94 @@ describe('settings.registry', () => {
       baselineValue: 3600,
       effectiveValue: 3600,
     });
+  });
+
+  it('buildSettingGroupView 按注册表顺序分组并带上分组说明', () => {
+    const fields = buildSettingFields({ baseline, overrides: {}, context });
+    const groups = buildSettingGroupView(fields);
+
+    expect(groups.map((group) => group.group)).toEqual(
+      SETTING_GROUPS.map((group) => group.group),
+    );
+    expect(groups.map((group) => group.label)).toEqual(
+      SETTING_GROUPS.map((group) => group.label),
+    );
+    expect(groups.every((group) => (group.description ?? '').length > 0)).toBe(
+      true,
+    );
+    expect(groups.flatMap((group) => group.fields)).toHaveLength(fields.length);
+    expect(
+      groups
+        .find((group) => group.group === 'model')
+        ?.fields.map((field) => field.key),
+    ).toEqual(['AI_MODEL', 'AI_MAX_RETRIES']);
+    expect(
+      groups
+        .find((group) => group.group === 'x-posts')
+        ?.fields.map((field) => field.key),
+    ).toEqual([
+      'X_POSTS_ENABLED',
+      'SOCIALDATA_API_KEY',
+      'SOCIALDATA_TIMEOUT_MS',
+      'X_POSTS_DAILY_REQUEST_LIMIT',
+    ]);
+  });
+
+  it('密钥字段只下发「是否已配置」，真实值不出现在响应里', () => {
+    const baselineField = fieldOf({}, 'SOCIALDATA_API_KEY');
+    expect(baselineField).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      baselineValue: '',
+      effectiveValue: '',
+      source: 'baseline',
+    });
+    expect(JSON.stringify(baselineField)).not.toContain(
+      'baseline-socialdata-key',
+    );
+
+    const overridden = fieldOf(
+      { SOCIALDATA_API_KEY: 'override-socialdata-key' },
+      'SOCIALDATA_API_KEY',
+    );
+    expect(overridden).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      source: 'override',
+      baselineValue: '',
+      effectiveValue: '',
+    });
+    expect(JSON.stringify(overridden)).not.toContain('override-socialdata-key');
+
+    const empty = buildSettingFields({
+      baseline: { ...baseline, SOCIALDATA_API_KEY: '' },
+      overrides: {},
+      context,
+    }).find((field) => field.key === 'SOCIALDATA_API_KEY');
+    expect(empty).toMatchObject({
+      secret: true,
+      configured: false,
+      baselineConfigured: false,
+    });
+  });
+
+  it('validateSettingValue 对密钥 trim 后保存，拒绝空值、纯空白与超长值', () => {
+    expect(
+      validateSettingValue('SOCIALDATA_API_KEY', '  key-value  ', context),
+    ).toEqual({ ok: true, value: 'key-value' });
+    expect(
+      validateSettingValue('SOCIALDATA_API_KEY', '   ', context),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateSettingValue('SOCIALDATA_API_KEY', '', context),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateSettingValue('SOCIALDATA_API_KEY', 'x'.repeat(513), context),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateSettingValue('SOCIALDATA_API_KEY', 42, context),
+    ).toMatchObject({ ok: false });
   });
 });

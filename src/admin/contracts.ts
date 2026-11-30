@@ -20,8 +20,9 @@ export type {
 /** 管理模式。与 `ADMIN_MODE` 的取值一一对应。 */
 export type AdminMode = 'off' | 'read' | 'manage';
 
-/** 设置分组，决定后台页面的分栏。 */
-export type AdminSettingGroup = 'hot' | 'daily-brief' | 'news-brief' | 'model';
+/** 设置分组，决定设置页的标签页。 */
+export type AdminSettingGroup =
+  'hot' | 'daily-brief' | 'news-brief' | 'model' | 'x-posts';
 
 /** 设置控件类型。 */
 export type AdminSettingType = 'integer' | 'boolean' | 'string' | 'list';
@@ -65,12 +66,23 @@ export interface AdminSettingField {
   /** 生效时机说明。 */
   appliesOn: string;
   description?: string;
+  /**
+   * 密钥类字段：`baselineValue` / `effectiveValue` 已被脱敏成空串，
+   * 真实值永远不返回浏览器，界面只展示是否已配置。
+   */
+  secret?: boolean;
+  /** 密钥字段当前生效值是否非空（已配置）。仅 `secret` 字段提供。 */
+  configured?: boolean;
+  /** 密钥字段的启动配置是否非空（已配置）。仅 `secret` 字段提供。 */
+  baselineConfigured?: boolean;
 }
 
-/** 分组元数据，决定后台页面分栏的标题与顺序。 */
+/** 分组元数据，决定后台页面分栏的标题、顺序与引导文案。 */
 export interface AdminSettingGroupInfo {
   group: AdminSettingGroup;
   label: string;
+  /** 分组说明：设置页在分组内容上方展示，帮助管理员理解这一组配置的作用。 */
+  description?: string;
 }
 
 /** 分组视图：把字段按分组切好，前端无需重复实现分组逻辑。 */
