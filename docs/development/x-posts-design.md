@@ -18,7 +18,7 @@
 
 输入按大小写不敏感的用户名匹配。主页链接只提取 `x.com` 或 `twitter.com` 单段路径中的用户名。统一验证用户名为 1–15 位 ASCII 字母、数字或下划线，账号实际显示名和用户名以供应商返回为准。
 
-最近帖子包括原创与引用帖。采集过滤回复和纯转推，保留正文、引用链接、图片或视频预览，以及跳转原帖的入口。按发布时间倒序展示，纯图片帖也能显示。媒体加载失败时保留正文和原帖链接。
+最近帖子包括原创与引用帖。采集过滤回复和纯转推，保留正文、图片或视频预览、跳转原帖的入口，并在抓取时把被引用帖的作者、正文和媒体预览一并存档。后台在引用帖下方直接展示引用内容；供应商没有返回被引用帖详情时回退为引用链接。按发布时间倒序展示，纯图片帖也能显示。媒体加载失败时保留正文和原帖链接。
 
 ## 2. 模块与数据
 
@@ -47,7 +47,7 @@
 | 集合                | 主要字段                                                                                                                                                                                                                                                                                                                                                         | 索引                                                                                                                 |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `x_post_accounts`   | `_id` 为稳定的 X 用户 ID 字符串。存 `username`、`usernameKey`、`displayName`、`avatarUrl`、`enabled`、`visible`、`intervalMinutes`、`availability`、`revision`、修改时间与操作者。同步状态保存 `nextSyncAt`、`lastAttemptAt`、`lastSuccessAt`、`lastProfileCheckedAt`、`lastSeenTweetId`、`pendingScan`、`activeRunId`、`consecutiveFailures` 与 `lastErrorCode` | `_id` 唯一。对 `visible=true` 建立 `usernameKey` 唯一部分索引。按 `enabled + availability + nextSyncAt` 查询到期账号 |
-| `x_posts`           | `_id` 为推文 ID 字符串。存 `xUserId`、`publishedAt`、`fetchedAt`、`text`、`type`、`url`、`quoteUrl`、`media`                                                                                                                                                                                                                                                     | `_id` 唯一。按 `{ xUserId: 1, publishedAt: -1, _id: -1 }` 分页和查找旧帖                                             |
+| `x_posts`           | `_id` 为推文 ID 字符串。存 `xUserId`、`publishedAt`、`fetchedAt`、`text`、`type`、`url`、`quoteUrl`、`quote`、`media`。`quote` 为被抓取时的被引用帖快照，含 `tweetId`、`url`、`author`、`text`、`media` | `_id` 唯一。按 `{ xUserId: 1, publishedAt: -1, _id: -1 }` 分页和查找旧帖                                             |
 | `x_post_usage_days` | `_id` 为上海时区日期。存已预占的请求次数、上游实际返回的推文数、成功资料查询数、空搜索次数及供应商冷却时间                                                                                                                                                                                                                                                       | `_id` 唯一。按 `expiresAt` 建立 TTL，保留最近 30 天                                                                  |
 
 帖子的时间存 UTC，接口返回 ISO 8601。帖子按 ID 幂等写入，已保存的内容为抓取时的快照。每个账号保留最新 200 条，按发布时间和 ID 确定顺序。清理在同步后分批进行，临时失败可在下次同步继续。
@@ -58,7 +58,7 @@
 
 新增账号时调用 `GET /twitter/user/{username}`，确认返回的 `screen_name` 与输入匹配，再绑定 `id_str`。试查先解析资料，再调用一页搜索，共最多两次供应商调用。试查结果只用于后台当前展示，加入监控时服务端自行校验账号并安排首次同步。重复添加同一 ID 返回 `409 x_account_exists`，后台引导管理员修改已有配置。 [SocialData 用户资料接口](https://docs.socialdata.tools/reference/get-user-profile/)
 
-日常抓取调用 `GET /twitter/search`，设置 `type=Latest`。查询由服务端从校验后的用户名构造，形式为 `from:OpenAI -filter:replies since_id:<已确认的推文 ID>`。响应有下一页时，用返回的 `next_cursor` 填充同一查询的 `cursor` 参数。入库前核对 `tweet.user.id_str` 与账号绑定 ID，优先取 `full_text`，对纯转推再做一次过滤。推文和账号 ID 全程使用字符串，比较推文 ID 用 `BigInt`。 [SocialData 搜索接口](https://docs.socialdata.tools/reference/get-search-results/)
+日常抓取调用 `GET /twitter/search`，设置 `type=Latest`。查询由服务端从校验后的用户名构造，形式为 `from:OpenAI -filter:replies since_id:<已确认的推文 ID>`。响应有下一页时，用返回的 `next_cursor` 填充同一查询的 `cursor` 参数。入库前核对 `tweet.user.id_str` 与账号绑定 ID，优先取 `full_text`，对纯转推再做一次过滤。推文和账号 ID 全程使用字符串，比较推文 ID 用 `BigInt`。引用帖的 `quoted_status` 是嵌套的完整推文对象，按与主帖相同的规则提取正文、作者资料和媒体预览后作为快照写入；`quoted_status` 缺失时只保存 `quoted_status_id_str` 形式的引用链接。 [SocialData 搜索接口](https://docs.socialdata.tools/reference/get-search-results/)
 
 账号资料超过 24 小时未验证时，在下一次同步开始前按用户 ID 校验。确认改名时更新用户名和主页链接，保留最后确认的水位，按新用户名重建分页查询。发现返回作者不符、账号转为受保护、找不到账号或用户名发生公开冲突时，将 `availability` 从 `public` 设为 `review_required`，暂停抓取并从访客页隐去。后台可按同一 X 用户 ID 重新校验，恢复后按原设置继续。搜索返回空列表时按正常空结果处理。响应缺少有效 `tweets` 数组时按供应商错误处理。
 
@@ -126,6 +126,7 @@ SocialData 搜索每返回一条推文收 0.0002 美元，重复或被过滤的�
       "publishedAt": "2026-11-30T00:50:00.000Z",
       "url": "https://x.com/example/status/2127203455595446272",
       "quoteUrl": null,
+      "quote": null,
       "media": []
     }
   ],
@@ -133,7 +134,7 @@ SocialData 搜索每返回一条推文收 0.0002 美元，重复或被过滤的�
 }
 ```
 
-`sync.status` 优先判断暂停并返回 `paused`，再按最近错误或距上次成功超过两倍间隔返回 `delayed`。其余账号按是否已有成功时间返回 `ready` 或 `pending`。帖子类型为 `original` 或 `quote`，`media` 每项包含 `kind` 和 HTTPS `previewUrl`。公开响应只投影前端展示所需字段。
+`sync.status` 优先判断暂停并返回 `paused`，再按最近错误或距上次成功超过两倍间隔返回 `delayed`。其余账号按是否已有成功时间返回 `ready` 或 `pending`。帖子类型为 `original` 或 `quote`，`media` 每项包含 `kind` 和 HTTPS `previewUrl`。引用帖的 `quote` 为抓取时存档的被引用帖快照，包含 `tweetId`、`url`、`author`（`username`、`displayName`、`avatarUrl`，供应商未返回作者时为 null）、`text` 与 `media`。功能上线前存档的引用帖，以及被引用帖已删除或供应商只返回 ID 的引用帖，`quote` 为 `null`，此时只能通过 `quoteUrl` 跳转。公开响应只投影前端展示所需字段。
 
 ### 管理后台
 

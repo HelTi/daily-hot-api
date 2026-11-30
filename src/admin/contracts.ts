@@ -10,7 +10,12 @@ import type {
   XPostItem,
   XPostsSyncStatus,
 } from '../x-posts/x-posts.types';
-export type { XPostItem, XPostsPage } from '../x-posts/x-posts.types';
+export type {
+  XPostItem,
+  XPostQuote,
+  XPostQuoteAuthor,
+  XPostsPage,
+} from '../x-posts/x-posts.types';
 
 /** 管理模式。与 `ADMIN_MODE` 的取值一一对应。 */
 export type AdminMode = 'off' | 'read' | 'manage';

@@ -26,7 +26,7 @@ import type {
 } from '@contracts';
 import { Link, routeQuery } from '../../router';
 import { formatDateTime } from '../../utils/format';
-import { AccountIdentity, actionError } from './AccountDisplay';
+import { AccountAvatar, AccountIdentity, actionError } from './AccountDisplay';
 import { accountPath, updateQuery } from './navigation';
 import { useRequest } from './useRequest';
 
@@ -90,6 +90,65 @@ function PostMedia({ media }: { media: XPostItem['media'] }) {
   );
 }
 
+/** 正文与引用正文共用的折叠展示：超过 6 行或 360 字时默认收起。 */
+function CollapsibleText({
+  text,
+  className,
+}: {
+  text: string;
+  className: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (!text) return null;
+  const preview = Array.from(text.split('\n', 6).join('\n'))
+    .slice(0, 360)
+    .join('');
+  const long = preview.length < text.length;
+  return (
+    <>
+      <p className={`${className}${long && !expanded ? ' is-collapsed' : ''}`}>
+        {long && !expanded ? preview.trimEnd() + '…' : text}
+      </p>
+      {long && (
+        <Button
+          type="link"
+          size="small"
+          className="x-expand-post"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? '收起全文' : '展开全文'}
+        </Button>
+      )}
+    </>
+  );
+}
+
+/** 引用帖内容快照；老帖子只有引用链接时由调用方展示回退提示。 */
+function QuotePost({ quote }: { quote: NonNullable<XPostItem['quote']> }) {
+  return (
+    <div className="x-quote-card">
+      {quote.author && (
+        <Flex align="center" gap={8} wrap className="x-quote-author">
+          <AccountAvatar account={quote.author} size={20} />
+          <strong>{quote.author.displayName}</strong>
+          <span>@{quote.author.username}</span>
+        </Flex>
+      )}
+      <CollapsibleText text={quote.text} className="x-quote-text" />
+      {quote.media.length > 0 && <PostMedia media={quote.media} />}
+      <a
+        className="x-quote-link"
+        href={quote.url}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        查看被引用帖 <ExportOutlined aria-hidden />
+      </a>
+    </div>
+  );
+}
+
 function TimelineItem({
   post,
   origin,
@@ -97,11 +156,6 @@ function TimelineItem({
   post: TimelinePost;
   origin?: string;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const preview = Array.from(post.text.split('\n', 6).join('\n'))
-    .slice(0, 360)
-    .join('');
-  const long = preview.length < post.text.length;
   return (
     <article className="x-timeline-item">
       <Flex justify="space-between" align="center" gap={8} wrap>
@@ -122,32 +176,29 @@ function TimelineItem({
           </time>
         </Flex>
       </Flex>
-      {post.text && (
-        <p className={`x-post-text${long && !expanded ? ' is-collapsed' : ''}`}>
-          {long && !expanded ? preview.trimEnd() + '…' : post.text}
-        </p>
-      )}
-      {long && (
-        <Button
-          type="link"
-          size="small"
-          className="x-expand-post"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? '收起全文' : '展开全文'}
-        </Button>
-      )}
+      <CollapsibleText text={post.text} className="x-post-text" />
       {post.media.length > 0 && <PostMedia media={post.media} />}
+      {post.quote ? (
+        <QuotePost quote={post.quote} />
+      ) : (
+        post.quoteUrl && (
+          <div className="x-quote-card is-legacy">
+            <Typography.Text type="secondary">引用内容未存档</Typography.Text>
+            <a
+              className="x-quote-link"
+              href={post.quoteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              查看被引用帖 <ExportOutlined aria-hidden />
+            </a>
+          </div>
+        )
+      )}
       <Flex align="center" gap={12} wrap className="x-post-actions">
         <a href={post.url} target="_blank" rel="noopener noreferrer">
           查看原帖 <ExportOutlined aria-hidden />
         </a>
-        {post.quoteUrl && (
-          <a href={post.quoteUrl} target="_blank" rel="noopener noreferrer">
-            查看被引用帖 <ExportOutlined aria-hidden />
-          </a>
-        )}
         <Typography.Text
           copyable={{
             text: post.url,

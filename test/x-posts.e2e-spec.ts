@@ -263,6 +263,27 @@ runWithMongo('X 帖子模块 (e2e)', () => {
           tweet(10, {
             is_quote_status: true,
             quoted_status_id_str: tweetId(3),
+            quoted_status: {
+              id_str: tweetId(3),
+              tweet_created_at: '2026-11-29T12:00:00.000Z',
+              full_text: 'quoted <script>fixture</script>',
+              user: {
+                id_str: '99',
+                screen_name: 'quotedfixture',
+                name: '被引用账号',
+                profile_image_url_https:
+                  'https://pbs.twimg.com/profile_images/fixture_normal.jpg',
+              },
+              entities: {
+                media: [
+                  {
+                    type: 'photo',
+                    media_url_https:
+                      'https://pbs.twimg.com/media/quoted-fixture.jpg',
+                  },
+                ],
+              },
+            },
           }),
           tweet(9),
         ],
@@ -310,7 +331,30 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       .get('/api/x-posts/accounts/openai/posts?limit=1')
       .expect(200);
     expect(first.body).toMatchObject({
-      items: [{ tweetId: tweetId(10), type: 'quote' }],
+      items: [
+        {
+          tweetId: tweetId(10),
+          type: 'quote',
+          quoteUrl: 'https://x.com/quotedfixture/status/' + tweetId(3),
+          quote: {
+            tweetId: tweetId(3),
+            url: 'https://x.com/quotedfixture/status/' + tweetId(3),
+            author: {
+              username: 'quotedfixture',
+              displayName: '被引用账号',
+              avatarUrl:
+                'https://pbs.twimg.com/profile_images/fixture_normal.jpg',
+            },
+            text: 'quoted <script>fixture</script>',
+            media: [
+              {
+                kind: 'image',
+                previewUrl: 'https://pbs.twimg.com/media/quoted-fixture.jpg',
+              },
+            ],
+          },
+        },
+      ],
     });
     const firstPage = first.body as { nextCursor: string };
     await api()
@@ -467,6 +511,20 @@ runWithMongo('X 帖子模块 (e2e)', () => {
           type: index === 2 ? 'original' : 'quote',
           url: 'https://x.com/fixture' + xUserId + '/status/' + id,
           quoteUrl: null,
+          quote:
+            index === 0
+              ? {
+                  tweetId: tweetId(200),
+                  url: 'https://x.com/archived/status/' + tweetId(200),
+                  author: {
+                    username: 'archived',
+                    displayName: '存档账号',
+                    avatarUrl: null,
+                  },
+                  text: 'archived quote',
+                  media: [],
+                }
+              : null,
           media: index === 3 ? [] : [photo],
         };
       }),
@@ -505,7 +563,7 @@ runWithMongo('X 帖子模块 (e2e)', () => {
     const filters = { limit: 1, type: 'quote', media: 'with', q: 'fixture+' };
     const first = await adminRead('/posts').query(filters).expect(200);
     expect(first.body).toMatchObject({
-      items: [{ tweetId: tweetId(101), author: { id: '78' } }],
+      items: [{ tweetId: tweetId(101), author: { id: '78' }, quote: null }],
       nextCursor: expect.any(String),
     });
     const { nextCursor } = first.body as { nextCursor: string };
@@ -514,7 +572,19 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       .expect(200)
       .expect(({ body }) =>
         expect(body).toMatchObject({
-          items: [{ tweetId: tweetId(100), author: { id: '77' } }],
+          items: [
+            {
+              tweetId: tweetId(100),
+              author: { id: '77' },
+              quote: {
+                tweetId: tweetId(200),
+                url: 'https://x.com/archived/status/' + tweetId(200),
+                author: { username: 'archived', displayName: '存档账号' },
+                text: 'archived quote',
+                media: [],
+              },
+            },
+          ],
           nextCursor: null,
         }),
       );

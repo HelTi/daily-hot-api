@@ -12,7 +12,7 @@ import type { XPost } from '../database/schemas/x-post.schema';
 import { XPostsConfigService } from './x-posts.config';
 import { XPostsError, xPostsStorageUnavailable } from './x-posts.errors';
 import { X_ID, X_USERNAME } from './x-posts.input';
-import type { XPostAccountInfo, XPostMedia } from './x-posts.types';
+import type { XPostAccountInfo, XPostMedia, XPostQuote } from './x-posts.types';
 
 const SOCIALDATA_ORIGIN = 'https://api.socialdata.tools';
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -31,6 +31,23 @@ const mediaSchema = z.object({
   type: z.enum(['photo', 'video', 'animated_gif']),
   media_url_https: z.string(),
 });
+const mediaEntitiesSchema = z
+  .object({ media: z.array(z.unknown()).nullish() })
+  .nullish();
+/** 引用帖就是一条完整推文，但只有展示需要的字段必须可靠。 */
+const quotedTweetSchema = z.object({
+  id_str: z.string().regex(X_ID),
+  user: userSchema
+    .extend({
+      name: z.string().nullish(),
+      profile_image_url_https: z.string().nullish(),
+    })
+    .nullish(),
+  full_text: z.string().nullish(),
+  text: z.string().nullish(),
+  entities: mediaEntitiesSchema,
+  extended_entities: mediaEntitiesSchema,
+});
 const tweetSchema = z.object({
   id_str: z.string().regex(X_ID),
   user: userSchema,
@@ -43,16 +60,9 @@ const tweetSchema = z.object({
   retweeted_status: z.unknown(),
   is_quote_status: z.boolean().nullish(),
   quoted_status_id_str: z.string().regex(X_ID).nullish(),
-  quoted_status: z
-    .object({
-      id_str: z.string().regex(X_ID),
-      user: userSchema.nullish(),
-    })
-    .nullish(),
-  entities: z.object({ media: z.array(z.unknown()).nullish() }).nullish(),
-  extended_entities: z
-    .object({ media: z.array(z.unknown()).nullish() })
-    .nullish(),
+  quoted_status: quotedTweetSchema.nullish(),
+  entities: mediaEntitiesSchema,
+  extended_entities: mediaEntitiesSchema,
 });
 const searchSchema = z.object({
   tweets: z.array(z.unknown()),
@@ -354,15 +364,12 @@ function cdnUrl(raw: string | null | undefined): string | null {
   return null;
 }
 
-function toTweet(tweet: z.infer<typeof tweetSchema>): SocialDataTweet {
-  const id = tweet.id_str;
-  const authorId = tweet.user.id_str;
-  if (tweet.retweeted_status != null || tweet.in_reply_to_status_id_str) {
-    return { id, authorId, post: null };
-  }
-  const quoted = tweet.quoted_status;
-  const quoteId = quoted?.id_str ?? tweet.quoted_status_id_str;
-  const quoteUsername = quoted?.user?.screen_name ?? 'i';
+interface MediaEntities {
+  entities?: { media?: unknown[] | null } | null;
+  extended_entities?: { media?: unknown[] | null } | null;
+}
+
+function collectMedia(tweet: MediaEntities): XPostMedia[] {
   const media: XPostMedia[] = [];
   for (const raw of tweet.extended_entities?.media ??
     tweet.entities?.media ??
@@ -377,6 +384,38 @@ function toTweet(tweet: z.infer<typeof tweetSchema>): SocialDataTweet {
       });
     }
   }
+  return media;
+}
+
+function statusUrl(username: string, id: string): string {
+  return 'https://x.com/' + username + '/status/' + id;
+}
+
+function toQuote(quoted: z.infer<typeof quotedTweetSchema>): XPostQuote {
+  const author = quoted.user
+    ? {
+        username: quoted.user.screen_name,
+        displayName: quoted.user.name?.trim() || quoted.user.screen_name,
+        avatarUrl: cdnUrl(quoted.user.profile_image_url_https),
+      }
+    : null;
+  return {
+    tweetId: quoted.id_str,
+    url: statusUrl(author?.username ?? 'i', quoted.id_str),
+    author,
+    text: quoted.full_text ?? quoted.text ?? '',
+    media: collectMedia(quoted),
+  };
+}
+
+function toTweet(tweet: z.infer<typeof tweetSchema>): SocialDataTweet {
+  const id = tweet.id_str;
+  const authorId = tweet.user.id_str;
+  if (tweet.retweeted_status != null || tweet.in_reply_to_status_id_str) {
+    return { id, authorId, post: null };
+  }
+  const quoted = tweet.quoted_status;
+  const quoteId = quoted?.id_str ?? tweet.quoted_status_id_str;
   return {
     id,
     authorId,
@@ -387,12 +426,13 @@ function toTweet(tweet: z.infer<typeof tweetSchema>): SocialDataTweet {
       fetchedAt: new Date(),
       text: tweet.full_text ?? tweet.text ?? '',
       type: quoteId || tweet.is_quote_status ? 'quote' : 'original',
-      url: 'https://x.com/' + tweet.user.screen_name + '/status/' + id,
+      url: statusUrl(tweet.user.screen_name, id),
       quoteUrl:
         quoteId == null
           ? null
-          : 'https://x.com/' + quoteUsername + '/status/' + quoteId,
-      media,
+          : statusUrl(quoted?.user?.screen_name ?? 'i', quoteId),
+      quote: quoted ? toQuote(quoted) : null,
+      media: collectMedia(tweet),
     },
   };
 }

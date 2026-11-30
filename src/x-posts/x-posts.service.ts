@@ -611,6 +611,7 @@ function postItem(row: XPost): XPostItem {
     publishedAt: row.publishedAt.toISOString(),
     url: row.url,
     quoteUrl: row.quoteUrl,
+    quote: row.quote ?? null,
     media: row.media,
   };
 }

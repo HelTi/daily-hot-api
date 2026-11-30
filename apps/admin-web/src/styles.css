@@ -285,6 +285,62 @@ body {
   padding-inline: 0;
 }
 
+.x-quote-card {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.x-quote-card.is-legacy {
+  grid-auto-flow: column;
+  justify-content: start;
+  align-items: center;
+  gap: 12px;
+}
+
+.x-quote-author strong {
+  color: #1e293b;
+  font-size: 13px;
+}
+
+.x-quote-author span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.x-quote-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #334155;
+}
+
+.x-quote-text.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.x-quote-card .x-post-media {
+  margin: 4px 0;
+}
+
+.x-quote-card .x-post-thumbnail {
+  width: min(112px, 42%);
+}
+
+.x-quote-link {
+  justify-self: start;
+  font-size: 13px;
+}
+
 .x-post-media {
   display: flex;
   flex-wrap: wrap;
