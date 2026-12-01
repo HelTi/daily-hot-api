@@ -803,6 +803,88 @@ runWithMongo('X 帖子模块 (e2e)', () => {
     );
   });
 
+  it('deletes review-required accounts and reports storage outages', async () => {
+    const id = '4300000000000000001';
+    const username = 'ReviewFixture';
+    const path = '/accounts/' + id;
+    const profile = of({
+      status: 200,
+      data: {
+        id_str: id,
+        screen_name: username,
+        name: '待校验账号',
+        protected: false,
+      },
+      headers: {},
+    });
+    get.mockReturnValueOnce(profile);
+    const created = await adminWrite('post', '/accounts')
+      .send({ username })
+      .expect(201);
+    const { revision } = created.body as { revision: number };
+    // 模拟供应商资料异常后转人工复核的账号（直接改库，不递增 revision）。
+    await connection
+      .collection<XPostAccount>('x_post_accounts')
+      .updateOne(
+        { _id: id },
+        { $set: { availability: 'review_required', enabled: false } },
+      );
+
+    // MongoDB 不可用时删除返回 503，且符合管理错误体契约。
+    const readyState = connection.readyState;
+    (connection as unknown as { readyState: number }).readyState = 0;
+    try {
+      await adminWrite('delete', path)
+        .query({ baseRevision: revision })
+        .expect(503)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            code: 'x_storage_unavailable',
+            message: expect.any(String) as unknown,
+          }),
+        );
+    } finally {
+      (connection as unknown as { readyState: number }).readyState = readyState;
+    }
+
+    // 待校验账号同样可删除，重复删除保持 204 幂等。
+    await adminWrite('delete', path)
+      .query({ baseRevision: revision })
+      .expect(204);
+    await adminWrite('delete', path)
+      .query({ baseRevision: revision })
+      .expect(204);
+
+    // 已移出账号的详情仍可读（含 removedAt），公开接口与访客页 404。
+    await adminRead(path)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).toMatchObject({
+          account: {
+            id,
+            enabled: false,
+            visible: false,
+            availability: 'review_required',
+            removedAt: expect.any(String) as unknown,
+          },
+        });
+      });
+    await api()
+      .get('/api/x-posts/accounts/' + username + '/posts')
+      .expect(404);
+    await api()
+      .get('/x-posts?username=' + username)
+      .expect(404);
+    await api()
+      .get('/api/x-posts/accounts')
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.items).not.toEqual(
+          expect.arrayContaining([expect.objectContaining({ username })]),
+        );
+      });
+  });
+
   it('atomically shares the daily quota across concurrent reservations', async () => {
     const repo = app.get(XPostUsageRepository);
     await repo.ensureIndexes();
