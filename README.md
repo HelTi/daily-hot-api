@@ -70,6 +70,8 @@ ADMIN_SESSION_SECRET=<生成结果>
 
 按 X 用户名浏览公开账号最近的帖子。管理员在后台维护监控名单和同步频率；帖子由定时任务增量拉取并存入 MongoDB，访客只读本地存档，不消耗供应商额度。默认关闭（`X_POSTS_ENABLED=false`），采集需要 [SocialData](https://socialdata.tools) API Key。
 
+![X 帖子浏览](docs/public/images/admin/x-posts-archive.png)
+
 - **访客读取**：`/x-posts` 页面与 `GET /api/x-posts/accounts/:username/posts`，支持按帖子时间分页。
 - **同步策略**：每个账号独立间隔（默认 30 分钟），增量翻页、按帖子 ID 幂等写入，引用帖内容一并存档；定时与后台手动同步共用全局任务锁。
 - **账号管理**：`ADMIN_MODE=manage` 时在后台「X 帖子」页试查、添加账号，设置同步间隔与是否公开；账号绑定 X 用户 ID 并校验作者，改名、受保护或用户名冲突时自动暂停并转人工复核。可从「更多操作」删除监控账号：停止同步并从监控名单和访客页移除，已存档帖子保留，同一账号可重新添加。
