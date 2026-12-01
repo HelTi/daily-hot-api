@@ -15,6 +15,16 @@ import {
   type ScheduleFrequency,
 } from './TaskSchedulePicker';
 
+/** 时区来自存库的旧计划，格式失败时不要拖垮整个弹窗。 */
+function formatInZone(iso: string | null, timeZone: string): string | null {
+  if (!iso) return null;
+  try {
+    return formatDateTime(iso, timeZone);
+  } catch {
+    return null;
+  }
+}
+
 type ScheduleDrafts = {
   [Frequency in ScheduleFrequency]: Extract<
     TaskSchedulePlan,
@@ -135,6 +145,17 @@ export function TaskScheduleEditor({
   const [error, setError] = useState<string>();
   const [conflict, setConflict] = useState(false);
   const showPicker = !legacyPlan || replacePlan;
+  // 旧计划时区与服务器不同时，点「重新选择执行时间」会把计划整体平移到
+  // 服务器时区（例如 12:00 从 Asia/Shanghai 变成 UTC 12:00）。保存前必须
+  // 明确告知差异，避免管理员以为只是换了个选择器。
+  const timezoneShift =
+    replacePlan && legacyTimezone !== null
+      ? {
+          legacy: legacyTimezone,
+          legacyNext: formatInZone(task.nextRunAt, legacyTimezone),
+          serverNext: formatInZone(task.nextRunAt, serverTimezone),
+        }
+      : null;
   const plan = drafts[frequency];
   const planChanged =
     showPicker &&
@@ -207,6 +228,18 @@ export function TaskScheduleEditor({
           />
         </Flex>
         <Divider style={{ margin: 0 }} />
+        {timezoneShift && (
+          <Alert
+            type="warning"
+            showIcon
+            title={`保存后改为按服务器时区执行（${timezoneShift.legacy} → ${serverTimezone}）`}
+            description={
+              timezoneShift.legacyNext && timezoneShift.serverNext
+                ? `原计划下次执行：${timezoneShift.legacyNext}（${timezoneShift.legacy}），即 ${timezoneShift.serverNext}（服务器时间）。保存后新计划按服务器时区 ${serverTimezone} 执行；取消或「保留原计划」不会改动现有计划。`
+                : `原计划按 ${timezoneShift.legacy} 保存，保存后新计划按服务器时区 ${serverTimezone} 执行；取消或「保留原计划」不会改动现有计划。`
+            }
+          />
+        )}
         {showPicker ? (
           <TaskSchedulePicker
             plan={plan}
