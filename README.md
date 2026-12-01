@@ -33,7 +33,15 @@
   </tr>
   <tr>
     <td align="center">运行时配置：按模块标签页独立保存</td>
-    <td align="center">定时任务：执行计划、下次执行与执行记录</td>
+    <td align="center">定时任务：自动调度、执行计划与最近执行</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/public/images/admin/tasks-schedule.png" alt="执行计划编辑器" /></td>
+    <td width="50%"><img src="docs/public/images/admin/tasks-runs.png" alt="执行记录" /></td>
+  </tr>
+  <tr>
+    <td align="center">执行计划：按分钟 / 小时 / 每天 / 每周 / 每月设置</td>
+    <td align="center">执行记录：按任务、状态与触发方式筛选</td>
   </tr>
 </table>
 
