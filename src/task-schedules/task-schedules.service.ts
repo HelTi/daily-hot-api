@@ -40,6 +40,10 @@ interface RegisteredTask extends TaskRegistration {
   settings: TaskScheduleSettings;
   stored?: TaskSchedule;
   job?: CronJob;
+  /** 成功应用过至少一次设置；坏记录出现时据此保留上一份可用计划。 */
+  applied?: boolean;
+  /** 上一次创建 CronJob 失败，下一轮同步需要重试。 */
+  retry?: boolean;
 }
 
 export interface TaskScheduleStatus extends AdminTaskSchedule {
@@ -58,6 +62,8 @@ export class TaskSchedulesService
   private readonly tasks = new Map<ScheduledTaskKey, RegisteredTask>();
   private ready = false;
   private closed = false;
+  private readError?: string;
+  private readonly taskErrors = new Map<ScheduledTaskKey, string>();
   private timer?: NodeJS.Timeout;
   private refreshing?: Promise<void>;
   private pending = Promise.resolve();
@@ -186,9 +192,10 @@ export class TaskSchedulesService
     if (this.mode === 'off' || this.closed) return Promise.resolve();
     this.refreshing ??= this.serialize(() => this.readAndApply())
       .catch((error: unknown) => {
-        this.logger.warn(
-          `读取定时任务配置失败：${error instanceof Error ? error.message : String(error)}`,
-        );
+        // 持续断连时每 15 秒重试，只在原因变化时打日志，避免刷屏。
+        const message = `读取定时任务配置失败：${errorMessage(error)}`;
+        if (this.readError !== message) this.logger.warn(message);
+        this.readError = message;
       })
       .finally(() => {
         this.refreshing = undefined;
@@ -198,33 +205,85 @@ export class TaskSchedulesService
 
   private async readAndApply(): Promise<void> {
     const records = await this.repository.list();
-    if (!this.closed) this.applyOverrides(records);
+    if (this.closed) return;
+    this.readError = undefined;
+    this.applyOverrides(records);
   }
 
   private applyOverrides(records: TaskSchedule[]): void {
     const overrides = new Map(records.map((record) => [record._id, record]));
-    const updates = [...this.tasks.values()].flatMap((task) => {
-      const stored = overrides.get(task.key);
-      if (this.ready && sameOverride(task.stored, stored)) return [];
-      return [
-        {
-          task,
-          stored,
-          settings: stored ? validateStored(stored) : task.baseline,
-        },
-      ];
-    });
+    const firstLoad = !this.ready;
     this.ready = true;
-    for (const { task, stored, settings } of updates) {
+    for (const task of [...this.tasks.values()]) {
+      const stored = overrides.get(task.key);
+      if (!firstLoad && !task.retry && sameOverride(task.stored, stored)) {
+        continue;
+      }
+      // 单个任务的配置不兼容只影响它自己：其他任务必须继续应用，
+      // 否则一条坏文档会让全集群所有定时任务一起停摆。
+      if (stored) {
+        this.applyStored(task, stored);
+      } else {
+        const settings = this.readBaseline(task);
+        if (settings) this.apply(task, settings);
+      }
+    }
+  }
+
+  private applyStored(task: RegisteredTask, stored: TaskSchedule): void {
+    let settings: TaskScheduleSettings;
+    try {
+      settings = validateStored(stored);
+    } catch (error) {
+      const label = `已保存的调度配置（版本 ${stored.revision}）`;
+      // 记录本身保留在 task.stored 里：后台据此拿到真实 revision，
+      // 保存新计划时可以覆盖这条不兼容记录，而不是卡在版本 0。
       task.stored = stored;
-      this.apply(task, settings);
+      task.retry = true;
+      if (task.applied) {
+        this.logTaskError(
+          task.key,
+          `${label}不可用，继续使用之前已生效的计划：${errorMessage(error)}`,
+        );
+        return;
+      }
+      const fallback = this.readBaseline(task);
+      if (!fallback) return;
+      this.logTaskError(
+        task.key,
+        `${label}不可用，改用启动默认值：${errorMessage(error)}`,
+      );
+      this.apply(task, fallback);
+      // apply() 成功会清掉 retry；坏记录还在，下一轮必须继续校验，
+      // 以便修好或后台覆盖后自动恢复。
+      task.retry = true;
+      return;
+    }
+    task.stored = stored;
+    this.apply(task, settings);
+  }
+
+  private readBaseline(task: RegisteredTask): TaskScheduleSettings | null {
+    try {
+      return validateSchedule(task.baseline);
+    } catch (error) {
+      this.logTaskError(
+        task.key,
+        `启动默认调度配置不可用：${errorMessage(error)}`,
+      );
+      return null;
     }
   }
 
   private apply(task: RegisteredTask, settings: TaskScheduleSettings): void {
     this.stopJob(task);
     task.settings = settings;
-    if (!this.ready || this.closed || !settings.enabled) return;
+    task.retry = false;
+    if (!this.ready || this.closed || !settings.enabled) {
+      task.applied = true;
+      this.clearTaskError(task.key);
+      return;
+    }
 
     try {
       const job = new CronJob(
@@ -237,9 +296,14 @@ export class TaskSchedulesService
       this.registry.addCronJob(task.jobName, job);
       task.job = job;
       job.start();
+      task.applied = true;
+      this.clearTaskError(task.key);
     } catch (error) {
       this.stopJob(task);
-      this.logger.error(`无法启动定时任务 ${task.key}`, error);
+      // 失败原因可能是另一个进程/模块占用了同名 CronJob 或 cron 库异常，
+      // 下一轮 15 秒同步重试，不能静默停用。
+      task.retry = true;
+      this.logTaskError(task.key, `无法启动定时任务：${errorMessage(error)}`);
     }
   }
 
@@ -257,6 +321,16 @@ export class TaskSchedulesService
     return task;
   }
 
+  private logTaskError(key: ScheduledTaskKey, message: string): void {
+    if (this.taskErrors.get(key) === message) return;
+    this.taskErrors.set(key, message);
+    this.logger.error(`定时任务 ${key}：${message}`);
+  }
+
+  private clearTaskError(key: ScheduledTaskKey): void {
+    this.taskErrors.delete(key);
+  }
+
   // 同进程内按序应用主库读写，避免修改前开始的轮询覆盖刚保存的配置。
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.pending.then(operation);
@@ -266,6 +340,10 @@ export class TaskSchedulesService
     );
     return result;
   }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function sameOverride(
@@ -298,6 +376,10 @@ function validateSchedule(
 ): TaskScheduleSettings {
   const cronExpression = settings.cronExpression.trim();
   const timezone = settings.timezone?.trim() ?? null;
+  // 停用的任务不参与调度，允许保留不可执行的旧 Cron（例如历史 env 值），
+  // 重新启用时再由 update() 校验；否则一个停用任务的坏表达式会让它永远
+  // 无法在后台改回可用状态。
+  if (!settings.enabled) return { enabled: false, cronExpression, timezone };
   if (timezone !== null) {
     try {
       if (!timezone) throw new Error();
