@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -17,6 +18,7 @@ import {
   AdminXPostAccountsQueryDto,
   AdminXPostsPageQueryDto,
   CreateXPostAccountDto,
+  DeleteXPostAccountQueryDto,
   PatchXPostAccountDto,
   XPostsUsernameDto,
 } from '../../x-posts/x-posts.dto';
@@ -84,6 +86,13 @@ export class AdminXPostsController {
   @UseGuards(AdminOriginGuard, AdminSessionGuard, AdminCsrfGuard)
   patch(@Param('id') id: string, @Body() input: PatchXPostAccountDto) {
     return this.service.patch(id, input, 'admin');
+  }
+
+  @Delete('accounts/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(AdminOriginGuard, AdminSessionGuard, AdminCsrfGuard)
+  remove(@Param('id') id: string, @Query() query: DeleteXPostAccountQueryDto) {
+    return this.service.remove(id, query.baseRevision, 'admin');
   }
 
   @Post('accounts/:id/sync')

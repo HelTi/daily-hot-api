@@ -85,6 +85,10 @@ export class AdminXPostAccountsQueryDto implements AdminXPostAccountFilters {
   limit?: number;
 
   @IsOptional()
+  @IsIn(['monitored', 'all'])
+  scope?: AdminXPostAccountFilters['scope'];
+
+  @IsOptional()
   @IsString()
   @MaxLength(512)
   username?: string;
@@ -127,6 +131,13 @@ export class CreateXPostAccountDto extends XPostAccountSettingsDto {
 }
 
 export class PatchXPostAccountDto extends XPostAccountSettingsDto {
+  @IsInt()
+  @Min(1)
+  baseRevision: number;
+}
+
+export class DeleteXPostAccountQueryDto {
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   baseRevision: number;

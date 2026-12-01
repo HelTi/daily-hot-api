@@ -144,7 +144,7 @@ function parseRetryAfter(value: string | null): number | undefined {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** 登录接口的 401 表示凭据错误，不能触发全局「回登录页」通知。 */
   redirectOnUnauthorized?: boolean;
@@ -374,6 +374,7 @@ export function listXPostAccounts(
     page: String(page),
     limit: String(limit),
   });
+  if (filters.scope) query.set('scope', filters.scope);
   if (filters.q) query.set('q', filters.q);
   if (filters.state) query.set('state', filters.state);
   if (filters.visibility) query.set('visibility', filters.visibility);
@@ -406,6 +407,15 @@ export function editXPostAccount(
   input: AdminXPostAccountPatch,
 ): Promise<AdminXPostAccount> {
   return request(xPostAccountPath(id), { method: 'PATCH', body: input });
+}
+
+export function removeXPostAccount(
+  id: string,
+  baseRevision: number,
+): Promise<void> {
+  return request(xPostAccountPath(id) + '?baseRevision=' + baseRevision, {
+    method: 'DELETE',
+  });
 }
 
 export function getXPostArchive(

@@ -116,6 +116,7 @@ export function AccountPostsPage({
   }
 
   const { account } = data;
+  const removed = !!account.removedAt;
   const block = providerBlock(data);
   const requiresReview = account.availability === 'review_required';
   const syncReason =
@@ -163,43 +164,45 @@ export function AccountPostsPage({
               </a>
             </div>
           </Flex>
-          <Flex align="center" gap={8} wrap>
-            <Button
-              icon={<SettingOutlined aria-hidden />}
-              onClick={() => setEditing(true)}
-            >
-              监控配置
-            </Button>
-            {requiresReview ? (
-              <Tooltip title={block}>
-                <span>
-                  <Button
-                    type="primary"
-                    icon={<SafetyCertificateOutlined aria-hidden />}
-                    disabled={!!block}
-                    loading={validating}
-                    onClick={() => void revalidate()}
-                  >
-                    重新校验资料
-                  </Button>
-                </span>
-              </Tooltip>
-            ) : (
-              <Tooltip title={runningHere ? undefined : syncReason}>
-                <span>
-                  <Button
-                    type="primary"
-                    icon={<SyncOutlined aria-hidden />}
-                    disabled={!!syncReason && !runningHere}
-                    loading={runningHere}
-                    onClick={() => void sync.start(id)}
-                  >
-                    立即同步
-                  </Button>
-                </span>
-              </Tooltip>
-            )}
-          </Flex>
+          {!removed && (
+            <Flex align="center" gap={8} wrap>
+              <Button
+                icon={<SettingOutlined aria-hidden />}
+                onClick={() => setEditing(true)}
+              >
+                监控配置
+              </Button>
+              {requiresReview ? (
+                <Tooltip title={block}>
+                  <span>
+                    <Button
+                      type="primary"
+                      icon={<SafetyCertificateOutlined aria-hidden />}
+                      disabled={!!block}
+                      loading={validating}
+                      onClick={() => void revalidate()}
+                    >
+                      重新校验资料
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : (
+                <Tooltip title={runningHere ? undefined : syncReason}>
+                  <span>
+                    <Button
+                      type="primary"
+                      icon={<SyncOutlined aria-hidden />}
+                      disabled={!!syncReason && !runningHere}
+                      loading={runningHere}
+                      onClick={() => void sync.start(id)}
+                    >
+                      立即同步
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+            </Flex>
+          )}
         </Flex>
         <div className="x-profile-summary">
           <div>
@@ -211,8 +214,12 @@ export function AccountPostsPage({
             <strong>{data.postCount.toLocaleString()} 条</strong>
           </div>
           <div>
-            <span>同步间隔</span>
-            <strong>{account.intervalMinutes} 分钟</strong>
+            <span>{removed ? '移出时间' : '同步间隔'}</span>
+            <strong>
+              {removed
+                ? time(account.removedAt)
+                : `${account.intervalMinutes} 分钟`}
+            </strong>
           </div>
           <div>
             <span>访客可见性</span>
@@ -220,7 +227,7 @@ export function AccountPostsPage({
           </div>
         </div>
       </Card>
-      {block && (
+      {block && !removed && (
         <Alert
           type="warning"
           showIcon
@@ -228,7 +235,7 @@ export function AccountPostsPage({
           description={block}
         />
       )}
-      <SyncNotice sync={sync} accountId={id} />
+      {!removed && <SyncNotice sync={sync} accountId={id} />}
       <div className="x-browse-grid x-detail-grid">
         <div className="x-browse-feed">
           <PostFeed
@@ -238,7 +245,7 @@ export function AccountPostsPage({
             revision={revision}
             onRefresh={onChange}
             empty={
-              account.lastSuccessAt
+              removed || account.lastSuccessAt
                 ? '本地存档暂无帖子'
                 : account.enabled && !requiresReview
                   ? '等待首次同步完成'
@@ -294,7 +301,7 @@ export function AccountPostsPage({
           </Card>
         </aside>
       </div>
-      {editing && (
+      {editing && !removed && (
         <AccountEditor
           account={account}
           onClose={() => setEditing(false)}

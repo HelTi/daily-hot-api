@@ -75,6 +75,10 @@ function Redirect({ to }: { to: string }) {
   return <LoadingState text="正在跳转…" />;
 }
 
+function canResumeAfterLogin(path: string) {
+  return path === '/tasks' || isXPostsPath(path);
+}
+
 /** 登录后的应用外壳：固定 Sider + Header + 内容区。 */
 function AppLayout({ children }: { children: ReactNode }) {
   const { token } = theme.useToken();
@@ -310,7 +314,11 @@ export function AdminApp() {
       const next = routeQuery(location).get('next');
       return (
         <Redirect
-          to={next && isXPostsPath(next.split('?', 1)[0]) ? next : '/settings'}
+          to={
+            next && canResumeAfterLogin(next.split('?', 1)[0])
+              ? next
+              : '/settings'
+          }
         />
       );
     }
@@ -334,7 +342,7 @@ export function AdminApp() {
         </div>
       );
     }
-    const next = isXPostsPath(path)
+    const next = canResumeAfterLogin(path)
       ? '?' + new URLSearchParams({ next: location }).toString()
       : '';
     return <Redirect to={'/login' + next} />;

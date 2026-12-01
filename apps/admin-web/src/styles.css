@@ -70,6 +70,18 @@ body {
   justify-content: center;
 }
 
+.tasks-page {
+  min-width: 0;
+}
+
+.tasks-page .ant-tag {
+  margin-inline-end: 0;
+}
+
+.tasks-meta.ant-typography {
+  font-size: 12px;
+}
+
 .x-posts-admin-content {
   padding: 24px;
   min-width: 0;

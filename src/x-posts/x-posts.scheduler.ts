@@ -447,7 +447,8 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
 
   private async trimSafely(id: string): Promise<void> {
     try {
-      await this.posts.trim(id);
+      const account = await this.accounts.findById(id);
+      if (account && !account.removedAt) await this.posts.trim(id);
     } catch {
       this.logger.warn('无法清理 X 账号旧帖，账号 ID ' + id);
     }

@@ -11,17 +11,15 @@ import {
   App as AntdApp,
   Button,
   Card,
-  Col,
   Descriptions,
   Empty,
   Flex,
   Modal,
   Popconfirm,
-  Row,
   Select,
-  Skeleton,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -45,6 +43,7 @@ import {
   getTasks,
   triggerTask,
 } from '../api/admin';
+import { navigate, routeQuery, useRouteLocation } from '../router';
 import {
   formatDateTime,
   formatDuration,
@@ -78,6 +77,7 @@ const FALLBACK_TASK_OPTIONS: { value: AdminTaskKey; label: string }[] = [
   { value: 'hot-data-fetch', label: '热榜抓取' },
   { value: 'daily-brief', label: '每日简报' },
   { value: 'news-brief', label: '新闻简报' },
+  { value: 'x-posts-sync', label: 'X 帖子同步' },
 ];
 
 const RUN_STATUS_META: Record<
@@ -207,131 +207,55 @@ function RunDetail({ run }: { run: AdminTaskRun }) {
   );
 }
 
-/**
- * 「下次自动执行」的展示：
- * - 任务停用：明确说明不会自动执行（不再显示可能引起误解的时间）；
- * - 表达式非法/暂无计划：显示 —
- * - 正常：绝对时间 + 相对剩余时间。
- */
 function NextRunText({ task }: { task: AdminTaskSummary }) {
-  if (!task.enabled) {
-    return (
-      <Typography.Text type="secondary">已停用，不会自动执行</Typography.Text>
-    );
-  }
-  if (!task.nextRunAt) return <>—</>;
+  if (!task.enabled || !task.nextRunAt) return <>—</>;
   const relative = formatRelativeToNow(task.nextRunAt);
   return (
-    <>
-      {formatDateTime(task.nextRunAt)}
-      {relative ? `（${relative}）` : ''}
-    </>
+    <Flex vertical gap={2}>
+      <Typography.Text>{formatDateTime(task.nextRunAt)}</Typography.Text>
+      {relative && (
+        <Typography.Text type="secondary" className="tasks-meta">
+          {relative}
+        </Typography.Text>
+      )}
+    </Flex>
   );
 }
 
-interface TaskCardProps {
-  task: AdminTaskSummary;
-  /** 当前任务的手动触发请求正在提交。 */
-  submitting: boolean;
-  /** 其他任务正在提交时，避免重复点按。 */
-  triggerDisabled: boolean;
-  onTrigger: () => void;
-}
-
-function TaskCard({
+function TaskTrigger({
   task,
   submitting,
-  triggerDisabled,
+  disabled,
   onTrigger,
-}: TaskCardProps) {
+}: {
+  task: AdminTaskSummary;
+  submitting: boolean;
+  disabled: boolean;
+  onTrigger: () => void;
+}) {
   const running = task.running || submitting;
 
   return (
-    <Card
-      style={{ height: '100%' }}
-      title={
-        <Space size={8} wrap>
-          <Typography.Text strong>{task.label}</Typography.Text>
-          <Tag style={{ fontFamily: 'ui-monospace, monospace' }}>
-            {task.key}
-          </Tag>
-        </Space>
-      }
-      extra={
-        <Space size={4} wrap>
-          {task.running && (
-            <Tag color="processing" icon={<SyncOutlined spin />}>
-              执行中
-            </Tag>
-          )}
-          <Tag color={task.enabled ? 'green' : 'default'}>
-            {task.enabled ? '启用' : '停用'}
-          </Tag>
-        </Space>
-      }
+    <Popconfirm
+      title={`立即执行「${task.label}」？`}
+      description={<div style={{ maxWidth: 280 }}>{task.description}</div>}
+      okText="立即执行"
+      cancelText="取消"
+      disabled={running || disabled}
+      onConfirm={onTrigger}
     >
-      <Flex vertical gap={12} style={{ height: '100%' }}>
-        <Typography.Paragraph
-          type="secondary"
-          style={{ margin: 0, minHeight: 44 }}
-        >
-          {task.description}
-        </Typography.Paragraph>
-
-        <Flex vertical gap={2}>
-          <Typography.Text type="secondary">
-            Cron 表达式：
-            <Typography.Text code>{task.cronExpression ?? '—'}</Typography.Text>
-          </Typography.Text>
-          <Typography.Text type="secondary">
-            时区：{task.timezone ?? '进程时区'}
-          </Typography.Text>
-          <Typography.Text type="secondary">
-            下次自动执行：
-            <NextRunText task={task} />
-          </Typography.Text>
-        </Flex>
-
-        <Flex vertical gap={4}>
-          <Typography.Text type="secondary">上次执行</Typography.Text>
-          {task.lastRun ? (
-            <Space size={8} wrap>
-              <RunStatusTag status={task.lastRun.status} />
-              <TriggerTag trigger={task.lastRun.trigger} />
-              <Typography.Text>
-                {formatDateTime(task.lastRun.startedAt)}
-              </Typography.Text>
-              <Typography.Text type="secondary">
-                耗时 {formatDuration(task.lastRun.durationMs)}
-              </Typography.Text>
-            </Space>
-          ) : (
-            <Typography.Text type="secondary">暂无执行记录</Typography.Text>
-          )}
-        </Flex>
-
-        <Flex justify="flex-end" style={{ marginTop: 'auto' }}>
-          <Popconfirm
-            title={`触发「${task.label}」`}
-            description="会立即真实执行该任务，与 Cron 自动调度共用同一把执行锁；执行期间无法再次触发。确定现在执行吗？"
-            okText="立即执行"
-            cancelText="取消"
-            disabled={running || triggerDisabled}
-            onConfirm={onTrigger}
-          >
-            <Button
-              type="primary"
-              ghost
-              icon={running ? undefined : <ThunderboltOutlined />}
-              loading={running}
-              disabled={running || triggerDisabled}
-            >
-              {task.running ? '执行中…' : submitting ? '提交中…' : '手动触发'}
-            </Button>
-          </Popconfirm>
-        </Flex>
-      </Flex>
-    </Card>
+      <Button
+        color="primary"
+        variant="outlined"
+        size="small"
+        icon={running ? undefined : <ThunderboltOutlined />}
+        loading={running}
+        disabled={running || disabled}
+        aria-label={`${running ? '正在执行' : '手动触发'} ${task.label}`}
+      >
+        {task.running ? '执行中…' : submitting ? '提交中…' : '手动触发'}
+      </Button>
+    </Popconfirm>
   );
 }
 
@@ -341,6 +265,12 @@ export function TasksPage({
   initialTaskKey?: AdminTaskKey;
 }) {
   const { message } = AntdApp.useApp();
+  const location = useRouteLocation();
+  const tab = routeQuery(location).get('tab');
+  const activeTab =
+    tab === 'runs' || (tab !== 'overview' && initialTaskKey)
+      ? 'runs'
+      : 'overview';
 
   const [tasks, setTasks] = useState<AdminTaskSummary[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
@@ -360,7 +290,6 @@ export function TasksPage({
   queryRef.current = query;
 
   const [triggeringKey, setTriggeringKey] = useState<AdminTaskKey | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [detailRun, setDetailRun] = useState<AdminTaskRun | null>(null);
 
   const loadTasks = useCallback(async (silent = false) => {
@@ -381,20 +310,16 @@ export function TasksPage({
     async (nextQuery: RunsQueryState, silent = false) => {
       if (!silent) setRunsLoading(true);
       try {
-        const response = await getTaskRuns({
-          page: nextQuery.page,
-          limit: nextQuery.limit,
-          ...(nextQuery.taskKey ? { taskKey: nextQuery.taskKey } : {}),
-          ...(nextQuery.status ? { status: nextQuery.status } : {}),
-          ...(nextQuery.trigger ? { trigger: nextQuery.trigger } : {}),
-        });
+        const response = await getTaskRuns(nextQuery);
+        if (nextQuery !== queryRef.current) return;
         setRuns(response.items);
         setRunsTotal(response.total);
         setRunsError(null);
       } catch (error) {
-        if (!silent) setRunsError(describeAdminError(error));
+        if (!silent && nextQuery === queryRef.current)
+          setRunsError(describeAdminError(error));
       } finally {
-        if (!silent) setRunsLoading(false);
+        if (!silent && nextQuery === queryRef.current) setRunsLoading(false);
       }
     },
     [],
@@ -402,11 +327,11 @@ export function TasksPage({
 
   useEffect(() => {
     void loadTasks();
-  }, [loadTasks]);
+  }, [activeTab, loadTasks]);
 
   useEffect(() => {
-    void loadRuns(query);
-  }, [loadRuns, query]);
+    if (activeTab === 'runs') void loadRuns(query);
+  }, [activeTab, loadRuns, query]);
 
   /** 任一任务 running、或当前页记录里有 running 时保持轮询。 */
   const hasRunning =
@@ -415,20 +340,8 @@ export function TasksPage({
     runs.some((run) => run.status === 'running');
 
   const refreshSilently = useCallback(async () => {
-    const [tasksResult, runsResult] = await Promise.allSettled([
-      getTasks(),
-      getTaskRuns(queryRef.current),
-    ]);
-    if (tasksResult.status === 'fulfilled') {
-      setTasks(tasksResult.value.tasks);
-      setTasksError(null);
-    }
-    if (runsResult.status === 'fulfilled') {
-      setRuns(runsResult.value.items);
-      setRunsTotal(runsResult.value.total);
-      setRunsError(null);
-    }
-  }, []);
+    await Promise.all([loadTasks(true), loadRuns(queryRef.current, true)]);
+  }, [loadTasks, loadRuns]);
 
   useEffect(() => {
     if (!hasRunning) return;
@@ -439,12 +352,16 @@ export function TasksPage({
   }, [hasRunning, refreshSilently]);
 
   const handleRefresh = () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    void (async () => {
-      await Promise.all([loadTasks(), loadRuns(queryRef.current)]);
-      setRefreshing(false);
-    })();
+    if (activeTab === 'overview') void loadTasks();
+    else void loadRuns(query);
+  };
+
+  const handleTabChange = (key: string) => {
+    const params = routeQuery(location);
+    if (key === 'overview' && !initialTaskKey) params.delete('tab');
+    else params.set('tab', key);
+    const search = params.toString();
+    navigate(search ? `/tasks?${search}` : '/tasks');
   };
 
   const handleTrigger = (task: AdminTaskSummary) => {
@@ -457,7 +374,7 @@ export function TasksPage({
           `已提交「${task.label}」手动执行，正在后台运行，可稍后查看执行记录。`,
         );
         // 触发后立即刷新一次，让概览的「执行中」和最新记录马上可见。
-        await Promise.all([loadTasks(true), loadRuns(queryRef.current, true)]);
+        await refreshSilently();
       } catch (error) {
         if (error instanceof AdminApiError && error.status === 409) {
           message.warning('任务正在执行中，请等待本次结束');
@@ -472,15 +389,101 @@ export function TasksPage({
     })();
   };
 
-  const taskOptions = useMemo(
-    () =>
-      tasks.length > 0
-        ? tasks.map((task) => ({ value: task.key, label: task.label }))
-        : FALLBACK_TASK_OPTIONS,
-    [tasks],
-  );
+  const taskOptions = useMemo(() => {
+    const labels = new Map(
+      FALLBACK_TASK_OPTIONS.map(({ value, label }) => [value, label]),
+    );
+    for (const task of tasks) labels.set(task.key, task.label);
+    return Array.from(labels, ([value, label]) => ({ value, label }));
+  }, [tasks]);
 
-  const columns: TableColumnsType<AdminTaskRun> = [
+  const taskColumns: TableColumnsType<AdminTaskSummary> = [
+    {
+      title: '任务',
+      key: 'task',
+      width: '22%',
+      render: (_, task) => (
+        <Flex vertical gap={2}>
+          <Typography.Text strong title={task.description}>
+            {task.label}
+          </Typography.Text>
+          <Typography.Text type="secondary" className="tasks-meta">
+            {task.key}
+          </Typography.Text>
+        </Flex>
+      ),
+    },
+    {
+      title: '自动调度',
+      dataIndex: 'enabled',
+      width: '10%',
+      render: (enabled: boolean) => (
+        <Tag color={enabled ? 'success' : 'default'}>
+          {enabled ? '启用' : '停用'}
+        </Tag>
+      ),
+    },
+    {
+      title: 'Cron / 时区',
+      key: 'schedule',
+      width: '14%',
+      render: (_, task) => (
+        <Flex vertical gap={2}>
+          <code>{task.cronExpression ?? '—'}</code>
+          <Typography.Text type="secondary" className="tasks-meta">
+            {task.timezone ?? '进程时区'}
+          </Typography.Text>
+        </Flex>
+      ),
+    },
+    {
+      title: '下次自动执行',
+      key: 'nextRun',
+      width: '18%',
+      render: (_, task) => <NextRunText task={task} />,
+    },
+    {
+      title: '最近执行',
+      dataIndex: 'lastRun',
+      width: '22%',
+      render: (run: AdminTaskSummary['lastRun']) =>
+        run ? (
+          <Flex vertical gap={2}>
+            <Space size={4} wrap>
+              <RunStatusTag status={run.status} />
+              <TriggerTag trigger={run.trigger} />
+              {run.durationMs !== undefined && (
+                <Typography.Text type="secondary" className="tasks-meta">
+                  {formatDuration(run.durationMs)}
+                </Typography.Text>
+              )}
+            </Space>
+            <Typography.Text type="secondary" className="tasks-meta">
+              {formatDateTime(run.startedAt)}
+            </Typography.Text>
+          </Flex>
+        ) : (
+          <Typography.Text type="secondary">暂无记录</Typography.Text>
+        ),
+    },
+    {
+      title: '操作',
+      key: 'action',
+      width: '14%',
+      align: 'right',
+      fixed: 'end',
+      render: (_, task) => (
+        <TaskTrigger
+          task={task}
+          submitting={triggeringKey === task.key}
+          disabled={triggeringKey !== null && triggeringKey !== task.key}
+          onTrigger={() => handleTrigger(task)}
+        />
+      ),
+    },
+  ];
+
+  const runsColumns: TableColumnsType<AdminTaskRun> = [
     {
       title: '任务',
       dataIndex: 'taskLabel',
@@ -545,70 +548,13 @@ export function TasksPage({
     }));
   };
 
-  /**
-   * 自动执行记录从任务中心上线后才开始产生，筛选 cron 且为空时容易误以为功能坏了，
-   * 这里换成解释性文案，而不是通用的「暂无执行记录」。
-   */
-  const emptyText =
-    query.trigger === 'cron' ? (
-      <Empty
-        description={
-          <Flex vertical gap={4} align="center">
-            <Typography.Text strong>没有自动执行记录</Typography.Text>
-            <Typography.Text
-              type="secondary"
-              style={{ maxWidth: 480, textAlign: 'center' }}
-            >
-              自动执行记录从本功能上线后开始产生；任务停用或还没到「下次自动执行」时间时不会出现自动记录。
-            </Typography.Text>
-          </Flex>
-        }
-      />
-    ) : (
-      <Empty description="暂无执行记录" />
-    );
-
-  return (
-    <Flex vertical gap={16}>
-      <Flex justify="space-between" align="flex-start" gap={16} wrap>
-        <div style={{ minWidth: 280, flex: '1 1 560px' }}>
-          <Space size={[8, 8]} wrap align="center">
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              定时任务
-            </Typography.Title>
-            <Tag color="blue">{tasks.length > 0 ? tasks.length : 3} 个任务</Tag>
-            {hasRunning && (
-              <Tag color="processing" icon={<SyncOutlined spin />}>
-                自动刷新中
-              </Tag>
-            )}
-          </Space>
-          <Typography.Paragraph
-            type="secondary"
-            style={{ margin: '8px 0 0', maxWidth: 860 }}
-          >
-            {
-              '热榜抓取、每日简报、新闻简报共三个任务。Cron 自动调度与手动触发共用同一把执行锁，执行记录保留 30 天。'
-            }
-            {
-              '自动执行记录从本功能上线后开始产生；任务停用或未到下次执行时间时不会出现自动记录。'
-            }
-          </Typography.Paragraph>
-        </div>
-        <Button
-          icon={<ReloadOutlined />}
-          loading={refreshing}
-          onClick={handleRefresh}
-        >
-          刷新
-        </Button>
-      </Flex>
-
+  const overview = (
+    <Flex vertical gap={12}>
       {tasksError && (
         <Alert
           type="error"
           showIcon
-          message="任务概览加载失败"
+          title="任务概览加载失败"
           description={tasksError}
           action={
             <Button size="small" onClick={() => void loadTasks()}>
@@ -617,116 +563,102 @@ export function TasksPage({
           }
         />
       )}
-
-      {tasksLoading && tasks.length === 0 ? (
-        <Row gutter={[16, 16]}>
-          {[0, 1, 2].map((index) => (
-            <Col xs={24} md={12} xl={8} key={index}>
-              <Card>
-                <Skeleton active paragraph={{ rows: 4 }} />
-              </Card>
-            </Col>
-          ))}
-        </Row>
-      ) : tasks.length === 0 ? (
-        <Card>
-          <Empty description="暂无任务" />
-        </Card>
-      ) : (
-        <Row gutter={[16, 16]}>
-          {tasks.map((task) => (
-            <Col xs={24} md={12} xl={8} key={task.key}>
-              <TaskCard
-                task={task}
-                submitting={triggeringKey === task.key}
-                triggerDisabled={
-                  triggeringKey !== null && triggeringKey !== task.key
-                }
-                onTrigger={() => handleTrigger(task)}
+      <Card styles={{ body: { padding: 0 } }}>
+        <Table<AdminTaskSummary>
+          rowKey="key"
+          columns={taskColumns}
+          dataSource={tasks}
+          loading={tasksLoading}
+          size="small"
+          scroll={{ x: 900 }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无任务"
               />
-            </Col>
-          ))}
-        </Row>
-      )}
+            ),
+          }}
+          pagination={false}
+        />
+      </Card>
+    </Flex>
+  );
 
-      <Card
-        title="执行记录"
-        extra={
-          <Space wrap>
-            <Select<AdminTaskKey>
-              allowClear
-              placeholder="全部任务"
-              style={{ width: 160 }}
-              value={query.taskKey}
-              options={taskOptions}
-              onChange={(value) =>
-                setQuery((previous) => ({
-                  ...previous,
-                  page: 1,
-                  taskKey: value,
-                }))
-              }
-            />
-            <Select<AdminTaskRunStatus>
-              allowClear
-              placeholder="全部状态"
-              style={{ width: 140 }}
-              value={query.status}
-              options={STATUS_OPTIONS}
-              onChange={(value) =>
-                setQuery((previous) => ({
-                  ...previous,
-                  page: 1,
-                  status: value,
-                }))
-              }
-            />
-            <Select<AdminTaskRunTrigger>
-              allowClear
-              placeholder="全部触发方式"
-              style={{ width: 160 }}
-              value={query.trigger}
-              options={TRIGGER_OPTIONS}
-              onChange={(value) =>
-                setQuery((previous) => ({
-                  ...previous,
-                  page: 1,
-                  trigger: value,
-                }))
-              }
-            />
-            <Button
-              icon={<ReloadOutlined />}
-              disabled={runsLoading}
-              onClick={() => void loadRuns(query)}
-            >
-              刷新记录
-            </Button>
-          </Space>
-        }
-      >
-        {runsError && (
-          <Alert
-            type="error"
-            showIcon
-            message="执行记录加载失败"
-            description={runsError}
-            style={{ marginBottom: 16 }}
-            action={
-              <Button size="small" onClick={() => void loadRuns(query)}>
-                重试
-              </Button>
+  const history = (
+    <Flex vertical gap={12}>
+      <Flex align="center" justify="space-between" gap={8} wrap>
+        <Flex gap={8} wrap>
+          <Select<AdminTaskKey>
+            aria-label="按任务筛选记录"
+            allowClear
+            placeholder="全部任务"
+            style={{ width: 152 }}
+            value={query.taskKey}
+            options={taskOptions}
+            onChange={(taskKey) =>
+              setQuery((previous) => ({ ...previous, page: 1, taskKey }))
             }
           />
-        )}
+          <Select<AdminTaskRunStatus>
+            aria-label="按状态筛选记录"
+            allowClear
+            placeholder="全部状态"
+            style={{ width: 120 }}
+            value={query.status}
+            options={STATUS_OPTIONS}
+            onChange={(status) =>
+              setQuery((previous) => ({ ...previous, page: 1, status }))
+            }
+          />
+          <Select<AdminTaskRunTrigger>
+            aria-label="按触发方式筛选记录"
+            allowClear
+            placeholder="全部触发方式"
+            style={{ width: 152 }}
+            value={query.trigger}
+            options={TRIGGER_OPTIONS}
+            onChange={(trigger) =>
+              setQuery((previous) => ({ ...previous, page: 1, trigger }))
+            }
+          />
+        </Flex>
+        <Typography.Text type="secondary" className="tasks-meta">
+          保留最近 30 天
+        </Typography.Text>
+      </Flex>
+      {runsError && (
+        <Alert
+          type="error"
+          showIcon
+          title="执行记录加载失败"
+          description={runsError}
+          action={
+            <Button size="small" onClick={() => void loadRuns(query)}>
+              重试
+            </Button>
+          }
+        />
+      )}
+      <Card styles={{ body: { padding: 0 } }}>
         <Table<AdminTaskRun>
           rowKey="id"
-          columns={columns}
+          columns={runsColumns}
           dataSource={runs}
           loading={runsLoading}
-          size="middle"
+          size="small"
           scroll={{ x: 900 }}
-          locale={{ emptyText }}
+          styles={{ pagination: { root: { paddingInline: 12 } } }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  query.trigger === 'cron' ? '暂无自动执行记录' : '暂无执行记录'
+                }
+              />
+            ),
+          }}
           pagination={{
             current: query.page,
             pageSize: query.limit,
@@ -738,6 +670,41 @@ export function TasksPage({
           }}
         />
       </Card>
+    </Flex>
+  );
+
+  return (
+    <Flex vertical gap={8} className="tasks-page">
+      <Flex align="center" gap={12} wrap>
+        <Typography.Title level={4} style={{ margin: 0 }}>
+          定时任务
+        </Typography.Title>
+        {hasRunning && (
+          <Tag color="processing" icon={<SyncOutlined spin />}>
+            自动刷新中
+          </Tag>
+        )}
+      </Flex>
+      <Tabs
+        activeKey={activeTab}
+        onChange={handleTabChange}
+        destroyOnHidden
+        styles={{ header: { marginBottom: 12 } }}
+        tabBarExtraContent={
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={activeTab === 'overview' ? tasksLoading : runsLoading}
+            onClick={handleRefresh}
+          >
+            刷新
+          </Button>
+        }
+        items={[
+          { key: 'overview', label: '任务概览', children: overview },
+          { key: 'runs', label: '执行记录', children: history },
+        ]}
+      />
 
       <Modal
         title={detailRun ? `执行详情 · ${detailRun.taskLabel}` : '执行详情'}

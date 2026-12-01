@@ -246,6 +246,7 @@ export interface AdminXPostAccount extends XPostAccountInfo {
   id: string;
   enabled: boolean;
   visible: boolean;
+  removedAt: string | null;
   intervalMinutes: number;
   availability: 'public' | 'review_required';
   revision: number;
@@ -274,6 +275,7 @@ export interface AdminXPostProviderState {
 }
 
 export interface AdminXPostAccountFilters {
+  scope?: 'monitored' | 'all';
   q?: string;
   state?: 'enabled' | 'paused' | 'review_required';
   visibility?: 'public' | 'hidden';

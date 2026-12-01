@@ -29,6 +29,7 @@ import type {
 import {
   editXPostAccount,
   listXPostAccounts,
+  removeXPostAccount,
   revalidateXPostAccount,
 } from '../../api/admin';
 import { Link, navigate, routeQuery } from '../../router';
@@ -143,11 +144,19 @@ export function AccountsConfigPage({
 
   async function changeAccount(
     account: AdminXPostAccount,
-    action: 'revalidate' | 'toggle' | 'hide',
+    action: 'revalidate' | 'toggle' | 'hide' | 'remove',
   ) {
     setActionId(account.id);
     try {
-      if (action === 'revalidate') {
+      if (action === 'remove') {
+        await removeXPostAccount(account.id, account.revision);
+        message.success('已删除监控账号');
+        if (page > 1 && data?.items.length === 1) {
+          updateQuery(location, {
+            page: page > 2 ? String(page - 1) : undefined,
+          });
+        }
+      } else if (action === 'revalidate') {
         await revalidateXPostAccount(account.id);
         message.success('账号资料已校验');
       } else {
@@ -204,6 +213,12 @@ export function AccountsConfigPage({
           danger: true,
           disabled: changing || (!account.enabled && !account.visible),
         },
+        {
+          key: 'remove',
+          label: '删除监控账号',
+          danger: true,
+          disabled: changing,
+        },
       ],
       onClick: ({ key }) => {
         if (key === 'sync') void sync.start(account.id);
@@ -217,6 +232,18 @@ export function AccountsConfigPage({
             cancelText: '取消',
             okButtonProps: { danger: true },
             onOk: () => changeAccount(account, 'hide'),
+          });
+        }
+        if (key === 'remove') {
+          modal.confirm({
+            title: `删除监控账号 @${account.username}？`,
+            content:
+              '该账号将停止同步，并从监控名单和访客页移除。已归档的帖子仍可在后台「帖子浏览」中查看。',
+            okText: '删除监控账号',
+            cancelText: '取消',
+            okButtonProps: { danger: true },
+            focusable: { autoFocusButton: 'cancel' },
+            onOk: () => changeAccount(account, 'remove'),
           });
         }
       },

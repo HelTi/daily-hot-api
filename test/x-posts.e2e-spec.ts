@@ -19,6 +19,7 @@ import { configValidationSchema } from '../src/config/validation.schema';
 import { CacheService } from '../src/cache/cache.service';
 import { XPostAccountRepository } from '../src/database/repositories/x-post-account.repository';
 import { XPostRepository } from '../src/database/repositories/x-post.repository';
+import type { XPostAccount } from '../src/database/schemas/x-post-account.schema';
 import { TaskRunRepository } from '../src/database/repositories/task-run.repository';
 import {
   XPostUsageRepository,
@@ -178,7 +179,13 @@ runWithMongo('X 帖子模块 (e2e)', () => {
     return request(app.getHttpServer());
   }
 
-  function adminWrite(method: 'post' | 'patch', path: string) {
+  function adminRead(path: string) {
+    return api()
+      .get('/api/admin/x-posts' + path)
+      .set('Cookie', cookie);
+  }
+
+  function adminWrite(method: 'post' | 'patch' | 'delete', path: string) {
     return api()
       [method]('/api/admin/x-posts' + path)
       .set('Cookie', cookie)
@@ -186,10 +193,10 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       .set('X-CSRF-Token', csrfToken);
   }
 
-  async function trigger() {
+  async function trigger(id = accountId) {
     const response = await adminWrite(
       'post',
-      '/accounts/' + accountId + '/sync',
+      '/accounts/' + id + '/sync',
     ).expect(202);
     return (response.body as { runId: string }).runId;
   }
@@ -530,10 +537,6 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       }),
     );
 
-    const adminRead = (path: string) =>
-      api()
-        .get('/api/admin/x-posts' + path)
-        .set('Cookie', cookie);
     await api().get('/api/admin/x-posts/posts').expect(401);
     await api().get('/api/admin/x-posts/accounts/78').expect(401);
     await adminRead('/accounts')
@@ -599,6 +602,182 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       .expect(400);
     await adminRead('/posts').query({ type: 'unknown' }).expect(400);
     expect(get.mock.calls).toHaveLength(before);
+  });
+
+  it('removes an account from monitoring while preserving its archive and allowing re-addition', async () => {
+    const id = '91';
+    const username = 'ArchiveFixture';
+    const path = '/accounts/' + id;
+    const publicPath = '/api/x-posts/accounts/' + username + '/posts';
+    const archiveText = 'Saved post from ArchiveFixture';
+    const profile = of({
+      status: 200,
+      data: {
+        id_str: id,
+        screen_name: username,
+        name: username,
+        protected: false,
+      },
+      headers: {},
+    });
+    const archiveTweet = (offset: number) =>
+      tweet(offset, {
+        user: { id_str: id, screen_name: username },
+        full_text: archiveText,
+      });
+
+    get.mockReturnValueOnce(profile);
+    const created = await adminWrite('post', '/accounts')
+      .send({ username })
+      .expect(201);
+    const { revision: baseRevision } = created.body as { revision: number };
+    await connection
+      .collection<XPostAccount>('x_post_accounts')
+      .updateOne({ _id: id }, { $unset: { removedAt: '' } });
+    searchReplies.push(result([archiveTweet(300)]));
+    expect(await completed(await trigger(id))).toMatchObject({
+      summary: { success: 1, inserted: 1 },
+    });
+    await api().get(publicPath).expect(200);
+    await adminRead('/accounts')
+      .query({ q: username })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ total: 1, items: [{ id }] }),
+      );
+
+    const remove = () => adminWrite('delete', path).query({ baseRevision });
+    await api()
+      .delete('/api/admin/x-posts' + path)
+      .set('Origin', origin)
+      .query({ baseRevision })
+      .expect(401);
+    await api()
+      .delete('/api/admin/x-posts' + path)
+      .set('Origin', origin)
+      .set('Cookie', cookie)
+      .query({ baseRevision })
+      .expect(403);
+    await adminWrite('delete', path).expect(400);
+    await adminWrite('delete', '/accounts/123456789')
+      .query({ baseRevision })
+      .expect(404);
+
+    let completePage: (reply: FixtureReply) => void = () => undefined;
+    searchReplies.push(new Promise((resolve) => (completePage = resolve)));
+    const inFlight = await trigger(id);
+    try {
+      for (
+        let attempt = 0;
+        searchReplies.length > 0 && attempt < 60;
+        attempt++
+      ) {
+        await setTimeout(25);
+      }
+      expect(searchReplies).toHaveLength(0);
+      const calls = get.mock.calls.length;
+      await remove().expect(204);
+      await remove().expect(204);
+      expect(get.mock.calls).toHaveLength(calls);
+    } finally {
+      completePage(result([archiveTweet(301)]));
+    }
+    expect(await completed(inFlight)).toMatchObject({
+      summary: { skipped: 1, inserted: 0 },
+    });
+
+    await adminRead('/accounts')
+      .query({ q: username })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ total: 0, items: [] }),
+      );
+    await adminRead('/accounts')
+      .query({ scope: 'all', q: username })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          items: [
+            {
+              id,
+              enabled: false,
+              visible: false,
+              nextSyncAt: null,
+              removedAt: expect.any(String),
+            },
+          ],
+          total: 1,
+        }),
+      );
+    await api().get(publicPath).expect(404);
+    await api()
+      .get('/api/x-posts/accounts')
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body.items).not.toEqual(
+          expect.arrayContaining([expect.objectContaining({ username })]),
+        ),
+      );
+    await adminWrite('post', path + '/sync').expect(404);
+    await adminWrite('patch', path)
+      .send({ baseRevision: baseRevision + 1, enabled: true })
+      .expect(404);
+    await adminRead(path + '/posts')
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ items: [{ tweetId: tweetId(300) }] }),
+      );
+    await adminRead('/posts')
+      .query({ q: archiveText })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          items: [{ tweetId: tweetId(300), author: { id, username } }],
+        }),
+      );
+
+    get.mockReturnValueOnce(profile);
+    searchReplies.push(result([]));
+    await adminWrite('post', '/preview')
+      .send({ username })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ monitoredAccountId: null }),
+      );
+    get.mockReturnValueOnce(profile);
+    await adminWrite('post', '/accounts')
+      .send({ username, intervalMinutes: 60 })
+      .expect(201)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          id,
+          enabled: true,
+          intervalMinutes: 60,
+          removedAt: null,
+          revision: baseRevision + 2,
+        }),
+      );
+    await remove()
+      .expect(409)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          code: 'revision_conflict',
+          currentRevision: baseRevision + 2,
+        }),
+      );
+    await api()
+      .get(publicPath)
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ items: [{ tweetId: tweetId(300) }] }),
+      );
+    searchReplies.push(result([]));
+    expect(await completed(await trigger(id))).toMatchObject({
+      summary: { success: 1, inserted: 0 },
+    });
+    expect(get.mock.lastCall?.[1].params.query).toContain(
+      'since_id:' + tweetId(300),
+    );
   });
 
   it('atomically shares the daily quota across concurrent reservations', async () => {

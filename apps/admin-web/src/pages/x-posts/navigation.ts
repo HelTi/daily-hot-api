@@ -2,7 +2,7 @@ import { navigate, routeQuery } from '../../router';
 
 export const POSTS_PATH = '/x-posts';
 export const CONFIG_PATH = POSTS_PATH + '/config';
-export const X_SYNC_RUNS_PATH = '/tasks?taskKey=x-posts-sync';
+export const X_SYNC_RUNS_PATH = '/tasks?tab=runs&taskKey=x-posts-sync';
 
 export function accountIdFromPath(path: string): string | undefined {
   return /^\/x-posts\/accounts\/([1-9][0-9]{0,19})$/.exec(path)?.[1];
