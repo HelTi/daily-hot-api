@@ -46,6 +46,23 @@ const accountId = '42';
 const baseId = 2127203455595446272n;
 const tweetId = (offset: number) => (baseId + BigInt(offset)).toString();
 
+// 扫描进度、任务收尾都在进程内异步完成；慢 CI/冷启动下留足 10 秒，
+// 避免固定 1.5 秒的轮询上限造成 flaky。
+const WAIT_TIMEOUT_MS = 10_000;
+const WAIT_INTERVAL_MS = 50;
+
+async function waitUntil(
+  condition: () => boolean | Promise<boolean>,
+  message: string,
+): Promise<void> {
+  const deadline = Date.now() + WAIT_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (await condition()) return;
+    await setTimeout(WAIT_INTERVAL_MS);
+  }
+  throw new Error('Timed out waiting for ' + message);
+}
+
 function isolatedMongoUri(uri: string): string {
   const url = new URL(uri);
   url.pathname = '/x_posts_test_' + randomBytes(8).toString('hex');
@@ -210,7 +227,8 @@ runWithMongo('X 帖子模块 (e2e)', () => {
   }
 
   async function completed(runId: string) {
-    for (let attempt = 0; attempt < 60; attempt += 1) {
+    const deadline = Date.now() + WAIT_TIMEOUT_MS;
+    while (Date.now() < deadline) {
       const response = await api()
         .get('/api/admin/tasks/runs?taskKey=x-posts-sync')
         .set('Cookie', cookie)
@@ -224,7 +242,7 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       };
       const run = body.items.find((entry) => entry.id === runId);
       if (run && run.status !== 'running') return run;
-      await setTimeout(25);
+      await setTimeout(WAIT_INTERVAL_MS);
     }
     throw new Error('Timed out waiting for X sync');
   }
@@ -461,13 +479,10 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       }),
     );
     const inFlight = await trigger();
-    for (
-      let attempt = 0;
-      searchReplies.length > 0 && attempt < 60;
-      attempt += 1
-    ) {
-      await setTimeout(25);
-    }
+    await waitUntil(
+      () => searchReplies.length === 0,
+      'the in-flight scan to block on the fixture reply',
+    );
     expect(searchReplies).toHaveLength(0);
     const current = await accounts.findById(accountId);
     await adminWrite('patch', '/accounts/' + accountId)
@@ -678,13 +693,10 @@ runWithMongo('X 帖子模块 (e2e)', () => {
     searchReplies.push(new Promise((resolve) => (completePage = resolve)));
     const inFlight = await trigger(id);
     try {
-      for (
-        let attempt = 0;
-        searchReplies.length > 0 && attempt < 60;
-        attempt++
-      ) {
-        await setTimeout(25);
-      }
+      await waitUntil(
+        () => searchReplies.length === 0,
+        'the in-flight scan to block on the fixture reply',
+      );
       expect(searchReplies).toHaveLength(0);
       const calls = get.mock.calls.length;
       await remove().expect(204);
