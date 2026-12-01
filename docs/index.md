@@ -36,7 +36,7 @@ features:
     linkText: 查看新闻简报
   - icon: ⏱️
     title: 动态调度
-    details: 在运行时启动、停止、触发和重新配置热点抓取及每日简报任务。
+    details: 在管理后台为热榜抓取、两类简报与 X 帖子扫描设置自动执行计划；也保留运行时启动、停止、触发和重新配置热点抓取及每日简报任务的运维接口。
     link: /guide/scheduler
     linkText: 管理任务
   - icon: 🧩
@@ -51,7 +51,7 @@ features:
     linkText: 部署服务
   - icon: 🛠️
     title: 管理后台
-    details: 登录后在浏览器里按模块标签页调整 17 个运行时配置（含 X 帖子开关与 SocialData Key、模型接口地址；密钥只写不读）并独立保存、查看变更记录，并查看定时任务概览、执行记录与手动触发；MongoDB / Redis 连接参数通过「部署配置」管理（重启生效）；需要 MongoDB，默认关闭。
+    details: 登录后在浏览器里按模块标签页调整 17 个运行时配置（含 X 帖子开关与 SocialData Key、模型接口地址；密钥只写不读）并独立保存、查看变更记录；定时任务支持可视化设置执行计划、查看执行记录与手动触发；MongoDB / Redis 连接参数通过「部署配置」管理（重启生效）；需要 MongoDB，默认关闭。
     link: /guide/admin-console
     linkText: 打开管理后台
   - icon: 🖥️

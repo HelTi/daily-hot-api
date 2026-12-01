@@ -1,6 +1,8 @@
 # 定时任务
 
-项目有三套可独立控制的定时任务：热点抓取调度器、AI 每日简报调度器和通用新闻简报调度器。
+项目有四个可独立控制的定时任务：热点抓取、AI 每日简报、通用新闻简报和 X 帖子扫描。
+
+每个任务的自动执行开关与执行计划可以在管理后台「定时任务」页可视化设置（需要 `ADMIN_MODE=read|manage` 和 MongoDB），保存到 `task_schedules` 后立即在本实例生效，其他实例 15 秒内同步。本文档的 `.env` 配置只提供**版本 0 的启动默认值**：某个任务从未在后台保存过计划时使用 `.env`；保存过之后，`.env` 中对应的开关与 Cron 不再生效，需在后台修改（或由运维删除 `task_schedules` 中该任务的文档恢复默认值）。[定时任务中心](/development/admin-console#_7-定时任务中心)
 
 ## 热点抓取调度器
 
@@ -12,7 +14,7 @@ SCHEDULER_CRON_EXPRESSION=0 */12 * * *
 IGNORE_SAVE_SOURCES=v2ex,github
 ```
 
-`SCHEDULER_AUTO_START` 决定应用启动时是否自动启动。运行期间可以通过 API 控制：
+`SCHEDULER_AUTO_START` 是热榜抓取调度的启动默认开关（从未在后台保存计划时生效）。运行期间可以通过 API 控制：
 
 ```bash
 # 查看状态
@@ -115,14 +117,15 @@ curl -X POST http://localhost:6689/api/news-briefs/scheduler/reconfigure
 
 新闻简报调度按 `NEWS_BRIEF_CATEGORIES` 的顺序逐个板块生成；默认 `NEWS_BRIEF_CATEGORY_CONCURRENCY=1` 串行执行，避免同时向模型发起多次付费请求。开发环境建议保持 `NEWS_BRIEF_ENABLED=false`。手动生成接口由 `NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 单独控制，默认关闭并返回 403。
 
-与每日简报调度一样，`NEWS_BRIEF_ENABLED` 只决定进程启动时是否注册 Cron，运行期的启停可以通过上面的接口完成。
+与每日简报调度一样，`NEWS_BRIEF_ENABLED` 只提供启动默认开关（未保存计划时生效）；后台保存计划后以计划为准，运维接口的启停只作用于当前进程。
 
 ## 状态与持久性
 
-- API 启停只改变当前 Node.js 进程的运行状态。
-- 进程重启后会重新读取 `SCHEDULER_AUTO_START`、`BRIEF_ENABLED` 和 `NEWS_BRIEF_ENABLED`。
-- 修改 `.env` 后必须重启服务；仅调用 `reconfigure` 不会让 `ConfigService` 重新读取文件。
-- 多实例部署时，每个进程都会有自己的调度器。应只让一个实例启用自动任务，避免重复抓取和生成。
-- 维护期间可先停止任务，操作结束后再启动，并检查状态接口。
+- **后台保存的计划**是 `read` / `manage` 实例的配置来源：启动时加载，之后每 15 秒比对版本；`off` 模式只使用 `.env` 启动值。
+- `.env` 中的 `SCHEDULER_AUTO_START`、`BRIEF_ENABLED`、`NEWS_BRIEF_ENABLED` 等只在对应任务没有保存计划（版本 0）时决定是否自动执行；重启不会覆盖已保存的计划。
+- 运维接口（`/api/scheduler/*`、`/api/briefs/scheduler/*`、`/api/news-briefs/scheduler/*`）的启停只改变当前 Node.js 进程的运行状态，不写库；下一次后台保存或重启会按持久化计划重建。
+- 修改 `.env` 后需要重启才会被读取；`reconfigure` 只按当前计划重建 Cron，不会重新读取 `.env`。
+- 多实例部署时每个进程都会加载同一份计划。计划按**进程时区**解释，部署时必须统一所有实例的 `TZ`（否则同一 Cron 会在不同绝对时刻各触发一次）；执行记录的唯一 running 锁只能避免同一时刻的并发。若要逐实例停用，只能使用运维接口的当前进程启停，重启后会恢复计划。
+- 维护期间可在后台停用自动执行（手动触发仍可用），或临时停止当前进程的调度，操作结束后恢复。
 
 调度器的代码结构与注册机制见[调度器实现](/development/scheduler)。

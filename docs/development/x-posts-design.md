@@ -54,7 +54,8 @@
 
 帖子的时间存 UTC，接口返回 ISO 8601。帖子按 ID 幂等写入，已保存的内容为抓取时的快照。每个账号保留最新 200 条，按发布时间和 ID 确定顺序。清理在同步后分批进行，临时失败可在下次同步继续。
 
-删除监控账号只更新 `x_post_accounts`。`removedAt` 记录移出时间，同时关闭同步和公开、清空本轮执行与分页状态，并保留账号资料、历史帖子和最后确认的 `lastSeenTweetId`。缺少 `removedAt` 的旧记录仍按正常监控账号处理。再次添加同一 X 用户 ID 时，清除移出标记、更新配置并递增版本，启用后从最后确认的水位继续同步。
+删除监控账号只更新 `x_post_accounts`。`removedAt` 记录移出时间，同时关闭同步和公开、清空本轮执行与分页状态、重置 `consecutiveFailures` 与 `lastErrorCode`，并保留账号资料、历史帖子和最后确认的 `lastSeenTweetId`。缺少 `removedAt` 的旧记录仍按正常监控账号处理。再次添加同一 X 用户 ID 时，清除移出标记、更新配置并递增版本，启用后从最后确认的水位继续同步。
+删除不取消已在途的 SocialData 请求，也不删除帖子：请求可能已经计费，极端窗口内可能补写少量帖子；由于账号已移出、版本已递增，后续进度写入会被过滤条件拒绝，本轮执行收口为 `skipped`。
 
 ## 3. SocialData 接入与同步
 
@@ -153,7 +154,7 @@ SocialData 搜索每返回一条推文收 0.0002 美元，重复或被过滤的�
 | `POST /preview`                 | `{ username }`，返回账号、一页公开帖子及已监控账号 ID `monitoredAccountId`                                |
 | `POST /accounts`                | `{ username, intervalMinutes?, enabled?, visible? }`，成功返回 201 和账号配置                             |
 | `PATCH /accounts/:id`           | `{ baseRevision, intervalMinutes?, enabled?, visible? }`，返回更新后的配置。版本冲突返回 `409` 与当前版本 |
-| `DELETE /accounts/:id?baseRevision=...` | 删除监控设置并保留已归档帖子。成功或已移出返回 `204`，当前配置版本冲突返回 `409`，账号不存在返回 `404` |
+| `DELETE /accounts/:id?baseRevision=...` | 删除监控设置并保留已归档帖子。成功或已移出返回 `204`（空响应体），缺少或非法 `baseRevision` 返回 `400`，当前配置版本冲突返回 `409`，账号不存在返回 `404`，MongoDB 不可用返回 `503 x_storage_unavailable` |
 | `POST /accounts/:id/sync`       | 立即同步一个启用且身份可用的账号，返回 `202 { runId, taskKey, status: "running" }`                        |
 | `POST /accounts/:id/revalidate` | 按绑定 ID 核对账号资料，处理改名或恢复公开状态。若账号状态仍需校验，保留原有进度并返回原因                |
 

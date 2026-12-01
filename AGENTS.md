@@ -76,7 +76,7 @@ DAILY_HOT_API_HOME=/tmp/dha-home node bin/daily-hot-api.js stop
 
 ## CLI（npm 包）
 
-`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。当前已发布 `0.3.0`（新增 X 帖子监控，管理后台增强）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
+`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。当前已发布 `0.3.0`（新增 X 帖子监控，管理后台增强），本次准备发布 `0.4.0`（任务中心可视化执行计划、X 监控账号删除）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
 
 代码结构：
 
@@ -416,6 +416,8 @@ src/task-runs/
 src/task-schedules/
   task-schedules.service.ts       统一注册 CronJob，加载和保存每个任务的自动开关、Cron、时区与版本
   task-schedule-plan.ts           校验并编译结构化执行计划，识别可在选择器中表示的旧 Cron
+  cron-next-run.ts                nextRunAt 计算（显式传时区；从 src/admin/tasks 迁入）
+  task-schedules.module.ts        只依赖 DatabaseModule，四个调度器与 AdminModule 共用单例
 src/database/schemas/task-schedule.schema.ts
                                   task_schedules：按任务键保存调度计划，无 TTL
 src/database/repositories/task-schedule.repository.ts
@@ -528,6 +530,7 @@ Avoid adding another `ScheduleModule.forRoot()` unless necessary. If refactoring
 - Design and API contract are in `docs/development/x-posts-design.md`. `X_POSTS_ENABLED` defaults to false. Admin account management uses `ADMIN_MODE=manage`.
 - `X_POSTS_ENABLED` / `SOCIALDATA_API_KEY` / `SOCIALDATA_TIMEOUT_MS` / `X_POSTS_DAILY_REQUEST_LIMIT` 可被运行时配置覆盖。`XPostsConfigService` 通过 `RuntimeSettingsService.getCurrentOverrides()` 读取覆盖，默认使用启动值。自动扫描同时要求任务计划已启用、运行时配置已就绪、模块开启且密钥非空。任务中心可修改按服务器时间执行的扫描计划，各账号仍使用自己的同步间隔。
 - Visitors use `/x-posts` or `GET /api/x-posts/accounts/:username/posts` to read stored posts from public watch accounts. Admin preview and synchronization use the SocialData Bearer key and share a MongoDB request quota.
+- 监控账号支持软删除（`DELETE /api/admin/x-posts/accounts/:id?baseRevision=`，要求会话 + Origin + CSRF）：只更新 `x_post_accounts.removedAt`，同时关闭同步与公开、清空本轮执行/分页状态，保留账号资料、历史帖子和 `lastSeenTweetId`；监控名单默认 `scope=monitored` 排除已移出账号，访客接口 404，后台「帖子浏览」用 `scope=all` 仍可查存档。重新添加同一 X 用户 ID 时清除 `removedAt`、递增版本并从原水位继续同步。所有账号查询（`claim`/`dueIds`/`compareUpdate`/`hasDue`）都必须带 `removedAt: null`，否则旧扫描会继续写入已移出账号。
 - Bind accounts to the X user ID and verify authors before storage. Persist the page checkpoint after idempotent post writes. Advance `lastSeenTweetId` only after completing the incremental search. Cron and manual runs share the `x-posts-sync` task lock with a 5-minute stale threshold.
 - The X e2e suite uses a fixture SocialData client and an isolated database. Run it with `X_POSTS_TEST_MONGO_URI` pointing to a test MongoDB instance.
 

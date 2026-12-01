@@ -50,7 +50,7 @@ export const SCHEDULED_TASKS: readonly ScheduledTaskDefinition[] = [
   {
     key: X_POSTS_TASK_KEY,
     label: 'X 帖子同步',
-    description: '每分钟检查到期的监控账号，增量抓取并保存公开帖子。',
+    description: '按当前扫描计划检查到期的监控账号，增量抓取并保存公开帖子。',
     staleAfterMinutes: 5,
   },
 ];

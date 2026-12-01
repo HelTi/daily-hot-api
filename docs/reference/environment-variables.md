@@ -50,8 +50,8 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 | --- | --- | --- |
 | `NOT_ALLOWED_REFRESH_SOURCE` | `github,bilibili` | 禁止客户端使用 `noCache=true` 强刷的来源 |
 | `IGNORE_SAVE_SOURCES` | `v2ex,...` | 不写入历史数据库的来源，逗号分隔 |
-| `SCHEDULER_AUTO_START` | `false` | 启动应用时是否自动启动热点调度器 |
-| `SCHEDULER_CRON_EXPRESSION` | `0 */12 * * *` | 热点调度 Cron 表达式 |
+| `SCHEDULER_AUTO_START` | `false` | 热榜调度的启动默认开关（后台保存过执行计划时以计划为准） |
+| `SCHEDULER_CRON_EXPRESSION` | `0 */12 * * *` | 热榜抓取的启动默认 Cron（首次启动或未保存计划时使用） |
 
 热榜、两类简报与 X 帖子的调度可在「定时任务」保存。`read` / `manage` 实例优先使用已保存的计划，新计划按服务进程时区执行。未保存时使用启动默认值。简报日期继续按各自的 `BRIEF_TIMEZONE` 或 `NEWS_BRIEF_TIMEZONE` 计算。 [定时任务管理](/development/admin-console#_7-定时任务中心)
 
@@ -72,9 +72,9 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 
 | 变量 | 示例值 | 说明 |
 | --- | --- | --- |
-| `BRIEF_ENABLED` | `false` | 启动应用时是否启用简报调度 |
-| `BRIEF_CRON_EXPRESSION` | `0 12 * * *` | 简报生成 Cron 表达式 |
-| `BRIEF_TIMEZONE` | `Asia/Shanghai` | 简报日期和 Cron 时区 |
+| `BRIEF_ENABLED` | `false` | 简报调度的启动默认开关（后台保存过执行计划时以计划为准） |
+| `BRIEF_CRON_EXPRESSION` | `0 12 * * *` | 简报生成的启动默认 Cron（首次启动或未保存计划时使用） |
+| `BRIEF_TIMEZONE` | `Asia/Shanghai` | 简报日期时区；未保存执行计划时也作为 Cron 时区 |
 | `BRIEF_SOURCES` | `cls,yicai,...` | 参与简报的热榜来源，需在 `source_configs` 中处于启用状态 |
 | `BRIEF_LOOKBACK_HOURS` | `24` | 历史热点回看窗口，单位小时 |
 | `BRIEF_TOP_ITEMS_PER_SOURCE` | `10` | 每个来源最多参与分析的条目数 |
@@ -91,9 +91,9 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 
 | 变量 | 示例值 | 说明 |
 | --- | --- | --- |
-| `NEWS_BRIEF_ENABLED` | `false` | 启动应用时是否注册新闻简报 Cron |
-| `NEWS_BRIEF_CRON_EXPRESSION` | `30 8 * * *` | 新闻简报生成 Cron 表达式 |
-| `NEWS_BRIEF_TIMEZONE` | `Asia/Shanghai` | 简报日期和 Cron 时区 |
+| `NEWS_BRIEF_ENABLED` | `false` | 新闻简报调度的启动默认开关（后台保存过执行计划时以计划为准） |
+| `NEWS_BRIEF_CRON_EXPRESSION` | `30 8 * * *` | 新闻简报生成的启动默认 Cron（首次启动或未保存计划时使用） |
+| `NEWS_BRIEF_TIMEZONE` | `Asia/Shanghai` | 简报日期时区；未保存执行计划时也作为 Cron 时区 |
 | `NEWS_BRIEF_CATEGORIES` | `finance,general,tech,sports` | 启用的板块及顺序，可选 `finance`、`general`、`tech`、`sports`；未知板块会导致启动失败 |
 | `NEWS_BRIEF_LOOKBACK_HOURS` | `24` | 历史热点回看窗口，单位小时 |
 | `NEWS_BRIEF_TOP_ITEMS_PER_SOURCE` | `8` | 每个来源最多纳入的候选条数 |
