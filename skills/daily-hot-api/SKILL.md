@@ -2,13 +2,13 @@
 name: daily-hot-api
 description: Fetch real-time trending/hot lists from 60+ Chinese and global platforms (Weibo 微博热搜, Zhihu 知乎热榜, Bilibili, Baidu, Douyin 抖音, Toutiao, Hacker News, GitHub, 财联社, 同花顺, etc.), search saved hot-item history, and read AI daily briefs through a local or self-hosted daily-hot-api service. Use when the user asks about 热搜/热榜/今日热点/舆情/趋势/榜单, what is trending on a Chinese platform, wants a cross-platform digest, or asks for a daily brief. Do not use for fetching full article text, scraping arbitrary URLs, or general web news without a hot-list source.
 license: MIT
-compatibility: Requires Node.js >= 22.20 and npx; npm registry and hot-list upstream sites must be reachable. First run downloads @ttkit/daily-hot-api (~0.8 MB) and starts a local service. Tested on Node 22.23.2 and 24.x; the CLI package itself declares >= 24.
+compatibility: Requires Node.js >= 22.20 and npx; npm registry and hot-list upstream sites must be reachable. First run downloads @ttkit/daily-hot-api (~0.85 MB) and starts a local service. Tested on Node 22.23.2 and 24.x; the CLI package itself declares >= 24.
 metadata:
   author: Helti
-  version: "1.1.3"
+  version: "1.1.4"
   homepage: https://helti.github.io/daily-hot-api/
   repository: https://github.com/HelTi/daily-hot-api
-  cli-version: "0.3.0"
+  cli-version: "0.4.0"
 ---
 
 # daily-hot-api
