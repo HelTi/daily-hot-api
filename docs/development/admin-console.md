@@ -49,7 +49,7 @@
 - **HTTP 超时**（`REQUEST_TIMEOUT`）：只影响之后的、未显式指定超时的上游请求（GET 与 POST 都适用）。
 - **热榜默认值**（`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`）：下一次热榜请求生效；请求里显式指定 `rss` 的仍以请求为准。
 - **两类简报**（来源、条数、板块、模型、接口地址、重试）：下一次生成任务生效。每次生成在**入口捕获一次只读参数快照**并显式传递，因此生成中途保存不会改变正在跑的这次；本次写库记录的模型名与实际请求一致。
-- **X 帖子**（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）：下一次访客请求、SocialData 调用与每分钟同步扫描生效。扫描 Cron 常驻注册，每轮读一次配置，因此开关/密钥保存后不需要重启进程；关闭模块只停止采集和接口，不删除已存帖子与监控账号。
+- **X 帖子**（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）在下一次访客请求、SocialData 调用或同步扫描生效。扫描每轮读取模块开关和密钥，扫描时间和启停由「定时任务」管理。关闭模块后保留已存帖子与监控账号。
 - 首次读取主库成功之前，依赖快照的业务入口返回 `503`（不会在「未知配置」下开始抓取或生成），Cron 任务跳过本次执行；`/health` 仍保持进程存活探测，发布验收看 `/ready`。
 
 ### 1.4 版本冲突
@@ -70,17 +70,19 @@
 
 ### 1.7 定时任务中心
 
-左侧菜单「定时任务」（`/admin/#/tasks`）展示任务的实时启用状态、Cron 表达式、时区和最近一次执行，并提供执行记录（服务端分页、按任务/状态筛选）与手动触发（`202` 后轮询记录）。调度器的启停与 Cron 由既有运维接口和部署配置管理。细节见[第 7 节](#_7-定时任务中心)。
+左侧菜单「定时任务」（`/admin/#/tasks`）展示任务的实时状态和最近一次执行。可从任务行的齿轮按钮设置执行频率、日期、时间和自动执行开关，也可查看执行记录和手动触发。细节见[定时任务中心](#_7-定时任务中心)。
 
 ### 1.8 X 名人帖子
 
-后台侧栏提供「X 帖子」入口。设置 `X_POSTS_ENABLED=true` 并重启后即可使用，模块关闭时页面显示启用说明。
+后台侧栏提供「X 帖子」入口。设置 `X_POSTS_ENABLED=true` 并重启后即可使用，模块关闭时页面显示启用说明。界面截图与用户操作见[管理后台使用指南](/guide/admin-console#x-帖子)。
 
-- **帖子浏览**（`/admin/#/x-posts`）展示全部监控账号的存档时间线。支持搜索正文、筛选原创、引用和媒体、加载更早帖子。引用帖会直接展开被引用帖的作者、正文和媒体预览；早于引用快照上线的存档只显示引用链接。点击作者可打开账号详情，返回时保留列表筛选。
+- **帖子浏览**（`/admin/#/x-posts`）展示全部账号的存档时间线，包括已移出监控的账号。支持按账号搜索存档，也可搜索正文、筛选原创、引用和媒体、加载更早帖子。引用帖会直接展开被引用帖的作者、正文和媒体预览，早于引用快照上线的存档显示引用链接。点击作者可打开账号详情，返回时保留列表筛选。
 - **账号详情**（`/admin/#/x-posts/accounts/:id`）展示单账号存档、归档数量、同步时间和公开状态。可放大媒体预览、复制原帖链接、立即同步或重新校验。手动同步完成后，页面显示新增数或失败原因并刷新存档。
 - **监控配置**（`/admin/#/x-posts/config`）展示今日用量、已知费用估算及可按账号、状态和可见性筛选的名单。配置 `SOCIALDATA_API_KEY` 后，可在「添加账号」中试查，确认资料后设置同步间隔与公开状态。启用的账号会进入下一次到期扫描。
 
 浏览和筛选只读取 MongoDB。暂停同步会保留帖子，关闭公开会从访客页移除账号。清空 Key 并重启可暂停整个采集。 [接口与同步行为](/development/x-posts-design)
+
+在监控账号行的「更多操作」菜单中选择「删除监控账号」并确认，即可停止同步并从监控名单和访客页移除该账号。已保存的帖子可在「帖子浏览 → 账号存档」中查看，同一账号也可重新添加。
 
 ### 1.9 部署配置（重启生效）
 
@@ -115,7 +117,7 @@
 | 共用模型 | `AI_MODEL` | 去除首尾空白后 1–128 字符 | 两类简报的下一次生成；请求发往当前的模型接口地址 |
 | 共用模型 | `OPENAI_API_BASE_URL` | 与启动地址同协议、主机和端口的 http/https URL（≤2048 字符，禁止内嵌用户信息） | 可调整接口路径。仅当 SDK 默认地址同源时才允许留空 |
 | 共用模型 | `AI_MAX_RETRIES` | 整数，0–5，单位次 | 两类简报的下一次生成；`0` 表示关闭 SDK 的 HTTP 重试，内容解析重试另有规则 |
-| X 帖子 | `X_POSTS_ENABLED` | 布尔值 | 下一次访客请求与每分钟同步扫描；关闭后访客页和接口返回 404，调度器停止采集 |
+| X 帖子 | `X_POSTS_ENABLED` | 布尔值 | 下一次访客请求与下一次同步扫描；关闭后访客页和接口返回 404，自动扫描跳过（扫描计划仍保留） |
 | X 帖子 | `SOCIALDATA_API_KEY` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次 SocialData 请求（资料校验、试查、同步与手动同步）；响应只返回是否已配置 |
 | X 帖子 | `SOCIALDATA_TIMEOUT_MS` | 整数，1000–30000，单位毫秒 | 下一次 SocialData 请求；与本批同步剩余时间取较小值 |
 | X 帖子 | `X_POSTS_DAILY_REQUEST_LIMIT` | 整数，1–100000，单位次 | 下一次付费请求的额度判断；按上海时区自然日零点重置 |
@@ -159,7 +161,8 @@
 | `src/task-runs/task.registry.ts` | 定时任务键、展示名、说明及 `staleAfterMinutes`（任务键不可改名） |
 | `src/task-runs/task-runs.service.ts`、`src/task-runs/task-runs.module.ts` | 任务执行记录：抢占（含 stale 回收）、收尾、分页列表；模块只依赖 `DatabaseModule` |
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` 集合：唯一 running 部分索引、TTL 30 天、分页与过滤 |
-| `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、执行记录分页、手动触发与异步执行 |
+| `src/task-schedules/`、`src/database/repositories/task-schedule.repository.ts` | 调度计划：结构化计划编译/校验、`task_schedules` 按版本读写、统一注册 CronJob，`read`/`manage` 实例 15 秒轮询同步 |
+| `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、调度配置、执行记录分页、手动触发与异步执行 |
 | `src/deployment-settings/` | 启动层部署配置：注册表/校验/脱敏、`deployment-settings.json` 原子读写（0600、`.bak` 备份）、`bootstrap()` 加载 |
 | `src/admin/deployment-settings/` | `GET/PATCH /api/admin/deployment-settings`、`POST .../test`；连接测试在 `deployment-connection.tester.ts` |
 | `apps/admin-web/` | 私有 React + Vite 工作区，构建产物复制到 `dist/admin-web/` |
@@ -208,7 +211,7 @@ AdminModeGuard（非 manage 直接 404）
 
 ## 4. 数据模型、索引与版本语义
 
-管理后台自身的三个集合都在 `DatabaseModule` 注册（任务执行记录集合 `task_runs` 见[第 7.6 节](#_7-6-集合与索引)）。Mongoose 默认 `autoIndex`，首次连接时会创建索引；如果生产库账号没有建索引权限，需要手工核对（见第 9 节）。
+管理后台自身的三个集合都在 `DatabaseModule` 注册（任务执行记录集合 `task_runs` 与调度计划集合 `task_schedules` 见[第 7.6 节](#_7-6-集合与索引)）。Mongoose 默认 `autoIndex`，首次连接时会创建索引；如果生产库账号没有建索引权限，需要手工核对（见第 9 节）。
 
 | 集合 | 文档结构 | 索引 |
 | --- | --- | --- |
@@ -300,7 +303,9 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `GET /api/admin/deployment-settings` | Cookie | `200`，`{ file, revision, updatedAt, updatedBy, requiresRestart, fields }`。各字段带 `baselinePreview`，敏感字段另带 `baselineConfigured` |
 | `PATCH /api/admin/deployment-settings` | Cookie + Origin + CSRF | `200`，写入启动层 `deployment-settings.json`（**重启后生效**）；请求体 `{ baseRevision, set?, reset? }`，冲突 `409 revision_conflict` |
 | `POST /api/admin/deployment-settings/test` | Cookie + Origin + CSRF | `200`，`{ mongodb: { ok, message }, redis: { ok, message } }`；只试连不写文件 |
-| `GET /api/admin/tasks` | Cookie | `200` 与 `{ tasks }`，包含实时启用状态、Cron、时区和最近执行 |
+| `GET /api/admin/tasks` | Cookie | `200` 与 `{ serverTimezone, tasks }`，任务包含实时启用状态、执行计划和最近执行 |
+| `POST /api/admin/tasks/schedule/preview` | Cookie + Origin + CSRF | `200`，按服务器时间计算计划的下次执行时间 |
+| `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | `200`，保存自动执行开关和执行计划，返回新版本 |
 | `GET /api/admin/tasks/runs?page=1&limit=20&taskKey=&status=` | Cookie | `200`，分页 `{ items, total, page, limit }`；`limit` 1–100 |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`） |
 
@@ -321,24 +326,33 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 
 ## 7. 定时任务中心
 
-左侧菜单「定时任务」对应 `/admin/#/tasks`，用于观察和手动触发后台任务。调度器的启停、Cron 表达式和时区由部署配置与既有运维接口管理（见[第 12 节](#_12-已知限制-首版)）。
+左侧菜单「定时任务」对应 `/admin/#/tasks`。管理员可调整自动执行计划、查看执行记录或手动触发任务。
 
 ### 7.1 页面与用户可见行为
 
-- **任务概览**：每个任务一张卡片，显示展示名与说明、**实时启用状态**（读进程内调度器实例，能反映运行期 `start`/`stop`）、Cron 表达式、时区、**下次自动执行时间**，以及最近一次执行的状态、触发方式、开始时间、耗时和错误。`nextRunAt` 由服务端用与调度器相同的 `cron` 库和时区算出；任务停用时为 `null`（页面显示「已停用，不会自动执行」）。
-- **执行记录表格**：服务端分页（默认每页 20 条，可选 10/20/50，上限 100），可按任务、状态、**触发方式（Cron / 手动）**筛选，按开始时间倒序；每行含任务、触发方式、状态、开始/结束时间、耗时、操作者，点开可看摘要与错误的详情。
-- **手动触发**：每个任务卡片上的「手动触发」按钮会先弹确认框（确认按钮文案「立即执行」），提交 `POST /api/admin/tasks/:taskKey/run`。拿到 `202` 后该任务进入执行中状态，页面在**有 running 任务（或正在提交）时每 5 秒轮询**概览与执行记录，全部结束后自动停止。失败按错误码提示：`409` 已有执行中（页面提示「任务正在执行中，请等待本次结束」）、`404` 未知任务、`503` 存储不可用。
+- **任务概览**是默认标签页。表格每行显示一个任务的实时启用状态、执行计划、下次自动执行时间和最近执行状态。停用任务的下次执行时间显示为「—」。
+- **执行计划**在任务行的齿轮按钮中。按分钟或小时选择间隔，或按日、周、月选择日期与时间。每周可选择多个执行日，每月选 29–31 日时跳过没有该日的月份。表单会显示按服务器时间计算的下次执行。关闭「自动执行」后，已开始的任务继续完成，手动触发仍可用。
+- **执行记录**位于独立标签页（`/admin/#/tasks?tab=runs`），可按任务、状态和触发方式筛选。记录按开始时间倒序，默认每页 20 条，可切换为 10 或 50 条。点击「详情」可查看开始与结束时间、执行摘要和错误。切换标签保留当前筛选和页码。X 帖子页面的执行记录入口会直接打开该标签并筛选 X 帖子同步。
+- **手动触发**位于任务行，确认后提交 `POST /api/admin/tasks/:taskKey/run`。拿到 `202` 后页面显示执行中，并在有任务执行或正在提交时每 5 秒轮询概览和执行记录，全部结束后自动停止。已有执行中时，`409` 显示「任务正在执行中，请等待本次结束」。
 
-任务卡片上的「启用」和「正在执行」是两个独立状态：前者来自当前进程的调度器实例，后者来自数据库里的 `running` 记录（跨实例）。
+「自动调度」区分启用、停用和未就绪。「执行中」来自 MongoDB 的 `running` 记录。`nextRunAt` 取自正在运行的 Cron 计划，页面按服务器时区显示对应时刻与执行记录。
+
+#### 调度配置如何生效
+
+- MongoDB 的 `task_schedules` 按任务键保存开关、Cron、时区和版本。无记录时使用启动配置，`scheduleRevision` 为 `0`。热榜默认用进程时区，两类简报默认用各自的 `.env` 设置，X 帖子默认每分钟扫描一次。
+- 服务端校验选择的频率、时间与版本，再生成 Cron。新计划按服务进程时区执行。旧计划保留原有 Cron 和时区，单独切换开关时沿用原计划。旧计划的时区不同或时间选择器无法表示时，可通过「重新选择执行时间」改用新计划；旧计划时区与服务器不同时，编辑器会用警示框同时展示两个时区下的下次执行时间，避免管理员误以为只是换了选择器。
+- 本实例立即应用保存的计划，其他 `read` / `manage` 实例会在下一次 15 秒轮询时加载，服务重启后会读回保存值。`ADMIN_MODE=off` 只使用启动配置。第一次读取调度配置失败时暂缓自动调度，短暂断连时保留已加载的计划。单条计划不兼容只跳过该任务（保留它上一份已生效的计划），不会影响其他任务；创建 CronJob 失败会在下一轮轮询重试。
+- 旧运维接口的 `start` / `stop` 只切换当前进程。`reconfigure` 按当前计划重建 Cron。后续从后台保存或重启加载会重新应用持久化计划。
+- 简报日期继续使用 `BRIEF_TIMEZONE` 和 `NEWS_BRIEF_TIMEZONE`。X 帖子自动同步还需启用模块并配置 SocialData 密钥，每个账号的采集间隔仍由其监控配置决定。
 
 #### 为什么可能「只有手动记录、没有自动记录」
 
 执行记录**不做历史回填**：本功能上线前的 Cron 执行没有落库，无法补记。上线后是否会出现自动记录，取决于两件事：
 
-1. **任务是否启用自动调度**。热榜抓取由 `SCHEDULER_AUTO_START` 控制（默认 `false`，此时 Cron 根本不会注册，只能手动触发）；每日/新闻简报分别由 `BRIEF_ENABLED`、`NEWS_BRIEF_ENABLED` 控制，默认 `false`。`/api/scheduler/*`、`/api/briefs/scheduler/*`、`/api/news-briefs/scheduler/*` 的运行期 `start`/`stop` 也会改变实时状态。
-2. **是否已经到达下一次执行时间**。卡片上的「下次自动执行」就是答案；例如 `0 12 * * *` 在 12:00 之后打开页面会显示第二天 12:00，在到点前不会产生记录。
+1. **任务是否启用自动调度**。后台保存的开关优先于 `SCHEDULER_AUTO_START`、`BRIEF_ENABLED` 和 `NEWS_BRIEF_ENABLED` 的启动默认值。
+2. **是否已经到达下一次执行时间**。在任务概览的「下次自动执行」列查看计划时间。
 
-想快速验证 Cron 记录链路：把对应 Cron 临时改成临近表达式（例如 `*/2 * * * *`）或用运行期 `start` 接口启用热榜调度，等一轮后再打开「定时任务」；验证完记得改回。**不要**为了看记录去触发简报任务（会消耗 AI 额度）。
+要验证自动执行记录，可在隔离实例把热榜抓取临时设为每 2 分钟，等一轮后打开「执行记录」并按自动执行筛选。
 
 ### 7.2 任务注册表
 
@@ -349,7 +363,7 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `hot-data-fetch` | 热榜抓取 | 刷新全部启用来源并写入历史库；「全部启用来源」与 `/api/scheduler/trigger` 的语义一致 | 15 |
 | `daily-brief` | 每日简报 | 抓取配置的来源并调用 AI 生成当日简报；当天已有 `success` 时直接复用 | 30（与 `BRIEF_GENERATING_TIMEOUT_MINUTES` 默认值一致） |
 | `news-brief` | 新闻简报 | 按启用的新闻板块逐板块生成；每个板块已有 `success` 时跳过 | 30（与 `NEWS_BRIEF_GENERATING_TIMEOUT_MINUTES` 默认值一致） |
-| `x-posts-sync` | X 帖子同步 | 启用 X 模块且配置 SocialData 后，每分钟扫描到期账号，有账号到期时记录批次 | 5 |
+| `x-posts-sync` | X 帖子同步 | 启用 X 模块且配置 SocialData 后，按 Cron 扫描到期账号，有账号到期时记录批次 | 5 |
 
 Cron 在调度入口写入 `trigger: "cron"` 和 `actor: "scheduler"`。后台手动触发写入 `trigger: "manual"` 和 `actor: "admin"`。两者共用执行记录与并发锁。
 
@@ -425,6 +439,19 @@ Cron 在调度入口写入 `trigger: "cron"` 和 `actor: "scheduler"`。后台�
 mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexes()'
 ```
 
+`task_schedules` 集合（`src/database/schemas/task-schedule.schema.ts`）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `_id` | 任务键（与注册表一致，不可改名） |
+| `enabled` | 自动执行开关 |
+| `cronExpression` | 服务端编译出的 Cron 表达式 |
+| `timezone` | `null` 表示按调度进程时区执行；继承旧计划时保留原时区 |
+| `revision` | 配置版本，从 1 开始递增；无文档时读版本 0 的启动值 |
+| `createdAt` / `updatedAt` | Mongoose 时间戳 |
+
+无额外索引，也没有 TTL（计划要长期保留）。按版本原子写入：首次 `upsert` 写版本 1，此后 `findOneAndUpdate({ _id, revision: baseRevision })`，`_id` 唯一冲突也按版本冲突处理（`409 revision_conflict`）。
+
 ### 7.7 关键文件与数据流
 
 | 位置 | 作用 |
@@ -433,9 +460,10 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexe
 | `src/task-runs/task-runs.service.ts` | 执行记录读写：抢占（先回收 stale 再写 running）、收尾、分页列表、最近记录 |
 | `src/task-runs/task-runs.module.ts` | 只依赖 `DatabaseModule`，由调度器与 `AdminModule` 导入 |
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` Schema、索引与查询（`insertRunning` / `finish` / `list` / `reclaimStale`） |
-| `src/admin/tasks/admin-tasks.controller.ts`、`admin-tasks.service.ts`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览（实时状态 + 最近执行）、分页记录、手动触发与异步执行 |
+| `src/task-schedules/`、`src/database/repositories/task-schedule.repository.ts` | 校验和加载调度计划，按版本保存到 `task_schedules`，统一管理四个 CronJob |
+| `src/admin/tasks/admin-tasks.controller.ts`、`admin-tasks.service.ts`、`src/admin/dto/task.dto.ts` | 任务中心 API，包含概览、调度配置、分页记录和手动触发 |
 | `src/scheduler/scheduler.service.ts`、`src/daily-brief/daily-brief.scheduler.ts`、`src/news-brief/news-brief.scheduler.ts` | Cron 入口用 `TaskRunsService` 记录执行；抢不到锁就跳过本轮 |
-| `apps/admin-web` 的定时任务页面 | 概览卡片、服务端分页表格、手动触发与轮询 |
+| `apps/admin-web` 的定时任务页面 | 任务概览与执行记录标签页、服务端分页表格、手动触发与轮询 |
 
 数据流：
 
@@ -456,11 +484,15 @@ task_runs（running） ──> 执行任务 ──> finishRun(success/failed, su
 
 | 方法与路径 | 认证 | 结果 |
 | --- | --- | --- |
-| `GET /api/admin/tasks` | 会话 Cookie | `200`，`{ tasks: [{ key, label, description, enabled, running, cronExpression, timezone, lastRun }] }` |
+| `GET /api/admin/tasks` | 会话 Cookie | `200` 与 `{ serverTimezone, tasks }`。任务含 `enabled`（实际可自动运行）、`scheduleEnabled`（配置开关）、`scheduleRevision`、`schedulePlan`、`cronExpression`、`timezone`、`nextRunAt` 和 `lastRun` |
 | `GET /api/admin/tasks/runs?page=&limit=&taskKey=&status=&trigger=` | 会话 Cookie | `200`，`{ items, total, page, limit }`；`limit` 1–100，默认 20；`trigger` 为 `cron`/`manual` |
+| `POST /api/admin/tasks/schedule/preview` | Cookie + Origin + CSRF | 请求 `{ plan }`，返回 `200` 与 `{ nextRunAt }`（ISO 时间）。预览不保存计划 |
+| `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | 请求 `{ baseRevision, enabled, plan? }`。省略 `plan` 时仅保存开关。成功返回 `200` 与 `{ revision, enabled, cronExpression, timezone }`，字段错误返回 `400`，版本冲突返回 `409 revision_conflict` 和 `currentRevision` |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`）；`503` 存储不可用 |
 
-curl 示例（登录与 `$COOKIE` / `$CSRF` / `$ORIGIN` / `$BASE` 见[第 10.2 节](#_10-2-登录并取-csrf)）。下面前三类检查不会触发任何真实任务：
+`plan` 以 `frequency` 区分类型。`minutes` 需 `interval`，`hours` 需 `interval` 和 `minute`，`daily` 需 `time`，`weekly` 需 `daysOfWeek` 和 `time`，`monthly` 需 `dayOfMonth` 和 `time`。`time` 使用 `HH:mm`，星期范围是 `0`（周日）至 `6`（周六）。每个分钟间隔须整除一小时，每个小时间隔须整除一天。旧 Cron 无法准确表示时，概览返回 `schedulePlan: null`。
+
+以下 curl 检查不会触发任务。登录与 `$COOKIE` / `$CSRF` / `$ORIGIN` / `$BASE` 见[第 10.2 节](#_10-2-登录并取-csrf)。
 
 ```bash
 # 任务概览：实时启用状态 + 最近一次执行
@@ -479,6 +511,13 @@ curl -i -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?status=running-forever"
 curl -i -sS -b "$COOKIE" -X POST \
   -H "Origin: $ORIGIN" -H "X-CSRF-Token: $CSRF" \
   "$BASE/api/admin/tasks/no-such-task/run"
+
+# 404：未知任务调度配置的无写入检查
+curl -i -sS -b "$COOKIE" -X PATCH \
+  -H "Origin: $ORIGIN" -H "X-CSRF-Token: $CSRF" \
+  -H 'Content-Type: application/json' \
+  -d '{"baseRevision":0,"enabled":false,"plan":{"frequency":"daily","time":"12:00"}}' \
+  "$BASE/api/admin/tasks/no-such-task/schedule"
 ```
 
 观察 `409` 需要一个任务确实正在执行。推荐在**本地或隔离实例**上用 `hot-data-fetch` 练习（只抓热榜、不消耗 AI）：第一次触发返回 `202`，在它仍是 `running` 时立刻再触发一次得到 `409`；如果任务已经瞬间结束，则第二次也会 `202`，说明当时没有并发冲突。不要用 `daily-brief` / `news-brief` 连点验证，它们可能真的调用 AI：
@@ -498,7 +537,7 @@ curl -i -sS -b "$COOKIE" -X POST \
 curl -sS -b "$COOKIE" "$BASE/api/admin/tasks/runs?taskKey=hot-data-fetch&limit=5"
 ```
 
-手工验证要点：`GET /api/admin/tasks` 的 `enabled` 应与当前调度器状态一致（例如 `SCHEDULER_AUTO_START=false` 时 `hot-data-fetch` 显示未启用），`nextRunAt` 在启用时应为未来时间、停用时应为 `null`，并与 Cron 表达式/时区对得上；手动触发后记录先出现 `running`，结束后变为 `success`/`failed` 并带 `durationMs`；`daily-brief` 当天已有成功记录时触发应快速返回 `success` 且不新增 AI 调用。
+在隔离实例中调整热榜抓取的执行计划，保存后核对 `scheduleRevision` 递增且 `nextRunAt` 与预览一致。停用后核对 `nextRunAt: null`，再重启实例确认已保存的设置。手动触发后可在执行记录中查看 `running` 到 `success` 或 `failed` 的变化。
 
 ## 8. 本地开发
 
@@ -545,7 +584,7 @@ pnpm run dev:admin
 
 - **布局与组件**：`src/routes.tsx` 用 antd `Layout`（Sider 宽 220、可折叠、窄屏自动收起；底部只有 GitHub 仓库入口（登录用户与退出在 Header 右上角的下拉菜单里））+ Header（折叠按钮、面包屑、用户下拉退出）+ Content（最大宽度 1200 居中）；页面使用 `Card` / `Table` / `Form` / `InputNumber` / `Switch` / `Select` / `Radio` / `Tag` / `Popconfirm` / `Alert` / `Skeleton` / `Result`。`src/main.tsx` 全局包 `ConfigProvider`（`zh_CN` 语言包 + 主题 token）与 antd `App`，站内反馈统一用 `App.useApp()` 的 `message` / `modal`（不使用静态方法）。
 - **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/deployment`、`/admin/#/history`、`/admin/#/tasks`。
-- **交互**：设置页按模块分标签页、每页独立保存（只提交本页字段，切换标签页保留其他页草稿，标签页徽标与页面顶部展示未保存数量，当前标签页写入 `?tab=` 查询串）、每页可单独「放弃本页修改」、页面级「重新加载」二次确认后丢弃全部草稿；「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、密钥字段用密码输入框且只展示「已配置 / 未配置」、`409` 时自动刷新并保留草稿、行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承；部署配置页展示当前进程连接值、启动层文件覆盖、文件路径与 revision，支持 Mongo/Redis 试连、脱敏密码/连接串、保存前二次确认并提示「重启后生效」；定时任务页展示三个任务的实时状态与最近执行、服务端分页的记录表格（任务/状态筛选、详情弹窗）、触发确认，并在有 running 记录期间每 5 秒轮询（结束自动停止），`409`/`404` 分别提示「任务正在执行中」与未知任务。
+- **交互**：设置页按模块分标签页、每页独立保存（只提交本页字段，切换标签页保留其他页草稿，标签页徽标与页面顶部展示未保存数量，当前标签页写入 `?tab=` 查询串）、每页可单独「放弃本页修改」、页面级「重新加载」二次确认后丢弃全部草稿；「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、密钥字段用密码输入框且只展示「已配置 / 未配置」、`409` 时自动刷新并保留草稿、行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承；部署配置页展示当前进程连接值、启动层文件覆盖、文件路径与 revision，支持 Mongo/Redis 试连、脱敏密码/连接串、保存前二次确认并提示「重启后生效」。定时任务页通过标签切换任务概览和执行记录，手动触发和轮询见[第 7 节](#_7-定时任务中心)。
 - **契约**：通过 `apps/admin-web/tsconfig.json` 的路径别名 `@contracts` 引用 `src/admin/contracts.ts`，**只能 `import type`**；`contracts.ts` 不允许引入任何运行时依赖（否则服务端依赖会被打进浏览器包）。请求客户端在 `apps/admin-web/src/api/admin.ts`，统一处理同源 Cookie、内存中的 CSRF 令牌和错误映射。
 - **产物体积**：antd 打入单个 chunk 后约 1.17 MB（gzip ≈ 377 KB），CSS 约 3.4 KB。当前未做代码分割；需要进一步优化时可加 `manualChunks` 或按页动态 import。
 - 设计稿 `admin-console-design.md` 是实施前草案，其中「前端声明 react-router / 使用 React Router HashRouter」等描述与最终实现不同；前端实现以本节为准。
@@ -782,7 +821,7 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 - **表单范围**：后台只序列化第 2 节列出的 17 个键。以下配置不能在线修改，仍需改 `.env` 并重启：
   - 除 `SOCIALDATA_API_KEY`（密钥）与 `OPENAI_API_BASE_URL`（地址）以外的供应商配置：`OPENAI_API_KEY`、`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY`、搜索服务地址及各自的超时、结果数等；
   - 部署参数：`PORT`、`HOST`、`ALLOWED_DOMAIN`、`ADMIN_*`；`MONGODB_URI` 与 `REDIS_*` 不在运行时配置里，改由启动层「部署配置」管理（重启生效，见 1.9）；
-  - 调度：三类调度器的启用开关、Cron 表达式和时区（`SCHEDULER_AUTO_START`、`SCHEDULER_CRON_EXPRESSION`、`BRIEF_ENABLED`、`BRIEF_CRON_EXPRESSION`、`BRIEF_TIMEZONE`、`NEWS_BRIEF_*` 里的开关与 Cron 等）；
+  - 调度：自动执行开关与执行计划由[定时任务中心](#_7-定时任务中心)保存到 `task_schedules`，不在运行时配置表里；`.env` 中的 `SCHEDULER_AUTO_START`、`SCHEDULER_CRON_EXPRESSION`、`BRIEF_ENABLED`、`BRIEF_CRON_EXPRESSION`、`BRIEF_TIMEZONE`、`NEWS_BRIEF_*` 等只提供版本 0 的启动默认值。没有「恢复启动默认值」入口，删除 `task_schedules` 中对应任务的文档即可（需运维操作数据库）；
   - 采集策略：`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`；
   - 来源自身的 `enabled`、`interval`、`lastFetchAt`：已有独立存储和接口，不进入后台表单。
 - **单账号**：只有一套管理员账号密码，没有多用户/角色；变更记录 `actor` 固定为 `admin`。
@@ -791,11 +830,11 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 - **会话不可续期**：绝对 8 小时，没有滑动续期；也没有在界面上主动踢出其他会话的入口（换凭据/密钥并重启可全部失效）。
 - **模式不可热切换**：`ADMIN_MODE` 只在启动时读取，切换必须重启。
 - **多实例最终一致**：保存成功只代表接收写入的实例已生效，其他实例最多约 15 秒 + 查询耗时后更新；没有分布式推送。
-- **调度器启停仍在外部**：定时任务页只展示实时启用状态和 Cron/时区，**不提供启停**。启动、停止、重配继续走既有运维接口：热榜 `/api/scheduler/start|stop|reconfigure`、每日简报 `/api/briefs/scheduler/*`、新闻简报 `/api/news-briefs/scheduler/*`（网关限制写接口）；Cron 表达式和时区仍由 `.env` 决定（不在 17 个可编辑键内）。
+- **调度计划由定时任务页管理**。通用「运行时配置」仍有 17 个可编辑键。旧运维接口可在单个进程上临时启停调度，访问控制由网关负责。
 - **手动触发不可 force、不可取消**：`POST /api/admin/tasks/:taskKey/run` 没有 `force` 参数，简报已有成功记录时会复用/跳过板块；也没有取消或中断执行中任务的接口，只能等它结束，进程中断留下的 running 在打开任务页或下次触发时按 `staleAfterMinutes` 回收。
 - **执行记录绑定业务执行**：Cron 与手动触发都要先写 `running` 记录；Mongo 不可用导致记录写不进去时，Cron 会跳过本轮（不会在没有记录的情况下执行任务），手动触发返回 `503`。
 - **执行记录只保留 30 天**：TTL 索引按 `startedAt` 删除，后台分页看不到更早的历史；分页 `limit` 上限 100。
-- **任务键不可改名**：`taskKey` 是历史记录的外键，改名会让旧记录失去对应任务；新增任务需要改注册表、`AdminTasksService.dispatch()` 和执行记录调用点。
+- **任务键不可改名**：`taskKey` 是历史记录的外键，改名会让旧记录失去对应任务；新增任务需要改注册表、`AdminTasksService.dispatch()`、`TaskSchedulesService.register()` 调用点和执行记录调用点（缺注册会让 `GET /api/admin/tasks` 500）。
 - **新闻简报全板块跳过**：板块全部因「已有成功记录」而跳过时记为 `success`（看 `summary.categories` 的 `status: "skipped"`）；只有全部板块都 `failed` 才记为失败。
 - **存储不可用时的读行为**：已有快照的实例 `GET /settings` 可能返回最后一次成功同步的版本（可能不是最新），保存和历史接口返回 503；首次读取成功前所有依赖快照的业务入口返回 503。
 - **未配置数据库时的提示**：`ADMIN_MODE=read|manage` 且 `MONGODB_URI` 为空时，启动日志会明确提示「需要 MongoDB，仅需热榜 API 请设置 ADMIN_MODE=off」；配置了但连不上时，运行时配置服务在首次读取失败的错误日志里带同样的提示，前端 503 文案也会提到需要 MongoDB。

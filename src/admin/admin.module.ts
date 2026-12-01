@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../database/database.module';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { TaskRunsModule } from '../task-runs/task-runs.module';
+import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { DailyBriefModule } from '../daily-brief/daily-brief.module';
 import { NewsBriefModule } from '../news-brief/news-brief.module';
@@ -34,6 +35,7 @@ import { DeploymentConnectionTester } from './deployment-settings/deployment-con
     DatabaseModule,
     RuntimeSettingsModule,
     TaskRunsModule,
+    TaskSchedulesModule,
     // 任务中心需要调度器的实时状态与手动执行入口
     SchedulerModule,
     DailyBriefModule,

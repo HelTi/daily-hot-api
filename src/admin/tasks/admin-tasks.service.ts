@@ -7,9 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { TaskRunRecord } from '../../database/repositories/task-run.repository';
-import { DailyBriefScheduler } from '../../daily-brief/daily-brief.scheduler';
 import { DailyBriefService } from '../../daily-brief/daily-brief.service';
-import { NewsBriefScheduler } from '../../news-brief/news-brief.scheduler';
 import { NewsBriefService } from '../../news-brief/news-brief.service';
 import { SchedulerService } from '../../scheduler/scheduler.service';
 import { TaskRunsService } from '../../task-runs/task-runs.service';
@@ -20,14 +18,19 @@ import {
   isScheduledTaskKey,
 } from '../../task-runs/task.registry';
 import { XPostsScheduler } from '../../x-posts/x-posts.scheduler';
-import { computeNextRunAt } from './cron-next-run';
+import { TaskSchedulesService } from '../../task-schedules/task-schedules.service';
+import { readSchedulePlan } from '../../task-schedules/task-schedule-plan';
 import type {
   AdminTaskRun,
   AdminTaskRunStatus,
   AdminTaskRunsResponse,
+  AdminTaskSchedule,
+  AdminTaskSchedulePatch,
+  AdminTaskSchedulePreview,
   AdminTaskSummary,
   AdminTasksResponse,
   AdminTaskTriggerResponse,
+  TaskSchedulePlan,
 } from '../contracts';
 
 /** 单次执行的结果；由各任务分支提供，交给 TaskRunsService 落库。 */
@@ -40,7 +43,6 @@ interface DispatchOutcome {
 /**
  * 管理后台的定时任务中心。
  *
- * 只做三件事：汇总实时调度状态、查询执行记录、在后台执行「手动触发」。
  * 手动触发会先写一条 running 记录并立刻返回 202，随后在进程内异步执行，
  * 前端通过轮询执行记录看到结果；这样与 Cron 共用同一套记录与并发锁，
  * 也不会让一次几分钟的抓取卡住 HTTP 请求。
@@ -52,11 +54,10 @@ export class AdminTasksService {
   constructor(
     private readonly taskRuns: TaskRunsService,
     private readonly schedulerService: SchedulerService,
-    private readonly dailyBriefScheduler: DailyBriefScheduler,
-    private readonly newsBriefScheduler: NewsBriefScheduler,
     private readonly dailyBriefService: DailyBriefService,
     private readonly newsBriefService: NewsBriefService,
     private readonly xPostsScheduler: XPostsScheduler,
+    private readonly taskSchedules: TaskSchedulesService,
   ) {}
 
   async getTasks(): Promise<AdminTasksResponse> {
@@ -73,6 +74,7 @@ export class AdminTasksService {
     });
 
     return {
+      serverTimezone: this.taskSchedules.serverTimezone,
       tasks: tasks.map((task) => {
         const lastRun = latest.get(task.key) ?? null;
         return this.toTaskSummary(task.key, lastRun);
@@ -107,6 +109,18 @@ export class AdminTasksService {
     };
   }
 
+  updateSchedule(
+    taskKey: string,
+    input: AdminTaskSchedulePatch,
+  ): Promise<AdminTaskSchedule> {
+    const key = this.requireTaskKey(taskKey);
+    return this.withStorage(() => this.taskSchedules.update(key, input));
+  }
+
+  previewSchedule(plan: TaskSchedulePlan): AdminTaskSchedulePreview {
+    return this.taskSchedules.preview(plan);
+  }
+
   /**
    * 手动触发一次任务。
    *
@@ -117,18 +131,13 @@ export class AdminTasksService {
     taskKey: string,
     actor: string,
   ): Promise<AdminTaskTriggerResponse> {
-    if (!isScheduledTaskKey(taskKey)) {
-      throw new NotFoundException({
-        code: 'not_found',
-        message: `未知的定时任务: ${taskKey}`,
-      });
-    }
-    if (taskKey === X_POSTS_TASK_KEY) await this.xPostsScheduler.prepareRun();
+    const key = this.requireTaskKey(taskKey);
+    if (key === X_POSTS_TASK_KEY) await this.xPostsScheduler.prepareRun();
 
     let run: TaskRunRecord | null;
     try {
       run = await this.taskRuns.startRun({
-        taskKey,
+        taskKey: key,
         trigger: 'manual',
         actor,
       });
@@ -144,8 +153,8 @@ export class AdminTasksService {
     }
 
     // 不 await：HTTP 先返回 202，执行结果写进执行记录，由前端轮询。
-    void this.executeRun(run, taskKey);
-    return { runId: run.id, taskKey, status: 'running' };
+    void this.executeRun(run, key);
+    return { runId: run.id, taskKey: key, status: 'running' };
   }
 
   /**
@@ -252,72 +261,32 @@ export class AdminTasksService {
     lastRun: TaskRunRecord | null,
   ): AdminTaskSummary {
     const definition = SCHEDULED_TASKS.find((task) => task.key === key);
-    const live = this.liveState(key);
+    const schedule = this.taskSchedules.getStatus(key);
 
     return {
       key,
       label: definition?.label ?? key,
       description: definition?.description ?? '',
-      enabled: live.enabled,
+      enabled: schedule.active,
+      scheduleEnabled: schedule.enabled,
+      scheduleRevision: schedule.revision,
       running: lastRun?.status === 'running',
-      cronExpression: live.cronExpression,
-      timezone: live.timezone,
-      nextRunAt: live.nextRunAt,
+      cronExpression: schedule.cronExpression,
+      timezone: schedule.timezone,
+      schedulePlan: readSchedulePlan(schedule.cronExpression),
+      nextRunAt: schedule.nextRunAt,
       lastRun: lastRun ? toAdminTaskRun(lastRun) : null,
     };
   }
 
-  /** 调度器运行期状态：启停可以随时变，只能读服务实例。 */
-  private liveState(key: ScheduledTaskKey): {
-    enabled: boolean;
-    cronExpression: string | null;
-    timezone: string | null;
-    nextRunAt: string | null;
-  } {
-    switch (key) {
-      case 'hot-data-fetch': {
-        const status = this.schedulerService.getStatus();
-        return {
-          enabled: status.schedulerEnabled,
-          cronExpression: status.cronExpression ?? null,
-          // 热榜调度器使用进程时区，没有独立 timezone 配置。
-          timezone: null,
-          nextRunAt: status.schedulerEnabled
-            ? computeNextRunAt(status.cronExpression, null)
-            : null,
-        };
-      }
-      case 'daily-brief': {
-        const status = this.dailyBriefScheduler.getStatus();
-        return {
-          enabled: status.enabled,
-          cronExpression: status.cronExpression ?? null,
-          timezone: status.timezone ?? null,
-          nextRunAt: status.enabled
-            ? computeNextRunAt(status.cronExpression, status.timezone)
-            : null,
-        };
-      }
-      case 'news-brief': {
-        const status = this.newsBriefScheduler.getStatus();
-        return {
-          enabled: status.enabled,
-          cronExpression: status.cronExpression ?? null,
-          timezone: status.timezone ?? null,
-          nextRunAt: status.enabled
-            ? computeNextRunAt(status.cronExpression, status.timezone)
-            : null,
-        };
-      }
-      case X_POSTS_TASK_KEY:
-        return this.xPostsScheduler.getStatus();
-      default: {
-        throw new NotFoundException({
-          code: 'not_found',
-          message: `未知的定时任务: ${String(key)}`,
-        });
-      }
+  private requireTaskKey(key: string): ScheduledTaskKey {
+    if (!isScheduledTaskKey(key)) {
+      throw new NotFoundException({
+        code: 'not_found',
+        message: `未知的定时任务: ${key}`,
+      });
     }
+    return key;
   }
 
   private async withStorage<T>(operation: () => Promise<T>): Promise<T> {
@@ -331,7 +300,7 @@ export class AdminTasksService {
 
   private storageUnavailable(error: unknown): ServiceUnavailableException {
     const reason = error instanceof Error ? error.message : String(error);
-    this.logger.error(`任务执行记录存储不可用: ${reason}`);
+    this.logger.error(`定时任务存储不可用: ${reason}`);
     return new ServiceUnavailableException({
       code: 'unavailable',
       message: '任务存储暂不可用，请稍后重试',

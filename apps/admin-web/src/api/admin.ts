@@ -13,8 +13,12 @@ import type {
   AdminTaskKey,
   AdminTaskRunsQuery,
   AdminTaskRunsResponse,
+  AdminTaskSchedule,
+  AdminTaskSchedulePatch,
+  AdminTaskSchedulePreview,
   AdminTasksResponse,
   AdminTaskTriggerResponse,
+  TaskSchedulePlan,
   AdminXPostAccount,
   AdminXPostAccountCreate,
   AdminXPostAccountDetail,
@@ -144,7 +148,7 @@ function parseRetryAfter(value: string | null): number | undefined {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** 登录接口的 401 表示凭据错误，不能触发全局「回登录页」通知。 */
   redirectOnUnauthorized?: boolean;
@@ -336,6 +340,22 @@ export function getTasks(): Promise<AdminTasksResponse> {
   return request<AdminTasksResponse>('/tasks');
 }
 
+export function updateTaskSchedule(
+  taskKey: AdminTaskKey,
+  input: AdminTaskSchedulePatch,
+): Promise<AdminTaskSchedule> {
+  return request(`/tasks/${encodeURIComponent(taskKey)}/schedule`, {
+    method: 'PATCH',
+    body: input,
+  });
+}
+
+export function previewTaskSchedule(
+  plan: TaskSchedulePlan,
+): Promise<AdminTaskSchedulePreview> {
+  return request('/tasks/schedule/preview', { method: 'POST', body: { plan } });
+}
+
 /** 定时任务执行记录（服务端分页 + 任务/状态过滤）。 */
 export function getTaskRuns(
   query: AdminTaskRunsQuery = {},
@@ -374,6 +394,7 @@ export function listXPostAccounts(
     page: String(page),
     limit: String(limit),
   });
+  if (filters.scope) query.set('scope', filters.scope);
   if (filters.q) query.set('q', filters.q);
   if (filters.state) query.set('state', filters.state);
   if (filters.visibility) query.set('visibility', filters.visibility);
@@ -406,6 +427,15 @@ export function editXPostAccount(
   input: AdminXPostAccountPatch,
 ): Promise<AdminXPostAccount> {
   return request(xPostAccountPath(id), { method: 'PATCH', body: input });
+}
+
+export function removeXPostAccount(
+  id: string,
+  baseRevision: number,
+): Promise<void> {
+  return request(xPostAccountPath(id) + '?baseRevision=' + baseRevision, {
+    method: 'DELETE',
+  });
 }
 
 export function getXPostArchive(

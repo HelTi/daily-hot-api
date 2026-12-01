@@ -70,6 +70,46 @@ body {
   justify-content: center;
 }
 
+.tasks-page {
+  min-width: 0;
+}
+
+.tasks-page .ant-tag {
+  margin-inline-end: 0;
+}
+
+.tasks-meta.ant-typography {
+  font-size: 12px;
+}
+
+.task-schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 12px;
+}
+
+.task-schedule-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.task-schedule-weekdays .ant-btn {
+  padding-inline: 0;
+}
+
+.task-schedule-preview {
+  background: #eff5ff;
+  border-radius: 8px;
+  padding: 12px;
+  min-height: 68px;
+}
+
+.task-schedule-preview-icon {
+  color: #2563eb;
+  margin-top: 4px;
+}
+
 .x-posts-admin-content {
   padding: 24px;
   min-width: 0;

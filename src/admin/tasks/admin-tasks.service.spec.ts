@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { TaskRunRecord } from '../../database/repositories/task-run.repository';
+import type { AdminTaskKey } from '../contracts';
 import { AdminTasksService } from './admin-tasks.service';
 
 describe('AdminTasksService', () => {
@@ -11,23 +12,20 @@ describe('AdminTasksService', () => {
     finishRun: jest.fn(),
   };
   const schedulerService = {
-    getStatus: jest.fn(),
     runManualFetch: jest.fn(),
     summarizeFetch: jest.fn(),
   };
-  const dailyBriefScheduler = { getStatus: jest.fn() };
-  const newsBriefScheduler = { getStatus: jest.fn() };
+  const taskSchedules = { getStatus: jest.fn(), serverTimezone: 'UTC' };
   const dailyBriefService = { generateBrief: jest.fn() };
   const newsBriefService = { generate: jest.fn() };
 
   const service = new AdminTasksService(
     taskRuns as never,
     schedulerService as never,
-    dailyBriefScheduler as never,
-    newsBriefScheduler as never,
     dailyBriefService as never,
     newsBriefService as never,
     { enabled: false } as never,
+    taskSchedules as never,
   );
 
   const buildRun = (overrides: Partial<TaskRunRecord> = {}): TaskRunRecord => ({
@@ -44,8 +42,7 @@ describe('AdminTasksService', () => {
     for (const mock of [
       ...Object.values(taskRuns),
       ...Object.values(schedulerService),
-      ...Object.values(dailyBriefScheduler),
-      ...Object.values(newsBriefScheduler),
+      taskSchedules.getStatus,
       ...Object.values(dailyBriefService),
       ...Object.values(newsBriefService),
     ]) {
@@ -58,10 +55,26 @@ describe('AdminTasksService', () => {
     taskRuns.startRun.mockResolvedValue(buildRun());
     taskRuns.finishRun.mockResolvedValue(undefined);
 
-    schedulerService.getStatus.mockReturnValue({
-      schedulerEnabled: true,
-      cronExpression: '0 */12 * * *',
-    });
+    taskSchedules.getStatus.mockImplementation(
+      (key: Exclude<AdminTaskKey, 'x-posts-sync'>) => {
+        const metadata = {
+          'hot-data-fetch': { cronExpression: '0 */12 * * *', timezone: null },
+          'daily-brief': {
+            cronExpression: '0 12 * * *',
+            timezone: 'Asia/Shanghai',
+          },
+          'news-brief': { cronExpression: '30 8 * * *', timezone: null },
+        };
+        const enabled = key !== 'news-brief';
+        return {
+          ...metadata[key],
+          enabled,
+          active: enabled,
+          revision: 0,
+          nextRunAt: enabled ? '2026-11-30T04:00:00.000Z' : null,
+        };
+      },
+    );
     schedulerService.runManualFetch.mockResolvedValue({
       sources: [],
       results: [],
@@ -71,16 +84,6 @@ describe('AdminTasksService', () => {
       succeeded: 0,
       failed: 0,
       failedSources: [],
-    });
-    dailyBriefScheduler.getStatus.mockReturnValue({
-      enabled: true,
-      cronExpression: '0 12 * * *',
-      timezone: 'Asia/Shanghai',
-    });
-    newsBriefScheduler.getStatus.mockReturnValue({
-      enabled: false,
-      cronExpression: '30 8 * * *',
-      timezone: null,
     });
     dailyBriefService.generateBrief.mockResolvedValue({
       briefDate: '2026-11-30',
@@ -122,6 +125,7 @@ describe('AdminTasksService', () => {
 
       const response = await service.getTasks();
 
+      expect(response.serverTimezone).toBe('UTC');
       expect(taskRuns.findLatestByTaskKeys).toHaveBeenCalledWith([
         'hot-data-fetch',
         'daily-brief',
@@ -137,8 +141,11 @@ describe('AdminTasksService', () => {
       expect(hot).toMatchObject({
         label: '热榜抓取',
         enabled: true,
+        scheduleEnabled: true,
+        scheduleRevision: 0,
         running: false,
         cronExpression: '0 */12 * * *',
+        schedulePlan: { frequency: 'hours', interval: 12, minute: 0 },
         // 热榜调度器使用进程时区，没有独立 timezone 配置
         timezone: null,
       });

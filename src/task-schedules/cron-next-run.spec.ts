@@ -1,6 +1,6 @@
 import { computeNextRunAt } from './cron-next-run';
 
-describe('computeNextRunAt', () => {
+describe('Cron schedule next run', () => {
   it('computes the next run in the configured timezone', () => {
     // 2026-01-01T00:00Z = 北京时间 08:00，当天 12:00 还没到。
     const next = computeNextRunAt(

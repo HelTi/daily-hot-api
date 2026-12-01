@@ -4,8 +4,6 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { SchedulerRegistry } from '@nestjs/schedule';
-import { CronJob } from 'cron';
 import type { AdminTaskTriggerResponse } from '../admin/contracts';
 import type { TaskRunRecord } from '../database/repositories/task-run.repository';
 import { XPostAccountRepository } from '../database/repositories/x-post-account.repository';
@@ -17,6 +15,7 @@ import {
   FinishTaskRunOptions,
   TaskRunsService,
 } from '../task-runs/task-runs.service';
+import { TaskSchedulesService } from '../task-schedules/task-schedules.service';
 import { SocialDataClient, SocialDataTweet } from './socialdata.client';
 import { XPostsConfigService } from './x-posts.config';
 import { XPostsError, xPostsStorageUnavailable } from './x-posts.errors';
@@ -59,12 +58,12 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly config: XPostsConfigService,
-    private readonly registry: SchedulerRegistry,
     private readonly service: XPostsService,
     private readonly socialData: SocialDataClient,
     private readonly accounts: XPostAccountRepository,
     private readonly posts: XPostRepository,
     private readonly taskRuns: TaskRunsService,
+    private readonly taskSchedules: TaskSchedulesService,
   ) {}
 
   get enabled(): boolean {
@@ -72,40 +71,27 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
-    // 开关与凭据都可能在运行时被后台覆盖，所以扫描必须常驻注册；
-    // `runScheduled()` 每轮读一次最新配置，关闭或未配置密钥时直接跳过。
-    const job = new CronJob(
-      CRON,
-      () => void this.runScheduled(),
-      null,
-      false,
-      TIME_ZONE,
-    );
-    this.registry.addCronJob(X_POSTS_TASK_KEY, job);
-    job.start();
+    // 模块开关与密钥可独立在线修改，扫描每次按当前值判断是否可以执行。
+    this.taskSchedules.register({
+      key: X_POSTS_TASK_KEY,
+      jobName: X_POSTS_TASK_KEY,
+      baseline: { enabled: true, cronExpression: CRON, timezone: TIME_ZONE },
+      run: () => this.runScheduled(),
+      available: () => this.canSyncAutomatically(),
+    });
   }
 
   onModuleDestroy(): void {
     this.shutdown.abort();
-    if (this.registry.doesExist('cron', X_POSTS_TASK_KEY)) {
-      this.registry.deleteCronJob(X_POSTS_TASK_KEY);
-    }
   }
 
-  getStatus() {
-    const registered = this.registry.doesExist('cron', X_POSTS_TASK_KEY);
-    // 扫描任务常驻注册，真正的「是否在采集」由运行时开关与密钥决定；
-    // 这样后台打开模块/配置密钥后不需要重启进程。
-    const enabled =
-      registered && this.config.enabled && Boolean(this.config.apiKey);
-    return {
-      enabled,
-      cronExpression: CRON,
-      timezone: TIME_ZONE,
-      nextRunAt: enabled
-        ? this.registry.getCronJob(X_POSTS_TASK_KEY).nextDate().toISO()
-        : null,
-    };
+  private canSyncAutomatically(): boolean {
+    return (
+      this.config.isRuntimeReady() &&
+      this.config.enabled &&
+      Boolean(this.config.apiKey) &&
+      !this.shutdown.signal.aborted
+    );
   }
 
   async prepareRun(): Promise<void> {
@@ -121,9 +107,8 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
 
   async runScheduled(): Promise<void> {
     if (
-      !this.config.enabled ||
-      !this.config.apiKey ||
-      this.shutdown.signal.aborted
+      !this.taskSchedules.isEnabled(X_POSTS_TASK_KEY) ||
+      !this.canSyncAutomatically()
     ) {
       return;
     }
@@ -447,7 +432,8 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
 
   private async trimSafely(id: string): Promise<void> {
     try {
-      await this.posts.trim(id);
+      const account = await this.accounts.findById(id);
+      if (account && !account.removedAt) await this.posts.trim(id);
     } catch {
       this.logger.warn('无法清理 X 账号旧帖，账号 ID ' + id);
     }

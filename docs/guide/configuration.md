@@ -19,7 +19,7 @@ BRIEF_ENABLED=false
 NEWS_BRIEF_ENABLED=false
 ```
 
-开发环境建议关闭三个自动调度器，避免调试时批量抓取外部来源或意外调用付费的搜索与模型接口。
+开发环境建议关闭自动调度（四个任务都保持停用），避免调试时批量抓取外部来源或意外调用付费的搜索与模型接口。
 
 ## 推荐的生产配置
 
@@ -61,8 +61,8 @@ ADMIN_SESSION_SECRET=<生成结果>
 ## 配置生效规则
 
 - 修改 `.env` 后需要重启服务。
-- `SCHEDULER_AUTO_START`、`BRIEF_ENABLED` 和 `NEWS_BRIEF_ENABLED` 控制服务启动时是否自动注册任务。
-- 通过 API 手动启停任务只影响当前进程；进程重启后会重新读取环境变量。
+- `SCHEDULER_AUTO_START`、`BRIEF_ENABLED` 和 `NEWS_BRIEF_ENABLED` 是各任务的**启动默认开关**：任务从未在后台「定时任务」保存过计划时生效；保存过之后以 `task_schedules` 中的计划为准，`.env` 不再覆盖。
+- 通过 API 手动启停任务只影响当前进程，不写库；下一次后台保存或进程重启会按持久化计划重建。
 - `ALLOWED_DOMAIN` 用于 CORS 的 `origin`，公开 API 可使用 `*`，限定前端时填写完整 Origin。
 - 被列入 `NOT_ALLOWED_REFRESH_SOURCE` 的来源会忽略客户端的 `noCache=true`。
 - 被列入 `IGNORE_SAVE_SOURCES` 的来源仍可实时访问，但不会保存到历史数据库。

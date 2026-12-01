@@ -105,8 +105,9 @@ export function AccountIdentity({ account }: { account: AccountIdentity }) {
 }
 
 export function AccountStatus({ account }: { account: AdminXPostAccount }) {
-  const status =
-    account.availability === 'review_required'
+  const status = account.removedAt
+    ? { label: '已移出监控', color: 'default' }
+    : account.availability === 'review_required'
       ? { label: '待校验', color: 'warning' }
       : SYNC_STATUS[account.status];
   return (

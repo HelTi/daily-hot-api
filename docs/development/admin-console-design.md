@@ -59,6 +59,8 @@
 
 **调度和采集策略**继续按现有分工维护。三类调度器的启用、Cron 和时区属于部署设置，已有启停接口控制进程内状态。`IGNORE_SAVE_SOURCES` 同时被调度器和抓取任务在构造时缓存。`NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 属于运维权限开关。来源各自的 `enabled`、`interval`、`lastFetchAt` 已有独立的存储和接口。以上字段均不进入首版表单。网关继续限制现有生成、删除和调度写接口，新增管理员会话只授权 `/api/admin`。 [网关与端口](/operations/gateway)
 
+> 0.4.0 起调度计划改由「定时任务」页管理并持久化到 `task_schedules`（见 [7. 定时任务中心](/development/admin-console#_7-定时任务中心)）；本段「调度属于部署设置」的描述只适用于 0.4.0 之前。
+
 ## 3. 配置继承、存储与生效
 
 ### 3.1 逐字段继承

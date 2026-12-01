@@ -80,9 +80,9 @@ Schema 在 `src/database/schemas`，数据访问集中在 `src/database/reposito
 - `src/scheduler`：抓取热点并保存历史数据。
 - `src/daily-brief/daily-brief.scheduler.ts`：生成 AI 每日简报（财经分析）。
 - `src/news-brief/news-brief.scheduler.ts`：按板块生成通用新闻简报。
-- `src/x-posts/x-posts.scheduler.ts` 每分钟扫描到期的 X 账号，按账号间隔调度增量抓取。
+- `src/x-posts/x-posts.scheduler.ts`：默认每分钟扫描到期的 X 账号，按账号间隔调度增量抓取。
 
-调度器通过 `SchedulerRegistry` 管理 Cron，并使用 `TaskRunsService` 写入执行记录。`ScheduleModule.forRoot()` 在应用中初始化一次。
+四个调度器都通过 `TaskSchedulesService`（`src/task-schedules/`）注册到 `SchedulerRegistry`：自动执行开关与执行计划保存在 `task_schedules`，可在管理后台「定时任务」页修改，`.env` 只提供版本 0 的启动默认值。每次 Cron 与手动触发都通过 `TaskRunsService` 写入执行记录。`ScheduleModule.forRoot()` 在应用中初始化一次。
 
 ## 外部依赖降级
 

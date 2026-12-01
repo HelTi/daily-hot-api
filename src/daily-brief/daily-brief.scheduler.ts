@@ -1,117 +1,65 @@
-import {
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-} from '@nestjs/common';
-import { SchedulerRegistry } from '@nestjs/schedule';
-import { CronJob } from 'cron';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { DailyBriefService } from './daily-brief.service';
 import { DailyBriefConfigService } from './daily-brief.config';
 import { TaskRunsService } from '../task-runs/task-runs.service';
 import { TaskRunRecord } from '../database/repositories/task-run.repository';
+import { TaskSchedulesService } from '../task-schedules/task-schedules.service';
 
 @Injectable()
-export class DailyBriefScheduler implements OnModuleInit, OnModuleDestroy {
+export class DailyBriefScheduler implements OnModuleInit {
   private readonly logger = new Logger(DailyBriefScheduler.name);
-  private readonly cronJobName = 'daily-brief-generate';
+  private readonly taskKey = 'daily-brief';
   private isRunning = false;
-  private enabled = false;
 
   constructor(
     private readonly config: DailyBriefConfigService,
-    private readonly schedulerRegistry: SchedulerRegistry,
     private readonly dailyBriefService: DailyBriefService,
     private readonly taskRuns: TaskRunsService,
-  ) {
-    this.enabled = this.config.enabled;
-  }
+    private readonly taskSchedules: TaskSchedulesService,
+  ) {}
 
   onModuleInit() {
-    this.setupCronJob();
+    this.taskSchedules.register({
+      key: this.taskKey,
+      jobName: 'daily-brief-generate',
+      baseline: {
+        enabled: this.config.enabled,
+        cronExpression: this.config.cronExpression,
+        timezone: this.config.timezone,
+      },
+      run: () => this.handleCron(),
+    });
   }
 
-  onModuleDestroy() {
-    this.stopCronJob();
-  }
-
-  /**
-   * 调度器是否启用的唯一事实来源。
-   * `start()` / `stop()` 只改内存状态，直接读 `BRIEF_ENABLED` 会与真实状态不一致。
-   */
   isEnabled() {
-    return this.enabled;
+    return this.taskSchedules.getStatus(this.taskKey).active;
   }
 
   getStatus() {
+    const schedule = this.taskSchedules.getStatus(this.taskKey);
     return {
       isRunning: this.isRunning,
-      enabled: this.enabled,
-      cronExpression: this.config.cronExpression,
-      timezone: this.config.timezone,
-      cronJobExists: this.schedulerRegistry.doesExist('cron', this.cronJobName),
+      enabled: schedule.active,
+      cronExpression: schedule.cronExpression,
+      timezone: schedule.timezone,
+      cronJobExists: schedule.cronJobExists,
     };
   }
 
   start() {
-    this.enabled = true;
-    this.setupCronJob();
+    this.taskSchedules.setEnabled(this.taskKey, true);
   }
 
   stop() {
-    this.enabled = false;
-    this.stopCronJob();
+    this.taskSchedules.setEnabled(this.taskKey, false);
   }
 
   reconfigure() {
-    // 只重建当前进程的 Cron，不覆盖运行期的 start/stop 状态。
-    this.setupCronJob();
-  }
-
-  private setupCronJob() {
-    try {
-      this.stopCronJob();
-
-      if (!this.enabled) {
-        this.logger.log('Daily brief scheduler is disabled');
-        return;
-      }
-
-      const cronExpression = this.config.cronExpression;
-      const timezone = this.config.timezone;
-      const job = new CronJob(
-        cronExpression,
-        () => {
-          void this.handleCron();
-        },
-        null,
-        false,
-        timezone,
-      );
-
-      this.schedulerRegistry.addCronJob(this.cronJobName, job);
-      job.start();
-      this.logger.log(
-        `Daily brief cron job setup with expression: ${cronExpression}`,
-      );
-    } catch (error) {
-      this.logger.error('Failed to setup daily brief cron job:', error);
-    }
-  }
-
-  private stopCronJob() {
-    try {
-      if (this.schedulerRegistry.doesExist('cron', this.cronJobName)) {
-        this.schedulerRegistry.deleteCronJob(this.cronJobName);
-        this.logger.log(`Stopped cron job: ${this.cronJobName}`);
-      }
-    } catch (error) {
-      this.logger.error('Failed to stop daily brief cron job:', error);
-    }
+    this.taskSchedules.reconfigure(this.taskKey);
   }
 
   private async handleCron() {
-    if (!this.enabled || this.isRunning) {
+    if (!this.taskSchedules.isEnabled(this.taskKey) || this.isRunning) {
       return;
     }
     if (!this.config.isRuntimeReady()) {
@@ -123,7 +71,7 @@ export class DailyBriefScheduler implements OnModuleInit, OnModuleDestroy {
     let run: TaskRunRecord | null;
     try {
       run = await this.taskRuns.startRun({
-        taskKey: 'daily-brief',
+        taskKey: this.taskKey,
         trigger: 'cron',
         actor: 'scheduler',
       });

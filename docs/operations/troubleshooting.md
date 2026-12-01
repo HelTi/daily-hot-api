@@ -75,10 +75,10 @@ curl http://localhost:6689/api/briefs/scheduler/status
 
 确认：
 
-- `SCHEDULER_AUTO_START` 或 `BRIEF_ENABLED` 已启用。
-- Cron 表达式有效。
-- 简报的 `BRIEF_TIMEZONE` 正确。
-- 修改 `.env` 后已经重启进程。
+- 后台「定时任务」里对应任务的自动执行已启用，且「下次自动执行」不是 null。后台保存过计划时，`.env` 的 `SCHEDULER_AUTO_START` / `BRIEF_ENABLED` / `NEWS_BRIEF_ENABLED` 不再生效。
+- 从未保存计划时，检查 `.env` 的启动默认开关与 Cron 表达式是否有效；启动默认 Cron 无效只会记录错误日志、不会注册任务。
+- 简报的 `BRIEF_TIMEZONE` 只影响简报日期；后台保存的新计划按调度进程时区执行，跨时区部署需统一实例 `TZ`。
+- 修改 `.env` 后已经重启进程；`read` / `manage` 实例的已保存计划无需重启，15 秒内同步。
 - 多实例部署中检查的是实际负责调度的实例。
 
 ## AI 简报生成失败

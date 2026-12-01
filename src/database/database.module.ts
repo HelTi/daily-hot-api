@@ -11,6 +11,10 @@ import {
 } from './schemas/source-config.schema';
 import { TaskRun, TaskRunSchema } from './schemas/task-run.schema';
 import {
+  TaskSchedule,
+  TaskScheduleSchema,
+} from './schemas/task-schedule.schema';
+import {
   RuntimeSettings,
   RuntimeSettingsSchema,
 } from './schemas/runtime-settings.schema';
@@ -27,6 +31,7 @@ import { NewsBriefRepository } from './repositories/news-brief.repository';
 import { HotItemRepository } from './repositories/hot-item.repository';
 import { SourceConfigRepository } from './repositories/source-config.repository';
 import { TaskRunRepository } from './repositories/task-run.repository';
+import { TaskScheduleRepository } from './repositories/task-schedule.repository';
 import { RuntimeSettingsRepository } from './repositories/runtime-settings.repository';
 import { AdminSessionRepository } from './repositories/admin-session.repository';
 import { AdminLoginWindowRepository } from './repositories/admin-login-window.repository';
@@ -76,6 +81,7 @@ import { XPostUsageRepository } from './repositories/x-post-usage.repository';
       { name: AdminSession.name, schema: AdminSessionSchema },
       { name: AdminLoginWindow.name, schema: AdminLoginWindowSchema },
       { name: TaskRun.name, schema: TaskRunSchema },
+      { name: TaskSchedule.name, schema: TaskScheduleSchema },
       { name: XPostAccount.name, schema: XPostAccountSchema },
       { name: XPost.name, schema: XPostSchema },
       { name: XPostUsageDay.name, schema: XPostUsageDaySchema },
@@ -90,6 +96,7 @@ import { XPostUsageRepository } from './repositories/x-post-usage.repository';
     AdminSessionRepository,
     AdminLoginWindowRepository,
     TaskRunRepository,
+    TaskScheduleRepository,
     XPostAccountRepository,
     XPostRepository,
     XPostUsageRepository,
@@ -103,6 +110,7 @@ import { XPostUsageRepository } from './repositories/x-post-usage.repository';
     AdminSessionRepository,
     AdminLoginWindowRepository,
     TaskRunRepository,
+    TaskScheduleRepository,
     XPostAccountRepository,
     XPostRepository,
     XPostUsageRepository,

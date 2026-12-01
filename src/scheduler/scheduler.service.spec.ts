@@ -1,6 +1,9 @@
 import { ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import { SchedulerService } from './scheduler.service';
 import { TaskRunRecord } from '../database/repositories/task-run.repository';
+import { TaskSchedulesService } from '../task-schedules/task-schedules.service';
 
 const buildRun = (overrides: Partial<TaskRunRecord> = {}): TaskRunRecord => ({
   id: 'run-1',
@@ -13,12 +16,15 @@ const buildRun = (overrides: Partial<TaskRunRecord> = {}): TaskRunRecord => ({
 
 describe('SchedulerService', () => {
   const now = Date.now();
+  let schedules: TaskSchedulesService;
+
+  afterEach(() => schedules.onModuleDestroy());
 
   /**
    * 统一的构造入口：registry/config/来源配置都给出可用默认值，
    * 只把每个用例真正关心的 taskRuns 与 executeBatch 暴露出来。
    */
-  const buildService = (options: {
+  const buildService = async (options: {
     executeBatch: jest.Mock;
     startRun?: jest.Mock;
     finishRun?: jest.Mock;
@@ -27,31 +33,26 @@ describe('SchedulerService', () => {
     enabledConfigs?: Array<Record<string, unknown>>;
     getAllSources?: () => string[];
   }) => {
-    const jobs = new Map<string, unknown>();
-    const registry = {
-      doesExist: (_kind: string, name: string) => jobs.has(name),
-      addCronJob: (name: string, job: unknown) => jobs.set(name, job),
-      deleteCronJob: (name: string) => {
-        (jobs.get(name) as { stop: () => void } | undefined)?.stop();
-        jobs.delete(name);
-      },
-      getCronJobs: () => jobs,
-    };
-    const config = {
-      get: (key: string) => {
-        if (key === 'SCHEDULER_AUTO_START') return options.autoStart ?? false;
-        if (key === 'SCHEDULER_CRON_EXPRESSION') return '0 */12 * * *';
-        if (key === 'IGNORE_SAVE_SOURCES') return 'ignored';
-        return undefined;
-      },
-    };
+    const registry = new SchedulerRegistry();
+    const config = new ConfigService({
+      ADMIN_MODE: 'off',
+      SCHEDULER_AUTO_START: options.autoStart ?? false,
+      SCHEDULER_CRON_EXPRESSION: '0 */12 * * *',
+      IGNORE_SAVE_SOURCES: 'ignored',
+    });
+    schedules = new TaskSchedulesService(
+      registry,
+      config,
+      {} as never,
+      {} as never,
+    );
     const startRun =
       options.startRun ?? jest.fn().mockResolvedValue(buildRun());
     const finishRun =
       options.finishRun ?? jest.fn().mockResolvedValue(undefined);
     const service = new SchedulerService(
-      registry as never,
-      config as never,
+      registry,
+      config,
       {
         isReady: () => options.runtimeReady ?? true,
         requireSnapshot: () => {
@@ -85,13 +86,18 @@ describe('SchedulerService', () => {
       } as never,
       { executeBatch: options.executeBatch } as never,
       { startRun, finishRun } as never,
+      schedules,
     );
+    await service.onModuleInit();
+    await schedules.onApplicationBootstrap();
     return { service, startRun, finishRun };
   };
 
   it('fetches only due sources on cron and keeps runtime state on reconfigure', async () => {
     const executeBatch = jest.fn().mockResolvedValue([]);
-    const { service, startRun, finishRun } = buildService({ executeBatch });
+    const { service, startRun, finishRun } = await buildService({
+      executeBatch,
+    });
 
     service.start();
     service.reconfigureCron();
@@ -127,7 +133,7 @@ describe('SchedulerService', () => {
     const executeBatch = jest.fn(
       () => new Promise((resolve) => (finish = resolve)),
     );
-    const { service } = buildService({
+    const { service } = await buildService({
       executeBatch,
       getAllSources: () => ['demo'],
     });
@@ -150,7 +156,7 @@ describe('SchedulerService', () => {
 
   it('skips cron and returns 503 on manual trigger while settings are not ready', async () => {
     const executeBatch = jest.fn().mockResolvedValue([]);
-    const { service, startRun } = buildService({
+    const { service, startRun } = await buildService({
       executeBatch,
       runtimeReady: false,
       autoStart: true,
@@ -174,7 +180,7 @@ describe('SchedulerService', () => {
 
   it('does not start fetching when the scheduler is disabled', async () => {
     const executeBatch = jest.fn().mockResolvedValue([]);
-    const { service, startRun } = buildService({ executeBatch });
+    const { service, startRun } = await buildService({ executeBatch });
 
     await service.handleCron();
 
@@ -184,7 +190,7 @@ describe('SchedulerService', () => {
 
   it('marks the cron run as failed when the fetch batch throws', async () => {
     const executeBatch = jest.fn().mockRejectedValue(new Error('batch failed'));
-    const { service, startRun, finishRun } = buildService({
+    const { service, startRun, finishRun } = await buildService({
       executeBatch,
       autoStart: true,
     });
@@ -210,7 +216,7 @@ describe('SchedulerService', () => {
   it('skips the cron round when another instance holds the running lock', async () => {
     const executeBatch = jest.fn().mockResolvedValue([]);
     const startRun = jest.fn().mockResolvedValue(null);
-    const { service, finishRun } = buildService({
+    const { service, finishRun } = await buildService({
       executeBatch,
       startRun,
       autoStart: true,
@@ -229,7 +235,7 @@ describe('SchedulerService', () => {
   it('does not start fetching when the run record cannot be written', async () => {
     const executeBatch = jest.fn().mockResolvedValue([]);
     const startRun = jest.fn().mockRejectedValue(new Error('mongo down'));
-    const { service, finishRun } = buildService({
+    const { service, finishRun } = await buildService({
       executeBatch,
       startRun,
       autoStart: true,

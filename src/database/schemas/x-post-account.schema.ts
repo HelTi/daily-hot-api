@@ -49,6 +49,9 @@ export class XPostAccount {
   @Prop({ required: true })
   visible: boolean;
 
+  @Prop({ type: Date, default: null })
+  removedAt?: Date | null;
+
   @Prop({ required: true })
   intervalMinutes: number;
 

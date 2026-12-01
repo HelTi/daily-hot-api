@@ -155,7 +155,7 @@ export class XPostsService {
   }
 
   async getAdminAccount(id: string): Promise<AdminXPostAccountDetail> {
-    const account = await this.requireAccount(id);
+    const account = await this.requireAccount(id, { includeRemoved: true });
     const [postCount, provider] = await Promise.all([
       this.readStorage(() => this.posts.count(account._id)),
       this.providerState(),
@@ -214,12 +214,15 @@ export class XPostsService {
     };
   }
 
-  async requireAccount(id: string): Promise<XPostAccount> {
+  async requireAccount(
+    id: string,
+    { includeRemoved = false } = {},
+  ): Promise<XPostAccount> {
     const accountId = requireXId(id);
     const account = await this.readStorage(() =>
       this.accounts.findById(accountId),
     );
-    if (!account)
+    if (!account || (!includeRemoved && account.removedAt))
       throw new XPostsError('x_account_not_found', '找不到该监控账号', 404);
     return account;
   }
@@ -228,7 +231,8 @@ export class XPostsService {
     id: string,
     query: AdminXPostsPageQueryDto,
   ): Promise<XPostsPage> {
-    return this.readPosts(await this.requireAccount(id), query);
+    const account = await this.requireAccount(id, { includeRemoved: true });
+    return this.readPosts(account, query);
   }
 
   async preview(input: string): Promise<AdminXPostPreview> {
@@ -247,7 +251,7 @@ export class XPostsService {
     return {
       account: accountInfo(profile),
       items,
-      monitoredAccountId: existing?._id ?? null,
+      monitoredAccountId: existing && !existing.removedAt ? existing._id : null,
     };
   }
 
@@ -261,19 +265,20 @@ export class XPostsService {
     const profile = await this.publicProfileForUsername(usernameKey);
     const now = new Date();
     const enabled = input.enabled ?? true;
+    const settings = {
+      _id: profile.id,
+      ...accountInfo(profile),
+      usernameKey,
+      enabled,
+      visible: input.visible ?? true,
+      intervalMinutes: input.intervalMinutes ?? DEFAULT_SYNC_INTERVAL,
+      nextSyncAt: enabled ? now : null,
+      lastProfileCheckedAt: now,
+      updatedBy: actor,
+    };
     try {
-      const row = await this.accounts.create({
-        _id: profile.id,
-        ...accountInfo(profile),
-        usernameKey,
-        enabled,
-        visible: input.visible ?? true,
-        intervalMinutes: input.intervalMinutes ?? DEFAULT_SYNC_INTERVAL,
-        nextSyncAt: enabled ? now : null,
-        lastProfileCheckedAt: now,
-        updatedBy: actor,
-      });
-      return adminAccount(row);
+      const restored = await this.accounts.restore(settings);
+      return adminAccount(restored ?? (await this.accounts.create(settings)));
     } catch (error) {
       if (!isMongoDuplicate(error)) throw xPostsStorageUnavailable();
       const existing = await this.readStorage(() =>
@@ -331,6 +336,31 @@ export class XPostsService {
       account = await this.requireAccount(id);
     }
     throw this.revisionConflict(account);
+  }
+
+  async remove(id: string, baseRevision: number, actor: string): Promise<void> {
+    const accountId = requireXId(id);
+    this.assertStorage();
+    const removed = await this.updateConfig(
+      { _id: accountId, revision: baseRevision },
+      {
+        removedAt: new Date(),
+        enabled: false,
+        visible: false,
+        nextSyncAt: null,
+        activeRunId: null,
+        pendingScan: null,
+        consecutiveFailures: 0,
+        lastErrorCode: null,
+        updatedBy: actor,
+      },
+      { bumpRevision: true },
+    );
+    if (removed) return;
+    const current = await this.requireAccount(accountId, {
+      includeRemoved: true,
+    });
+    if (!current.removedAt) throw this.revisionConflict(current);
   }
 
   async revalidate(id: string, actor: string): Promise<AdminXPostAccount> {
@@ -448,7 +478,7 @@ export class XPostsService {
   }
 
   private async updateConfig(
-    account: XPostAccount,
+    account: Pick<XPostAccount, '_id' | 'revision'>,
     updates: Partial<Omit<XPostAccount, '_id' | 'revision'>>,
     options: XPostAccountUpdateOptions,
   ): Promise<XPostAccount | null> {
@@ -463,7 +493,7 @@ export class XPostsService {
   private revisionConflict(account: XPostAccount) {
     return new ConflictException({
       code: 'revision_conflict',
-      message: '账号配置已更新，请重新读取后再保存',
+      message: '账号配置已更新，请刷新后重试',
       currentRevision: account.revision,
     });
   }
@@ -590,6 +620,7 @@ function adminAccount(account: XPostAccount): AdminXPostAccount {
     id: account._id,
     enabled: account.enabled,
     visible: account.visible,
+    removedAt: iso(account.removedAt ?? null),
     intervalMinutes: account.intervalMinutes,
     availability: account.availability,
     revision: account.revision,

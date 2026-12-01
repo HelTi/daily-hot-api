@@ -15,16 +15,24 @@ import { from, of } from 'rxjs';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { prepareAdminRuntime } from '../src/admin/auth/admin-credentials';
+import type {
+  AdminTaskSchedulePatch,
+  AdminTaskSchedulePreview,
+  AdminTasksResponse,
+} from '../src/admin/contracts';
 import { configValidationSchema } from '../src/config/validation.schema';
 import { CacheService } from '../src/cache/cache.service';
 import { XPostAccountRepository } from '../src/database/repositories/x-post-account.repository';
 import { XPostRepository } from '../src/database/repositories/x-post.repository';
+import type { XPostAccount } from '../src/database/schemas/x-post-account.schema';
 import { TaskRunRepository } from '../src/database/repositories/task-run.repository';
+import { TaskScheduleRepository } from '../src/database/repositories/task-schedule.repository';
 import {
   XPostUsageRepository,
   xPostsUsageWindow,
 } from '../src/database/repositories/x-post-usage.repository';
 import { TaskRunsService } from '../src/task-runs/task-runs.service';
+import { TaskSchedulesService } from '../src/task-schedules/task-schedules.service';
 import { XPostsScheduler } from '../src/x-posts/x-posts.scheduler';
 
 const mongoUri = process.env.X_POSTS_TEST_MONGO_URI;
@@ -37,6 +45,23 @@ const credential = {
 const accountId = '42';
 const baseId = 2127203455595446272n;
 const tweetId = (offset: number) => (baseId + BigInt(offset)).toString();
+
+// 扫描进度、任务收尾都在进程内异步完成；慢 CI/冷启动下留足 10 秒，
+// 避免固定 1.5 秒的轮询上限造成 flaky。
+const WAIT_TIMEOUT_MS = 10_000;
+const WAIT_INTERVAL_MS = 50;
+
+async function waitUntil(
+  condition: () => boolean | Promise<boolean>,
+  message: string,
+): Promise<void> {
+  const deadline = Date.now() + WAIT_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (await condition()) return;
+    await setTimeout(WAIT_INTERVAL_MS);
+  }
+  throw new Error('Timed out waiting for ' + message);
+}
 
 function isolatedMongoUri(uri: string): string {
   const url = new URL(uri);
@@ -150,6 +175,7 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       }),
     );
     await app.init();
+    // 用例通过 runScheduled 驱动扫描，暂停真实计时器避免抢占模拟响应。
     await app.get(SchedulerRegistry).getCronJob('x-posts-sync').stop();
 
     const login = await api()
@@ -178,7 +204,13 @@ runWithMongo('X 帖子模块 (e2e)', () => {
     return request(app.getHttpServer());
   }
 
-  function adminWrite(method: 'post' | 'patch', path: string) {
+  function adminRead(path: string) {
+    return api()
+      .get('/api/admin/x-posts' + path)
+      .set('Cookie', cookie);
+  }
+
+  function adminWrite(method: 'post' | 'patch' | 'delete', path: string) {
     return api()
       [method]('/api/admin/x-posts' + path)
       .set('Cookie', cookie)
@@ -186,16 +218,17 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       .set('X-CSRF-Token', csrfToken);
   }
 
-  async function trigger() {
+  async function trigger(id = accountId) {
     const response = await adminWrite(
       'post',
-      '/accounts/' + accountId + '/sync',
+      '/accounts/' + id + '/sync',
     ).expect(202);
     return (response.body as { runId: string }).runId;
   }
 
   async function completed(runId: string) {
-    for (let attempt = 0; attempt < 60; attempt += 1) {
+    const deadline = Date.now() + WAIT_TIMEOUT_MS;
+    while (Date.now() < deadline) {
       const response = await api()
         .get('/api/admin/tasks/runs?taskKey=x-posts-sync')
         .set('Cookie', cookie)
@@ -209,7 +242,7 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       };
       const run = body.items.find((entry) => entry.id === runId);
       if (run && run.status !== 'running') return run;
-      await setTimeout(25);
+      await setTimeout(WAIT_INTERVAL_MS);
     }
     throw new Error('Timed out waiting for X sync');
   }
@@ -309,7 +342,10 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       .expect(({ body }) => {
         expect(body).toMatchObject({
           tasks: expect.arrayContaining([
-            expect.objectContaining({ key: 'x-posts-sync', enabled: true }),
+            expect.objectContaining({
+              key: 'x-posts-sync',
+              scheduleEnabled: true,
+            }),
           ]),
         });
       });
@@ -443,13 +479,10 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       }),
     );
     const inFlight = await trigger();
-    for (
-      let attempt = 0;
-      searchReplies.length > 0 && attempt < 60;
-      attempt += 1
-    ) {
-      await setTimeout(25);
-    }
+    await waitUntil(
+      () => searchReplies.length === 0,
+      'the in-flight scan to block on the fixture reply',
+    );
     expect(searchReplies).toHaveLength(0);
     const current = await accounts.findById(accountId);
     await adminWrite('patch', '/accounts/' + accountId)
@@ -530,10 +563,6 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       }),
     );
 
-    const adminRead = (path: string) =>
-      api()
-        .get('/api/admin/x-posts' + path)
-        .set('Cookie', cookie);
     await api().get('/api/admin/x-posts/posts').expect(401);
     await api().get('/api/admin/x-posts/accounts/78').expect(401);
     await adminRead('/accounts')
@@ -599,6 +628,261 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       .expect(400);
     await adminRead('/posts').query({ type: 'unknown' }).expect(400);
     expect(get.mock.calls).toHaveLength(before);
+  });
+
+  it('removes an account from monitoring while preserving its archive and allowing re-addition', async () => {
+    const id = '91';
+    const username = 'ArchiveFixture';
+    const path = '/accounts/' + id;
+    const publicPath = '/api/x-posts/accounts/' + username + '/posts';
+    const archiveText = 'Saved post from ArchiveFixture';
+    const profile = of({
+      status: 200,
+      data: {
+        id_str: id,
+        screen_name: username,
+        name: username,
+        protected: false,
+      },
+      headers: {},
+    });
+    const archiveTweet = (offset: number) =>
+      tweet(offset, {
+        user: { id_str: id, screen_name: username },
+        full_text: archiveText,
+      });
+
+    get.mockReturnValueOnce(profile);
+    const created = await adminWrite('post', '/accounts')
+      .send({ username })
+      .expect(201);
+    const { revision: baseRevision } = created.body as { revision: number };
+    await connection
+      .collection<XPostAccount>('x_post_accounts')
+      .updateOne({ _id: id }, { $unset: { removedAt: '' } });
+    searchReplies.push(result([archiveTweet(300)]));
+    expect(await completed(await trigger(id))).toMatchObject({
+      summary: { success: 1, inserted: 1 },
+    });
+    await api().get(publicPath).expect(200);
+    await adminRead('/accounts')
+      .query({ q: username })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ total: 1, items: [{ id }] }),
+      );
+
+    const remove = () => adminWrite('delete', path).query({ baseRevision });
+    await api()
+      .delete('/api/admin/x-posts' + path)
+      .set('Origin', origin)
+      .query({ baseRevision })
+      .expect(401);
+    await api()
+      .delete('/api/admin/x-posts' + path)
+      .set('Origin', origin)
+      .set('Cookie', cookie)
+      .query({ baseRevision })
+      .expect(403);
+    await adminWrite('delete', path).expect(400);
+    await adminWrite('delete', '/accounts/123456789')
+      .query({ baseRevision })
+      .expect(404);
+
+    let completePage: (reply: FixtureReply) => void = () => undefined;
+    searchReplies.push(new Promise((resolve) => (completePage = resolve)));
+    const inFlight = await trigger(id);
+    try {
+      await waitUntil(
+        () => searchReplies.length === 0,
+        'the in-flight scan to block on the fixture reply',
+      );
+      expect(searchReplies).toHaveLength(0);
+      const calls = get.mock.calls.length;
+      await remove().expect(204);
+      await remove().expect(204);
+      expect(get.mock.calls).toHaveLength(calls);
+    } finally {
+      completePage(result([archiveTweet(301)]));
+    }
+    expect(await completed(inFlight)).toMatchObject({
+      summary: { skipped: 1, inserted: 0 },
+    });
+
+    await adminRead('/accounts')
+      .query({ q: username })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ total: 0, items: [] }),
+      );
+    await adminRead('/accounts')
+      .query({ scope: 'all', q: username })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          items: [
+            {
+              id,
+              enabled: false,
+              visible: false,
+              nextSyncAt: null,
+              removedAt: expect.any(String),
+            },
+          ],
+          total: 1,
+        }),
+      );
+    await api().get(publicPath).expect(404);
+    await api()
+      .get('/api/x-posts/accounts')
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body.items).not.toEqual(
+          expect.arrayContaining([expect.objectContaining({ username })]),
+        ),
+      );
+    await adminWrite('post', path + '/sync').expect(404);
+    await adminWrite('patch', path)
+      .send({ baseRevision: baseRevision + 1, enabled: true })
+      .expect(404);
+    await adminRead(path + '/posts')
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ items: [{ tweetId: tweetId(300) }] }),
+      );
+    await adminRead('/posts')
+      .query({ q: archiveText })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          items: [{ tweetId: tweetId(300), author: { id, username } }],
+        }),
+      );
+
+    get.mockReturnValueOnce(profile);
+    searchReplies.push(result([]));
+    await adminWrite('post', '/preview')
+      .send({ username })
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ monitoredAccountId: null }),
+      );
+    get.mockReturnValueOnce(profile);
+    await adminWrite('post', '/accounts')
+      .send({ username, intervalMinutes: 60 })
+      .expect(201)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          id,
+          enabled: true,
+          intervalMinutes: 60,
+          removedAt: null,
+          revision: baseRevision + 2,
+        }),
+      );
+    await remove()
+      .expect(409)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          code: 'revision_conflict',
+          currentRevision: baseRevision + 2,
+        }),
+      );
+    await api()
+      .get(publicPath)
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ items: [{ tweetId: tweetId(300) }] }),
+      );
+    searchReplies.push(result([]));
+    expect(await completed(await trigger(id))).toMatchObject({
+      summary: { success: 1, inserted: 0 },
+    });
+    expect(get.mock.lastCall?.[1].params.query).toContain(
+      'since_id:' + tweetId(300),
+    );
+  });
+
+  it('deletes review-required accounts and reports storage outages', async () => {
+    const id = '4300000000000000001';
+    const username = 'ReviewFixture';
+    const path = '/accounts/' + id;
+    const profile = of({
+      status: 200,
+      data: {
+        id_str: id,
+        screen_name: username,
+        name: '待校验账号',
+        protected: false,
+      },
+      headers: {},
+    });
+    get.mockReturnValueOnce(profile);
+    const created = await adminWrite('post', '/accounts')
+      .send({ username })
+      .expect(201);
+    const { revision } = created.body as { revision: number };
+    // 模拟供应商资料异常后转人工复核的账号（直接改库，不递增 revision）。
+    await connection
+      .collection<XPostAccount>('x_post_accounts')
+      .updateOne(
+        { _id: id },
+        { $set: { availability: 'review_required', enabled: false } },
+      );
+
+    // MongoDB 不可用时删除返回 503，且符合管理错误体契约。
+    const readyState = connection.readyState;
+    (connection as unknown as { readyState: number }).readyState = 0;
+    try {
+      await adminWrite('delete', path)
+        .query({ baseRevision: revision })
+        .expect(503)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            code: 'x_storage_unavailable',
+            message: expect.any(String) as unknown,
+          }),
+        );
+    } finally {
+      (connection as unknown as { readyState: number }).readyState = readyState;
+    }
+
+    // 待校验账号同样可删除，重复删除保持 204 幂等。
+    await adminWrite('delete', path)
+      .query({ baseRevision: revision })
+      .expect(204);
+    await adminWrite('delete', path)
+      .query({ baseRevision: revision })
+      .expect(204);
+
+    // 已移出账号的详情仍可读（含 removedAt），公开接口与访客页 404。
+    await adminRead(path)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).toMatchObject({
+          account: {
+            id,
+            enabled: false,
+            visible: false,
+            availability: 'review_required',
+            removedAt: expect.any(String) as unknown,
+          },
+        });
+      });
+    await api()
+      .get('/api/x-posts/accounts/' + username + '/posts')
+      .expect(404);
+    await api()
+      .get('/x-posts?username=' + username)
+      .expect(404);
+    await api()
+      .get('/api/x-posts/accounts')
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.items).not.toEqual(
+          expect.arrayContaining([expect.objectContaining({ username })]),
+        );
+      });
   });
 
   it('atomically shares the daily quota across concurrent reservations', async () => {
@@ -751,5 +1035,198 @@ runWithMongo('X 帖子模块 (e2e)', () => {
     } finally {
       config.set('X_POSTS_ENABLED', true);
     }
+  });
+
+  it('validates, saves and applies the schedule of every task without restarting', async () => {
+    const editPath = (key: string) => `/api/admin/tasks/${key}/schedule`;
+    const edit = (key: string) =>
+      api()
+        .patch(editPath(key))
+        .set('Cookie', cookie)
+        .set('Origin', origin)
+        .set('X-CSRF-Token', csrfToken);
+    const settings: AdminTaskSchedulePatch = {
+      baseRevision: 0,
+      plan: { frequency: 'monthly', dayOfMonth: 31, time: '23:42' },
+      enabled: true,
+    };
+    const compiledCron = '42 23 31 * *';
+    const serverTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const hot = 'hot-data-fetch';
+    await api()
+      .patch(editPath(hot))
+      .set('Origin', origin)
+      .send(settings)
+      .expect(401);
+    await api()
+      .patch(editPath(hot))
+      .set('Origin', origin)
+      .set('Cookie', cookie)
+      .send(settings)
+      .expect(403);
+    await edit('unknown-task').send(settings).expect(404);
+    const invalidPlan = { frequency: 'weekly', daysOfWeek: [], time: '09:00' };
+    await edit(hot)
+      .send({ ...settings, plan: invalidPlan })
+      .expect(400)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ fieldErrors: [{ field: 'plan' }] }),
+      );
+    await edit(hot)
+      .send({ ...settings, timezone: 'Pacific/Kiritimati' })
+      .expect(400);
+
+    const previewPath = '/api/admin/tasks/schedule/preview';
+    await api()
+      .post(previewPath)
+      .set('Origin', origin)
+      .set('Cookie', cookie)
+      .send({ plan: settings.plan })
+      .expect(403);
+    const preview = () =>
+      api()
+        .post(previewPath)
+        .set('Cookie', cookie)
+        .set('Origin', origin)
+        .set('X-CSRF-Token', csrfToken);
+    await preview().send({ plan: invalidPlan }).expect(400);
+    const { nextRunAt } = (
+      await preview().send({ plan: settings.plan }).expect(200)
+    ).body as AdminTaskSchedulePreview;
+
+    const registry = app.get(SchedulerRegistry);
+    const jobs = {
+      'hot-data-fetch': 'hot-data-fetch',
+      'daily-brief': 'daily-brief-generate',
+      'news-brief': 'news-brief-generate',
+      'x-posts-sync': 'x-posts-sync',
+    };
+    for (const [key, name] of Object.entries(jobs)) {
+      await edit(key)
+        .send(settings)
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body).toMatchObject({
+            revision: 1,
+            enabled: true,
+            cronExpression: compiledCron,
+            timezone: null,
+          });
+        });
+      const job = registry.getCronJob(name);
+      expect(job.isActive).toBe(true);
+      expect(job.cronTime.source).toBe(compiledCron);
+      expect(job.nextDate().toJSDate().toISOString()).toBe(nextRunAt);
+      expect(job.nextDate().toFormat('d HH:mm')).toBe('31 23:42');
+      await edit(key).send({ baseRevision: 1, enabled: false }).expect(200);
+      expect(registry.doesExist('cron', name)).toBe(false);
+      expect(job.isActive).toBe(false);
+    }
+    await edit(hot)
+      .send(settings)
+      .expect(409)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          code: 'revision_conflict',
+          currentRevision: 2,
+        }),
+      );
+    await api()
+      .get('/api/admin/tasks')
+      .set('Cookie', cookie)
+      .expect(200)
+      .expect(({ body }) => {
+        const response = body as AdminTasksResponse;
+        expect(response.serverTimezone).toBe(serverTimezone);
+        const { tasks } = response;
+        expect(tasks).toHaveLength(4);
+        for (const task of tasks) {
+          expect(task).toMatchObject({
+            enabled: false,
+            scheduleEnabled: false,
+            scheduleRevision: 2,
+            nextRunAt: null,
+            cronExpression: compiledCron,
+            timezone: null,
+            schedulePlan: settings.plan,
+          });
+        }
+      });
+
+    const repository = app.get(TaskScheduleRepository);
+    const replica = new TaskSchedulesService(
+      new SchedulerRegistry(),
+      new ConfigService({ ADMIN_MODE: 'read' }),
+      repository,
+      connection,
+    );
+    replica.register({
+      key: hot,
+      jobName: hot,
+      baseline: { enabled: true, cronExpression: '0 0 2 2 *', timezone: null },
+      run: () => Promise.resolve(),
+    });
+    try {
+      await replica.onApplicationBootstrap();
+      expect(replica.getStatus(hot)).toMatchObject({
+        active: false,
+        revision: 2,
+      });
+      const legacyPlan = {
+        cronExpression: '15 0 8 * * *',
+        timezone: 'Pacific/Kiritimati',
+        enabled: true,
+      };
+      await expect(repository.save(hot, 2, legacyPlan)).resolves.toMatchObject({
+        revision: 3,
+      });
+      await edit(hot)
+        .send({ baseRevision: 3, enabled: false })
+        .expect(200)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            ...legacyPlan,
+            enabled: false,
+            revision: 4,
+          }),
+        );
+      await api()
+        .get('/api/admin/tasks')
+        .set('Cookie', cookie)
+        .expect(200)
+        .expect(({ body }) => {
+          const { tasks } = body as AdminTasksResponse;
+          expect(tasks.find(({ key }) => key === hot)).toMatchObject({
+            schedulePlan: null,
+            timezone: legacyPlan.timezone,
+            cronExpression: legacyPlan.cronExpression,
+            scheduleEnabled: false,
+          });
+        });
+      await edit(hot)
+        .send({ ...settings, baseRevision: 4 })
+        .expect(200);
+      await replica.refresh();
+      expect(replica.getStatus(hot)).toMatchObject({
+        active: true,
+        timezone: null,
+        revision: 5,
+      });
+    } finally {
+      replica.onModuleDestroy();
+    }
+
+    config.set('X_POSTS_DAILY_REQUEST_LIMIT', 600);
+    const manual = await api()
+      .post('/api/admin/tasks/x-posts-sync/run')
+      .set('Cookie', cookie)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfToken)
+      .expect(202);
+    expect(
+      await completed((manual.body as { runId: string }).runId),
+    ).toMatchObject({
+      status: 'success',
+    });
   });
 });

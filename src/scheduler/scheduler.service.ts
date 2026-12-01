@@ -4,7 +4,6 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
-  OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
@@ -12,11 +11,11 @@ import { ConfigService } from '@nestjs/config';
 import { HotListsService } from '../host-lists/hot-lists.service';
 import { SourceConfigRepository } from '../database/repositories/source-config.repository';
 import { FetchHotDataTask, FetchResult } from './tasks/fetch-hot-data.task';
-import { CronJob } from 'cron';
 import { randomUUID } from 'crypto';
 import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
 import { TaskRunsService } from '../task-runs/task-runs.service';
 import { TaskRunRecord } from '../database/repositories/task-run.repository';
+import { TaskSchedulesService } from '../task-schedules/task-schedules.service';
 
 type FetchRun = {
   runId: string;
@@ -29,11 +28,10 @@ type FetchRun = {
 };
 
 @Injectable()
-export class SchedulerService implements OnModuleInit, OnModuleDestroy {
+export class SchedulerService implements OnModuleInit {
   private readonly logger = new Logger(SchedulerService.name);
   private isRunning = false;
-  private schedulerEnabled = false;
-  private readonly cronJobName = 'hot-data-fetch';
+  private readonly taskKey = 'hot-data-fetch';
 
   private readonly ignoreSources: string[] = [];
   private readonly runs = new Map<string, FetchRun>();
@@ -46,18 +44,25 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly sourceConfigRepository: SourceConfigRepository,
     private readonly fetchHotDataTask: FetchHotDataTask,
     private readonly taskRuns: TaskRunsService,
+    private readonly taskSchedules: TaskSchedulesService,
   ) {
     this.loadIgnoreSources();
-    this.loadSchedulerConfig();
   }
 
   async onModuleInit() {
     await this.initializeSourceConfigs();
-    this.setupDynamicCronJob();
-  }
-
-  onModuleDestroy() {
-    this.stopDynamicCronJob();
+    this.taskSchedules.register({
+      key: this.taskKey,
+      jobName: this.taskKey,
+      baseline: {
+        enabled: this.configService.getOrThrow<boolean>('SCHEDULER_AUTO_START'),
+        cronExpression: this.configService.getOrThrow<string>(
+          'SCHEDULER_CRON_EXPRESSION',
+        ),
+        timezone: null,
+      },
+      run: () => this.handleCron(),
+    });
   }
 
   // 加载忽略的数据源配置
@@ -72,64 +77,6 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(
         `Ignoring sources for saving: ${this.ignoreSources.join(', ')}`,
       );
-    }
-  }
-
-  // 加载定时任务配置
-  private loadSchedulerConfig() {
-    const autoStart = this.configService.get<boolean>(
-      'SCHEDULER_AUTO_START',
-      true,
-    );
-    this.schedulerEnabled = autoStart;
-    this.logger.log(
-      `Scheduler auto-start: ${autoStart ? 'enabled' : 'disabled'}`,
-    );
-  }
-
-  // 设置动态定时任务
-  private setupDynamicCronJob() {
-    try {
-      // 先停止现有的定时任务
-      this.stopDynamicCronJob();
-
-      // 从配置中获取 cron 表达式
-      const cronExpression = this.configService.get<string>(
-        'SCHEDULER_CRON_EXPRESSION',
-        '0 */12 * * *',
-      );
-      this.logger.log(`cronExpression: ${cronExpression}`);
-
-      if (this.schedulerEnabled) {
-        // 创建新的 CronJob
-        const job = new CronJob(cronExpression, () => {
-          void this.handleCron();
-        });
-
-        // 添加到 SchedulerRegistry
-        this.schedulerRegistry.addCronJob(this.cronJobName, job);
-        job.start();
-
-        this.logger.log(
-          `Dynamic cron job setup with expression: ${cronExpression}`,
-        );
-      } else {
-        this.logger.log('Scheduler is disabled, not starting cron job');
-      }
-    } catch (error) {
-      this.logger.error('Failed to setup dynamic cron job:', error);
-    }
-  }
-
-  // 停止动态定时任务
-  private stopDynamicCronJob() {
-    try {
-      if (this.schedulerRegistry.doesExist('cron', this.cronJobName)) {
-        this.schedulerRegistry.deleteCronJob(this.cronJobName);
-        this.logger.log(`Stopped cron job: ${this.cronJobName}`);
-      }
-    } catch (error) {
-      this.logger.error('Failed to stop cron job:', error);
     }
   }
 
@@ -160,7 +107,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
 
     // 检查定时任务是否启用
     this.logger.log('handleCron');
-    if (!this.schedulerEnabled) {
+    if (!this.taskSchedules.isEnabled(this.taskKey)) {
       return;
     }
 
@@ -172,7 +119,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     let run: TaskRunRecord | null;
     try {
       run = await this.taskRuns.startRun({
-        taskKey: 'hot-data-fetch',
+        taskKey: this.taskKey,
         trigger: 'cron',
         actor: 'scheduler',
       });
@@ -360,35 +307,33 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
 
   // 获取任务状态
   getStatus() {
+    const schedule = this.taskSchedules.getStatus(this.taskKey);
     return {
       isRunning: this.isRunning,
-      schedulerEnabled: this.schedulerEnabled,
+      schedulerEnabled: schedule.active,
       cronJobs: this.schedulerRegistry.getCronJobs().size,
       ignoreSources: this.ignoreSources,
-      cronExpression: this.configService.get<string>(
-        'SCHEDULER_CRON_EXPRESSION',
-      ),
-      cronJobExists: this.schedulerRegistry.doesExist('cron', this.cronJobName),
+      cronExpression: schedule.cronExpression,
+      timezone: schedule.timezone,
+      cronJobExists: schedule.cronJobExists,
     };
   }
 
   // 启动定时任务
   start() {
-    this.schedulerEnabled = true;
-    this.setupDynamicCronJob();
+    this.taskSchedules.setEnabled(this.taskKey, true);
     this.logger.log('Scheduler enabled');
   }
 
   // 停止定时任务
   stop() {
-    this.schedulerEnabled = false;
-    this.stopDynamicCronJob();
+    this.taskSchedules.setEnabled(this.taskKey, false);
     this.logger.log('Scheduler disabled');
   }
 
   // 重新配置定时任务
   reconfigureCron() {
-    this.setupDynamicCronJob();
+    this.taskSchedules.reconfigure(this.taskKey);
     this.logger.log('Cron job reconfigured');
   }
 }

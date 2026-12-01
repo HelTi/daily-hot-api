@@ -20,8 +20,17 @@ type NewAccount = Pick<
   | 'updatedBy'
 >;
 
-const enabledAccount = { enabled: true, availability: 'public' } as const;
-const publicAccount = { visible: true, availability: 'public' } as const;
+const monitoredAccount = { removedAt: null } as const;
+const enabledAccount = {
+  ...monitoredAccount,
+  enabled: true,
+  availability: 'public',
+} as const;
+const publicAccount = {
+  ...monitoredAccount,
+  visible: true,
+  availability: 'public',
+} as const;
 
 export interface XPostAccountUpdateOptions {
   bumpRevision: boolean;
@@ -55,6 +64,20 @@ export class XPostAccountRepository {
     return (await this.model.create(input)).toObject<XPostAccount>();
   }
 
+  restore({ _id, ...settings }: NewAccount): Promise<XPostAccount | null> {
+    return this.model
+      .findOneAndUpdate(
+        { _id, removedAt: { $ne: null } },
+        {
+          $set: { ...settings, removedAt: null, availability: 'public' },
+          $inc: { revision: 1 },
+        },
+        { new: true },
+      )
+      .lean<XPostAccount>()
+      .exec();
+  }
+
   findPublic(usernameKey: string): Promise<XPostAccount | null> {
     return this.model
       .findOne({ ...publicAccount, usernameKey })
@@ -81,6 +104,7 @@ export class XPostAccountRepository {
   ) {
     const q = query.q?.trim().replace(/^@/, '');
     const filter: FilterQuery<XPostAccount> = {
+      ...(query.scope === 'all' ? {} : monitoredAccount),
       ...(query.usernameKey && { usernameKey: query.usernameKey }),
     };
     if (q) {
@@ -157,12 +181,11 @@ export class XPostAccountRepository {
         {
           _id: account._id,
           revision: account.revision,
+          ...(options.runId
+            ? { ...enabledAccount, activeRunId: options.runId }
+            : monitoredAccount),
           ...(options.expectedNextSyncAt !== undefined && {
             nextSyncAt: options.expectedNextSyncAt,
-          }),
-          ...(options.runId && {
-            ...enabledAccount,
-            activeRunId: options.runId,
           }),
         },
         {

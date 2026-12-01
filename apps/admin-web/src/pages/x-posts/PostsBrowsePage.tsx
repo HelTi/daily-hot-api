@@ -31,7 +31,7 @@ function AccountDirectory({
   const page = readPage(query.get('accountsPage'));
   const q = query.get('accountQ')?.trim().slice(0, 120) ?? '';
   const fetchAccounts = useCallback(
-    () => listXPostAccounts(page, DIRECTORY_PAGE_SIZE, { q }),
+    () => listXPostAccounts(page, DIRECTORY_PAGE_SIZE, { q, scope: 'all' }),
     [page, q],
   );
   const { data, error, loading, reload } = useRequest(fetchAccounts, revision);
@@ -42,7 +42,7 @@ function AccountDirectory({
     <Card className="x-directory-card" size="small">
       <Flex vertical gap={12}>
         <Flex gap={8} align="baseline">
-          <Typography.Title level={5}>监控账号</Typography.Title>
+          <Typography.Title level={5}>账号存档</Typography.Title>
           {data && (
             <Typography.Text type="secondary">{data.total} 个</Typography.Text>
           )}
@@ -50,7 +50,7 @@ function AccountDirectory({
         <Input.Search
           key={q}
           defaultValue={q}
-          aria-label="搜索监控账号"
+          aria-label="搜索账号存档"
           placeholder="显示名或 @用户名"
           maxLength={120}
           allowClear
@@ -73,7 +73,7 @@ function AccountDirectory({
         {data && !error && data.items.length === 0 && (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={q ? '没有匹配的账号' : '还没有监控账号'}
+            description={q ? '没有匹配的账号' : '暂无账号存档'}
           >
             {q ? (
               <Button onClick={() => search('')}>清除搜索</Button>
@@ -131,7 +131,7 @@ export function PostsBrowsePage({
   );
   return (
     <div className="x-browse-grid">
-      <aside className="x-browse-directory" aria-label="监控账号">
+      <aside className="x-browse-directory" aria-label="账号存档">
         <AccountDirectory location={location} revision={revision} />
       </aside>
       <div className="x-browse-feed">
