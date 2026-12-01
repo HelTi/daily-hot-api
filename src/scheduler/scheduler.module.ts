@@ -8,6 +8,7 @@ import { HotListsModule } from '../host-lists/hot-lists.module';
 import { CacheModule } from '../cache/cache.module';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { TaskRunsModule } from '../task-runs/task-runs.module';
+import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { TaskRunsModule } from '../task-runs/task-runs.module';
     RuntimeSettingsModule,
     // Cron 执行记录（与任务中心共用）
     TaskRunsModule,
+    TaskSchedulesModule,
   ],
   controllers: [SchedulerController],
   providers: [SchedulerService, FetchHotDataTask],

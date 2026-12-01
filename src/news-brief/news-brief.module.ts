@@ -7,6 +7,7 @@ import { HotListsModule } from '../host-lists/hot-lists.module';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { TaskRunsModule } from '../task-runs/task-runs.module';
+import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
 import { NewsBriefAiClient } from './clients/news-brief-ai.client';
 import { NewsBriefSearchService } from './clients/news-brief-search.service';
 import { NewsBriefConfigService } from './news-brief.config';
@@ -31,6 +32,7 @@ import { NewsBriefService } from './news-brief.service';
     RuntimeSettingsModule,
     // Cron 执行记录（与任务中心共用）
     TaskRunsModule,
+    TaskSchedulesModule,
   ],
   controllers: [NewsBriefController],
   providers: [

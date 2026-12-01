@@ -13,8 +13,12 @@ import type {
   AdminTaskKey,
   AdminTaskRunsQuery,
   AdminTaskRunsResponse,
+  AdminTaskSchedule,
+  AdminTaskSchedulePatch,
+  AdminTaskSchedulePreview,
   AdminTasksResponse,
   AdminTaskTriggerResponse,
+  TaskSchedulePlan,
   AdminXPostAccount,
   AdminXPostAccountCreate,
   AdminXPostAccountDetail,
@@ -334,6 +338,22 @@ export function testDeploymentSettings(
 /** 定时任务概览：实时调度状态 + 每个任务最近一次执行。 */
 export function getTasks(): Promise<AdminTasksResponse> {
   return request<AdminTasksResponse>('/tasks');
+}
+
+export function updateTaskSchedule(
+  taskKey: AdminTaskKey,
+  input: AdminTaskSchedulePatch,
+): Promise<AdminTaskSchedule> {
+  return request(`/tasks/${encodeURIComponent(taskKey)}/schedule`, {
+    method: 'PATCH',
+    body: input,
+  });
+}
+
+export function previewTaskSchedule(
+  plan: TaskSchedulePlan,
+): Promise<AdminTaskSchedulePreview> {
+  return request('/tasks/schedule/preview', { method: 'POST', body: { plan } });
 }
 
 /** 定时任务执行记录（服务端分页 + 任务/状态过滤）。 */

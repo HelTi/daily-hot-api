@@ -42,6 +42,10 @@ export class XPostsConfigService {
     return this.value('X_POSTS_DAILY_REQUEST_LIMIT');
   }
 
+  isRuntimeReady(): boolean {
+    return this.runtimeSettings.isReady();
+  }
+
   /** 后台覆盖优先；未覆盖时读启动配置。 */
   private value<K extends EditableSettingKey>(key: K): EditableSettings[K] {
     if (this.runtimeSettings.isReady()) {

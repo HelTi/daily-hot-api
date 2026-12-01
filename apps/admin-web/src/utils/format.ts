@@ -27,7 +27,7 @@ export function formatSecretState(configured: boolean | undefined): string {
 }
 
 /** 服务端的 ISO 时间转成 `YYYY-MM-DD HH:mm:ss`，解析失败时原样展示。 */
-export function formatDateTime(iso: string): string {
+export function formatDateTime(iso: string, timeZone?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return new Intl.DateTimeFormat('zh-CN', {
@@ -38,6 +38,7 @@ export function formatDateTime(iso: string): string {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    timeZone,
   }).format(date);
 }
 

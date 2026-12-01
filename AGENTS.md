@@ -405,13 +405,21 @@ src/admin/
   auth/                           凭据文件加载、scrypt、会话、限流、Origin/CSRF Guard、Cookie
   settings/                       GET/PATCH /settings 与 GET /settings/history
   tasks/                          GET /api/admin/tasks、GET /api/admin/tasks/runs、
+                                  PATCH /api/admin/tasks/:taskKey/schedule、
                                   POST /api/admin/tasks/:taskKey/run（202 + 进程内异步执行）
-  dto/task.dto.ts                 执行记录查询参数（page/limit/taskKey/status 白名单）
+  dto/task.dto.ts                 执行记录查询参数与执行计划保存、预览请求体
   deployment-settings/            GET/PATCH /api/admin/deployment-settings、POST .../test；连接测试与重启提示
 src/task-runs/
   task.registry.ts                可管理任务的注册表（键、展示名、staleAfterMinutes）；键不可改名
   task-runs.service.ts            执行记录：抢占（先 reclaimStale 再 insert running）、收尾、分页查询
   task-runs.module.ts             只依赖 DatabaseModule，供调度器与 AdminModule 导入
+src/task-schedules/
+  task-schedules.service.ts       统一注册 CronJob，加载和保存每个任务的自动开关、Cron、时区与版本
+  task-schedule-plan.ts           校验并编译结构化执行计划，识别可在选择器中表示的旧 Cron
+src/database/schemas/task-schedule.schema.ts
+                                  task_schedules：按任务键保存调度计划，无 TTL
+src/database/repositories/task-schedule.repository.ts
+                                  按配置版本原子写入，首次写入处理 _id 唯一冲突
 src/database/schemas/task-run.schema.ts
                                   task_runs：唯一 running 部分索引、TTL 30 天、任务/状态过滤
 src/database/repositories/task-run.repository.ts
@@ -437,8 +445,9 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 - 写请求（含登录、退出）Origin 必须与 `ADMIN_ORIGIN` 完全一致，带请求体时必须是 JSON；登录后额外校验 `X-CSRF-Token`。登录限流 10 次/15 分钟/IP。
 - CORS 按路径分派：公开 API 用 `ALLOWED_DOMAIN`，`/api/admin` 不下发任何 CORS 头（仅同源）。`/admin` 静态资源只在 `manage` 模式挂载。
 - **定时任务执行记录与并发锁**：各调度器的 Cron 与后台手动触发都走 `TaskRunsService.startRun()` → 执行 → `finishRun()`，记录写进 `task_runs`。`taskKey + status='running'` 的唯一部分索引提供全集群锁。抢不到时 Cron 记 warn 跳过本轮，手动触发返回 `409`（`code: "task_running"`）。读取任务概览或下次触发前按注册表的 `staleAfterMinutes` 回收遗留的 running 记录，热榜为 15 分钟，两类简报各 30 分钟，X 帖子为 5 分钟。`finishRun` 只更新仍为 running 的记录。Mongo 不可用时 Cron 跳过本轮。执行记录按 `startedAt` 保留 30 天。
-- **执行记录没有历史回填**：`task_runs` 从本功能上线后开始记录，上线前的 Cron 执行无法补记；热榜 Cron 还需 `SCHEDULER_AUTO_START=true`（默认 false）才会注册。任务概览返回 `nextRunAt`（用与调度器相同的 `cron` 库/时区计算，停用时为 null），记录列表支持 `trigger=cron|manual` 过滤——排查「为什么没有自动记录」时先看这两项。
-- **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。调度器启停仍是运维行为（`/api/scheduler/*`、`/api/briefs/scheduler/*`、`/api/news-briefs/scheduler/*`），后台只展示实时状态，不提供启停。
+- **调度配置**由任务中心保存到 `task_schedules`，通用运行时配置的白名单独立维护。版本 0 继承启动配置。任务中心通过时间选择器提交结构化计划，由服务端生成 Cron 并按进程时区执行。只切换开关时继承已有的 Cron 和时区。本实例立即重建或停用 CronJob。`read` / `manage` 实例启动加载后每 15 秒同步，首次加载失败时暂停自动调度。`off` 只应用启动值。旧运维启停接口作用于当前进程，下一次后台保存或重启会应用持久化计划。
+- **执行记录没有历史回填**。任务概览从实际 CronJob 读取 `nextRunAt`（停用时为 `null`），记录列表可按 `trigger=cron|manual` 筛选。热榜启动默认开关为 `SCHEDULER_AUTO_START=false`。
+- **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。停用自动调度后仍可手动触发，已经开始的任务继续执行。
 
 环境变量：
 
@@ -506,9 +515,9 @@ Scheduler modules:
 - `src/scheduler`: hot data fetching. MongoDB backup is an external operation documented in `docs/operations/volumes.md`.
 - `src/daily-brief/daily-brief.scheduler.ts`: AI daily brief generation.
 - `src/news-brief/news-brief.scheduler.ts`: generic news brief generation.
-- `src/x-posts/x-posts.scheduler.ts`: X account polling. It scans due accounts every minute and applies each account's sync interval.
+- `src/x-posts/x-posts.scheduler.ts`: X account polling. It defaults to scanning due accounts every minute and applies each account's sync interval.
 
-All use `SchedulerRegistry` and cron jobs, and each cron entry records runs through
+All register with `TaskSchedulesService`, which manages their jobs in `SchedulerRegistry`. Each cron entry records runs through
 `TaskRunsService` (`src/task-runs/`) — see the Admin Console section for the lock/stale rules;
 do not add a second, per-scheduler run-history implementation.
 
@@ -517,7 +526,7 @@ Avoid adding another `ScheduleModule.forRoot()` unless necessary. If refactoring
 ## X Posts Module
 
 - Design and API contract are in `docs/development/x-posts-design.md`. `X_POSTS_ENABLED` defaults to false. Admin account management uses `ADMIN_MODE=manage`.
-- `X_POSTS_ENABLED` / `SOCIALDATA_API_KEY` / `SOCIALDATA_TIMEOUT_MS` / `X_POSTS_DAILY_REQUEST_LIMIT` 可被运行时配置覆盖：`XPostsConfigService` 通过 `RuntimeSettingsService.getCurrentOverrides()` 判断覆盖、未覆盖时回退启动配置（`ADMIN_MODE=off` 或快照未就绪也不影响 X 帖子模块启动）。扫描 Cron 常驻注册，`runScheduled()` 每轮读一次配置，因此后台开关/密钥保存后无需重启；`getStatus().enabled` 同时要求已注册、模块开启且密钥非空。
+- `X_POSTS_ENABLED` / `SOCIALDATA_API_KEY` / `SOCIALDATA_TIMEOUT_MS` / `X_POSTS_DAILY_REQUEST_LIMIT` 可被运行时配置覆盖。`XPostsConfigService` 通过 `RuntimeSettingsService.getCurrentOverrides()` 读取覆盖，默认使用启动值。自动扫描同时要求任务计划已启用、运行时配置已就绪、模块开启且密钥非空。任务中心可修改按服务器时间执行的扫描计划，各账号仍使用自己的同步间隔。
 - Visitors use `/x-posts` or `GET /api/x-posts/accounts/:username/posts` to read stored posts from public watch accounts. Admin preview and synchronization use the SocialData Bearer key and share a MongoDB request quota.
 - Bind accounts to the X user ID and verify authors before storage. Persist the page checkpoint after idempotent post writes. Advance `lastSeenTweetId` only after completing the incremental search. Cron and manual runs share the `x-posts-sync` task lock with a 5-minute stale threshold.
 - The X e2e suite uses a fixture SocialData client and an isolated database. Run it with `X_POSTS_TEST_MONGO_URI` pointing to a test MongoDB instance.

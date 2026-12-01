@@ -21,11 +21,13 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import {
   ReloadOutlined,
+  SettingOutlined,
   SyncOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -49,6 +51,8 @@ import {
   formatDuration,
   formatRelativeToNow,
 } from '../utils/format';
+import { TaskScheduleEditor } from './tasks/TaskScheduleEditor';
+import { describeSchedulePlan } from './tasks/TaskSchedulePicker';
 
 /**
  * 定时任务中心。
@@ -68,7 +72,7 @@ const STATUS_OPTIONS: { value: AdminTaskRunStatus; label: string }[] = [
 ];
 
 const TRIGGER_OPTIONS: { value: AdminTaskRunTrigger; label: string }[] = [
-  { value: 'cron', label: 'Cron 自动' },
+  { value: 'cron', label: '自动' },
   { value: 'manual', label: '手动' },
 ];
 
@@ -126,12 +130,18 @@ function TriggerTag({ trigger }: { trigger: AdminTaskRun['trigger'] }) {
   return trigger === 'manual' ? (
     <Tag color="geekblue">手动</Tag>
   ) : (
-    <Tag>Cron</Tag>
+    <Tag>自动</Tag>
   );
 }
 
 /** 单次执行的详情：summary 用格式化 JSON 展示，失败时同时展示 error。 */
-function RunDetail({ run }: { run: AdminTaskRun }) {
+function RunDetail({
+  run,
+  serverTimezone,
+}: {
+  run: AdminTaskRun;
+  serverTimezone?: string;
+}) {
   return (
     <Flex vertical gap={16}>
       <Descriptions
@@ -162,12 +172,14 @@ function RunDetail({ run }: { run: AdminTaskRun }) {
           {
             key: 'startedAt',
             label: '开始时间',
-            children: formatDateTime(run.startedAt),
+            children: formatDateTime(run.startedAt, serverTimezone),
           },
           {
             key: 'finishedAt',
             label: '结束时间',
-            children: run.finishedAt ? formatDateTime(run.finishedAt) : '—',
+            children: run.finishedAt
+              ? formatDateTime(run.finishedAt, serverTimezone)
+              : '—',
           },
           {
             key: 'duration',
@@ -207,12 +219,22 @@ function RunDetail({ run }: { run: AdminTaskRun }) {
   );
 }
 
-function NextRunText({ task }: { task: AdminTaskSummary }) {
+function NextRunText({
+  task,
+  serverTimezone,
+}: {
+  task: AdminTaskSummary;
+  serverTimezone?: string;
+}) {
   if (!task.enabled || !task.nextRunAt) return <>—</>;
   const relative = formatRelativeToNow(task.nextRunAt);
   return (
     <Flex vertical gap={2}>
-      <Typography.Text>{formatDateTime(task.nextRunAt)}</Typography.Text>
+      <Typography.Text
+        title={serverTimezone && `服务器时间 · ${serverTimezone}`}
+      >
+        {formatDateTime(task.nextRunAt, serverTimezone)}
+      </Typography.Text>
       {relative && (
         <Typography.Text type="secondary" className="tasks-meta">
           {relative}
@@ -273,6 +295,7 @@ export function TasksPage({
       : 'overview';
 
   const [tasks, setTasks] = useState<AdminTaskSummary[]>([]);
+  const [serverTimezone, setServerTimezone] = useState<string>();
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
 
@@ -291,12 +314,15 @@ export function TasksPage({
 
   const [triggeringKey, setTriggeringKey] = useState<AdminTaskKey | null>(null);
   const [detailRun, setDetailRun] = useState<AdminTaskRun | null>(null);
+  const [editingSchedule, setEditingSchedule] =
+    useState<AdminTaskSummary | null>(null);
 
   const loadTasks = useCallback(async (silent = false) => {
     if (!silent) setTasksLoading(true);
     try {
       const response = await getTasks();
       setTasks(response.tasks);
+      setServerTimezone(response.serverTimezone);
       setTasksError(null);
     } catch (error) {
       // 轮询失败保持旧数据，避免把一次网络抖动放大成整页错误。
@@ -401,7 +427,7 @@ export function TasksPage({
     {
       title: '任务',
       key: 'task',
-      width: '22%',
+      width: '16%',
       render: (_, task) => (
         <Flex vertical gap={2}>
           <Typography.Text strong title={task.description}>
@@ -415,24 +441,30 @@ export function TasksPage({
     },
     {
       title: '自动调度',
-      dataIndex: 'enabled',
+      key: 'enabled',
       width: '10%',
-      render: (enabled: boolean) => (
-        <Tag color={enabled ? 'success' : 'default'}>
-          {enabled ? '启用' : '停用'}
-        </Tag>
-      ),
+      render: (_, task) => {
+        if (task.enabled) return <Tag color="success">启用</Tag>;
+        if (task.scheduleEnabled) return <Tag color="warning">未就绪</Tag>;
+        return <Tag>停用</Tag>;
+      },
     },
     {
-      title: 'Cron / 时区',
+      title: '执行计划',
       key: 'schedule',
-      width: '14%',
+      width: '19%',
       render: (_, task) => (
         <Flex vertical gap={2}>
-          <code>{task.cronExpression ?? '—'}</code>
-          <Typography.Text type="secondary" className="tasks-meta">
-            {task.timezone ?? '进程时区'}
+          <Typography.Text>
+            {task.schedulePlan
+              ? describeSchedulePlan(task.schedulePlan)
+              : '自定义计划'}
           </Typography.Text>
+          {task.timezone && task.timezone !== serverTimezone && (
+            <Typography.Text type="secondary" className="tasks-meta">
+              原计划时区 · {task.timezone}
+            </Typography.Text>
+          )}
         </Flex>
       ),
     },
@@ -440,12 +472,14 @@ export function TasksPage({
       title: '下次自动执行',
       key: 'nextRun',
       width: '18%',
-      render: (_, task) => <NextRunText task={task} />,
+      render: (_, task) => (
+        <NextRunText task={task} serverTimezone={serverTimezone} />
+      ),
     },
     {
       title: '最近执行',
       dataIndex: 'lastRun',
-      width: '22%',
+      width: '20%',
       render: (run: AdminTaskSummary['lastRun']) =>
         run ? (
           <Flex vertical gap={2}>
@@ -459,7 +493,7 @@ export function TasksPage({
               )}
             </Space>
             <Typography.Text type="secondary" className="tasks-meta">
-              {formatDateTime(run.startedAt)}
+              {formatDateTime(run.startedAt, serverTimezone)}
             </Typography.Text>
           </Flex>
         ) : (
@@ -469,16 +503,27 @@ export function TasksPage({
     {
       title: '操作',
       key: 'action',
-      width: '14%',
+      width: '17%',
       align: 'right',
       fixed: 'end',
       render: (_, task) => (
-        <TaskTrigger
-          task={task}
-          submitting={triggeringKey === task.key}
-          disabled={triggeringKey !== null && triggeringKey !== task.key}
-          onTrigger={() => handleTrigger(task)}
-        />
+        <Space size={6}>
+          <Tooltip title="设置执行计划">
+            <Button
+              type="text"
+              size="small"
+              icon={<SettingOutlined />}
+              aria-label={`配置${task.label}调度`}
+              onClick={() => setEditingSchedule(task)}
+            />
+          </Tooltip>
+          <TaskTrigger
+            task={task}
+            submitting={triggeringKey === task.key}
+            disabled={triggeringKey !== null && triggeringKey !== task.key}
+            onTrigger={() => handleTrigger(task)}
+          />
+        </Space>
       ),
     },
   ];
@@ -514,7 +559,7 @@ export function TasksPage({
       title: '开始时间',
       dataIndex: 'startedAt',
       width: 190,
-      render: (startedAt: string) => formatDateTime(startedAt),
+      render: (startedAt: string) => formatDateTime(startedAt, serverTimezone),
     },
     {
       title: '耗时',
@@ -679,6 +724,11 @@ export function TasksPage({
         <Typography.Title level={4} style={{ margin: 0 }}>
           定时任务
         </Typography.Title>
+        {serverTimezone && (
+          <Typography.Text type="secondary" className="tasks-meta">
+            服务器时间 · {serverTimezone}
+          </Typography.Text>
+        )}
         {hasRunning && (
           <Tag color="processing" icon={<SyncOutlined spin />}>
             自动刷新中
@@ -706,6 +756,20 @@ export function TasksPage({
         ]}
       />
 
+      {editingSchedule && serverTimezone && (
+        <TaskScheduleEditor
+          task={editingSchedule}
+          serverTimezone={serverTimezone}
+          onClose={() => setEditingSchedule(null)}
+          onSaved={() => {
+            setEditingSchedule(null);
+            message.success('执行计划已保存');
+            void loadTasks();
+          }}
+          onConflict={() => void loadTasks()}
+        />
+      )}
+
       <Modal
         title={detailRun ? `执行详情 · ${detailRun.taskLabel}` : '执行详情'}
         open={detailRun !== null}
@@ -713,7 +777,9 @@ export function TasksPage({
         onCancel={() => setDetailRun(null)}
         footer={<Button onClick={() => setDetailRun(null)}>关闭</Button>}
       >
-        {detailRun && <RunDetail run={detailRun} />}
+        {detailRun && (
+          <RunDetail run={detailRun} serverTimezone={serverTimezone} />
+        )}
       </Modal>
     </Flex>
   );

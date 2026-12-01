@@ -4,8 +4,7 @@ import { CronTime } from 'cron';
  * 计算 Cron 下一次执行时间。
  *
  * 使用与调度器相同的 `cron` 库和同样的时区参数，避免页面显示的时间与真实触发
- * 不一致（例如浏览器时区、服务器时区与配置时区三者不同）。表达式非法时返回
- * null，而不是让整个任务概览接口失败。
+ * 不一致。表达式无效或没有下一次执行时间时返回 null。
  */
 export function computeNextRunAt(
   expression: string | null | undefined,

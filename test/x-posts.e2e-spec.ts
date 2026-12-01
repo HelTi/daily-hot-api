@@ -15,17 +15,24 @@ import { from, of } from 'rxjs';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { prepareAdminRuntime } from '../src/admin/auth/admin-credentials';
+import type {
+  AdminTaskSchedulePatch,
+  AdminTaskSchedulePreview,
+  AdminTasksResponse,
+} from '../src/admin/contracts';
 import { configValidationSchema } from '../src/config/validation.schema';
 import { CacheService } from '../src/cache/cache.service';
 import { XPostAccountRepository } from '../src/database/repositories/x-post-account.repository';
 import { XPostRepository } from '../src/database/repositories/x-post.repository';
 import type { XPostAccount } from '../src/database/schemas/x-post-account.schema';
 import { TaskRunRepository } from '../src/database/repositories/task-run.repository';
+import { TaskScheduleRepository } from '../src/database/repositories/task-schedule.repository';
 import {
   XPostUsageRepository,
   xPostsUsageWindow,
 } from '../src/database/repositories/x-post-usage.repository';
 import { TaskRunsService } from '../src/task-runs/task-runs.service';
+import { TaskSchedulesService } from '../src/task-schedules/task-schedules.service';
 import { XPostsScheduler } from '../src/x-posts/x-posts.scheduler';
 
 const mongoUri = process.env.X_POSTS_TEST_MONGO_URI;
@@ -151,6 +158,7 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       }),
     );
     await app.init();
+    // 用例通过 runScheduled 驱动扫描，暂停真实计时器避免抢占模拟响应。
     await app.get(SchedulerRegistry).getCronJob('x-posts-sync').stop();
 
     const login = await api()
@@ -316,7 +324,10 @@ runWithMongo('X 帖子模块 (e2e)', () => {
       .expect(({ body }) => {
         expect(body).toMatchObject({
           tasks: expect.arrayContaining([
-            expect.objectContaining({ key: 'x-posts-sync', enabled: true }),
+            expect.objectContaining({
+              key: 'x-posts-sync',
+              scheduleEnabled: true,
+            }),
           ]),
         });
       });
@@ -930,5 +941,198 @@ runWithMongo('X 帖子模块 (e2e)', () => {
     } finally {
       config.set('X_POSTS_ENABLED', true);
     }
+  });
+
+  it('validates, saves and applies the schedule of every task without restarting', async () => {
+    const editPath = (key: string) => `/api/admin/tasks/${key}/schedule`;
+    const edit = (key: string) =>
+      api()
+        .patch(editPath(key))
+        .set('Cookie', cookie)
+        .set('Origin', origin)
+        .set('X-CSRF-Token', csrfToken);
+    const settings: AdminTaskSchedulePatch = {
+      baseRevision: 0,
+      plan: { frequency: 'monthly', dayOfMonth: 31, time: '23:42' },
+      enabled: true,
+    };
+    const compiledCron = '42 23 31 * *';
+    const serverTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const hot = 'hot-data-fetch';
+    await api()
+      .patch(editPath(hot))
+      .set('Origin', origin)
+      .send(settings)
+      .expect(401);
+    await api()
+      .patch(editPath(hot))
+      .set('Origin', origin)
+      .set('Cookie', cookie)
+      .send(settings)
+      .expect(403);
+    await edit('unknown-task').send(settings).expect(404);
+    const invalidPlan = { frequency: 'weekly', daysOfWeek: [], time: '09:00' };
+    await edit(hot)
+      .send({ ...settings, plan: invalidPlan })
+      .expect(400)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ fieldErrors: [{ field: 'plan' }] }),
+      );
+    await edit(hot)
+      .send({ ...settings, timezone: 'Pacific/Kiritimati' })
+      .expect(400);
+
+    const previewPath = '/api/admin/tasks/schedule/preview';
+    await api()
+      .post(previewPath)
+      .set('Origin', origin)
+      .set('Cookie', cookie)
+      .send({ plan: settings.plan })
+      .expect(403);
+    const preview = () =>
+      api()
+        .post(previewPath)
+        .set('Cookie', cookie)
+        .set('Origin', origin)
+        .set('X-CSRF-Token', csrfToken);
+    await preview().send({ plan: invalidPlan }).expect(400);
+    const { nextRunAt } = (
+      await preview().send({ plan: settings.plan }).expect(200)
+    ).body as AdminTaskSchedulePreview;
+
+    const registry = app.get(SchedulerRegistry);
+    const jobs = {
+      'hot-data-fetch': 'hot-data-fetch',
+      'daily-brief': 'daily-brief-generate',
+      'news-brief': 'news-brief-generate',
+      'x-posts-sync': 'x-posts-sync',
+    };
+    for (const [key, name] of Object.entries(jobs)) {
+      await edit(key)
+        .send(settings)
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body).toMatchObject({
+            revision: 1,
+            enabled: true,
+            cronExpression: compiledCron,
+            timezone: null,
+          });
+        });
+      const job = registry.getCronJob(name);
+      expect(job.isActive).toBe(true);
+      expect(job.cronTime.source).toBe(compiledCron);
+      expect(job.nextDate().toJSDate().toISOString()).toBe(nextRunAt);
+      expect(job.nextDate().toFormat('d HH:mm')).toBe('31 23:42');
+      await edit(key).send({ baseRevision: 1, enabled: false }).expect(200);
+      expect(registry.doesExist('cron', name)).toBe(false);
+      expect(job.isActive).toBe(false);
+    }
+    await edit(hot)
+      .send(settings)
+      .expect(409)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          code: 'revision_conflict',
+          currentRevision: 2,
+        }),
+      );
+    await api()
+      .get('/api/admin/tasks')
+      .set('Cookie', cookie)
+      .expect(200)
+      .expect(({ body }) => {
+        const response = body as AdminTasksResponse;
+        expect(response.serverTimezone).toBe(serverTimezone);
+        const { tasks } = response;
+        expect(tasks).toHaveLength(4);
+        for (const task of tasks) {
+          expect(task).toMatchObject({
+            enabled: false,
+            scheduleEnabled: false,
+            scheduleRevision: 2,
+            nextRunAt: null,
+            cronExpression: compiledCron,
+            timezone: null,
+            schedulePlan: settings.plan,
+          });
+        }
+      });
+
+    const repository = app.get(TaskScheduleRepository);
+    const replica = new TaskSchedulesService(
+      new SchedulerRegistry(),
+      new ConfigService({ ADMIN_MODE: 'read' }),
+      repository,
+      connection,
+    );
+    replica.register({
+      key: hot,
+      jobName: hot,
+      baseline: { enabled: true, cronExpression: '0 0 2 2 *', timezone: null },
+      run: () => Promise.resolve(),
+    });
+    try {
+      await replica.onApplicationBootstrap();
+      expect(replica.getStatus(hot)).toMatchObject({
+        active: false,
+        revision: 2,
+      });
+      const legacyPlan = {
+        cronExpression: '15 0 8 * * *',
+        timezone: 'Pacific/Kiritimati',
+        enabled: true,
+      };
+      await expect(repository.save(hot, 2, legacyPlan)).resolves.toMatchObject({
+        revision: 3,
+      });
+      await edit(hot)
+        .send({ baseRevision: 3, enabled: false })
+        .expect(200)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            ...legacyPlan,
+            enabled: false,
+            revision: 4,
+          }),
+        );
+      await api()
+        .get('/api/admin/tasks')
+        .set('Cookie', cookie)
+        .expect(200)
+        .expect(({ body }) => {
+          const { tasks } = body as AdminTasksResponse;
+          expect(tasks.find(({ key }) => key === hot)).toMatchObject({
+            schedulePlan: null,
+            timezone: legacyPlan.timezone,
+            cronExpression: legacyPlan.cronExpression,
+            scheduleEnabled: false,
+          });
+        });
+      await edit(hot)
+        .send({ ...settings, baseRevision: 4 })
+        .expect(200);
+      await replica.refresh();
+      expect(replica.getStatus(hot)).toMatchObject({
+        active: true,
+        timezone: null,
+        revision: 5,
+      });
+    } finally {
+      replica.onModuleDestroy();
+    }
+
+    config.set('X_POSTS_DAILY_REQUEST_LIMIT', 600);
+    const manual = await api()
+      .post('/api/admin/tasks/x-posts-sync/run')
+      .set('Cookie', cookie)
+      .set('Origin', origin)
+      .set('X-CSRF-Token', csrfToken)
+      .expect(202);
+    expect(
+      await completed((manual.body as { runId: string }).runId),
+    ).toMatchObject({
+      status: 'success',
+    });
   });
 });

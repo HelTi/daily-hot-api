@@ -1,6 +1,16 @@
-import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  Max,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 import { SCHEDULED_TASK_KEYS } from '../../task-runs/task.registry';
+import type { AdminTaskSchedulePatch, TaskSchedulePlan } from '../contracts';
 
 /**
  * 执行记录列表的查询参数。
@@ -33,4 +43,22 @@ export class ListTaskRunsQueryDto {
   @IsOptional()
   @IsIn(['cron', 'manual'])
   trigger?: string;
+}
+
+export class UpdateTaskScheduleDto implements AdminTaskSchedulePatch {
+  @IsInt()
+  @Min(0)
+  baseRevision: number;
+
+  @IsBoolean()
+  enabled: boolean;
+
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsObject()
+  plan?: TaskSchedulePlan;
+}
+
+export class PreviewTaskScheduleDto {
+  @IsObject()
+  plan: TaskSchedulePlan;
 }

@@ -211,6 +211,6 @@ curl http://localhost:6689/api/history/stats
 
 1. 确保 MongoDB 服务已启动并可连接
 2. 首次启动时会自动初始化数据源配置
-3. 只有 `SCHEDULER_AUTO_START=true` 时，定时任务才会在服务启动后自动运行
+3. `SCHEDULER_AUTO_START` 提供热榜调度的启动默认值。后台保存的计划会在 `read` / `manage` 实例上优先生效。 [定时任务管理](/development/admin-console#_7-定时任务中心)
 4. 历史数据永久保存，不会自动删除
 5. 建议定期监控数据库大小和性能

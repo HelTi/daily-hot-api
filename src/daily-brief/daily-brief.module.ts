@@ -14,6 +14,7 @@ import { DailyBriefConfigService } from './daily-brief.config';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { TaskRunsModule } from '../task-runs/task-runs.module';
+import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { TaskRunsModule } from '../task-runs/task-runs.module';
     RuntimeSettingsModule,
     // Cron 执行记录（与任务中心共用）
     TaskRunsModule,
+    TaskSchedulesModule,
   ],
   controllers: [DailyBriefController],
   providers: [

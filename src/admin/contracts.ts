@@ -196,24 +196,59 @@ export interface AdminTaskRun {
   error?: string;
 }
 
-/** 任务卡片：实时调度状态 + 最近一次执行。 */
+export interface TaskScheduleSettings {
+  enabled: boolean;
+  cronExpression: string;
+  /** null 表示使用调度进程的时区。 */
+  timezone: string | null;
+}
+
+export interface AdminTaskSchedule extends TaskScheduleSettings {
+  revision: number;
+}
+
+export type TaskSchedulePlan =
+  | { frequency: 'minutes'; interval: number }
+  | { frequency: 'hours'; interval: number; minute: number }
+  | { frequency: 'daily'; time: string }
+  | { frequency: 'weekly'; daysOfWeek: number[]; time: string }
+  | { frequency: 'monthly'; dayOfMonth: number; time: string };
+
+export interface AdminTaskSchedulePatch {
+  baseRevision: number;
+  enabled: boolean;
+  /** 省略时只切换启停。提供计划时按服务器时间执行。 */
+  plan?: TaskSchedulePlan;
+}
+
+export interface AdminTaskSchedulePreview {
+  nextRunAt: string;
+}
+
+/** 任务概览的当前调度配置与最近一次执行。 */
 export interface AdminTaskSummary {
   key: AdminTaskKey;
   label: string;
   description: string;
-  /** 调度器当前是否启用（运行期 start/stop 的真实状态）。 */
+  /** 当前有可执行的自动调度。 */
   enabled: boolean;
+  /** 调度开关。X 帖子还需要启用模块并配置供应商。 */
+  scheduleEnabled: boolean;
+  scheduleRevision: number;
   /** 是否已有执行中的记录（跨实例，来自数据库）。 */
   running: boolean;
   cronExpression: string | null;
   timezone: string | null;
-  /** 下一次自动执行时间（ISO）；任务停用或表达式非法时为 null。 */
+  /** 原计划无法用时间选择器准确表示时为 null。 */
+  schedulePlan: TaskSchedulePlan | null;
+  /** 下一次自动执行时间（ISO），没有可运行的调度时为 null。 */
   nextRunAt: string | null;
   lastRun: AdminTaskRun | null;
 }
 
 /** `GET /api/admin/tasks` 的成功响应。 */
 export interface AdminTasksResponse {
+  serverTimezone: string;
   tasks: AdminTaskSummary[];
 }
 
