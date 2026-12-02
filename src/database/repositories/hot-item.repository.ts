@@ -364,4 +364,40 @@ export class HotItemRepository implements OnApplicationBootstrap {
 
     return query.lean();
   }
+
+  /**
+   * 工作流按需创建的 `{ source: 1, createdAt: -1, _id: -1 }` 索引。
+   * 仅在 `WORKFLOWS_ENABLED=true && ADMIN_MODE !== 'off'` 的工作流索引初始化阶段调用，
+   * 避免未启用工作流的老部署在历史大表上被动建索引。
+   */
+  async ensureWorkflowFirstSeenIndex(): Promise<void> {
+    await this.hotItemModel.collection.createIndex(
+      { source: 1, createdAt: -1, _id: -1 },
+      { name: 'workflow_source_createdAt_desc' },
+    );
+  }
+
+  /**
+   * 按首次入库时间 `createdAt` 查询严格时间窗 `(startTime, endTime]` 内的历史热点。
+   * 缺少 `createdAt` 的旧记录不会被纳入严格窗口。
+   */
+  async getFirstSeenByTimeRange(
+    source: string,
+    startTime: Date,
+    endTime: Date,
+    limit?: number,
+  ): Promise<HotItem[]> {
+    const query = this.hotItemModel
+      .find({
+        source,
+        createdAt: { $gt: startTime, $lte: endTime },
+      })
+      .sort({ createdAt: -1, _id: -1 });
+
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) {
+      query.limit(Math.floor(limit));
+    }
+
+    return query.lean();
+  }
 }

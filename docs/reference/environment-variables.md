@@ -147,6 +147,13 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 
 `PORT` 同时被 CLI 和服务读取：CLI 用它在启动前检查端口占用，服务用它监听。CLI 默认读取当前工作目录的 `.env`，因此从哪个目录执行 `daily-hot-api` 会影响加载的配置。详见[命令行工具](/guide/cli)。
 
+## 自定义简报工作流
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `WORKFLOWS_ENABLED` | `false` | 是否启用自定义简报工作流模块（需配合 `ADMIN_MODE=read\|manage` 与 MongoDB；`ADMIN_MODE=off` 时自动跳过） |
+| `WORKFLOWS_OFFICIAL_SOURCES` | `{}` | 允许 `official.read` 节点访问的官方来源策略映射（JSON 对象，如 `{"tool-official":["https://releases.example.org/notes/"]}`；仅允许 HTTPS 默认 443 端口且禁止 IP 字面量与凭据） |
+
 ## 修改配置
 
 默认值和校验规则只定义在 `src/config/validation.schema.ts`。`configuration.ts` 从这张 Schema 读取运行时配置。新增环境变量时同步修改：

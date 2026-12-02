@@ -1,7 +1,70 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 // 板块 code 的唯一事实来源在 registry；registry 只依赖类型定义、不反向
 // 依赖 config，因此这里直接引用不会造成循环依赖。
 import { NEWS_CATEGORY_PROFILES } from '../news-brief/categories/news-category.registry';
+
+/**
+ * 校验 `WORKFLOWS_OFFICIAL_SOURCES`：JSON 对象，键为策略名，值为允许的 HTTPS 站点及路径前缀数组。
+ * 拒绝非 HTTPS、非默认 443 端口、含凭据、含查询/片段及所有 IP 字面量。
+ */
+export function parseWorkflowsOfficialSources(
+  raw: string,
+): Record<string, string[]> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  const parsed: unknown = JSON.parse(trimmed);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('WORKFLOWS_OFFICIAL_SOURCES must be a JSON object');
+  }
+  const result: Record<string, string[]> = {};
+  for (const [policy, urls] of Object.entries(
+    parsed as Record<string, unknown>,
+  )) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(policy)) {
+      throw new Error(`Invalid official source policy name: ${policy}`);
+    }
+    if (!Array.isArray(urls) || urls.length === 0) {
+      throw new Error(
+        `Policy "${policy}" must map to a non-empty array of HTTPS prefixes`,
+      );
+    }
+    const normalized: string[] = [];
+    for (const entry of urls) {
+      if (typeof entry !== 'string' || !entry.trim()) {
+        throw new Error(`Policy "${policy}" contains an empty URL entry`);
+      }
+      const parsedUrl = new URL(entry.trim());
+      const host = parsedUrl.hostname.replace(/^\[|\]$/g, '');
+      if (parsedUrl.protocol !== 'https:') {
+        throw new Error(`Policy "${policy}" URL must use https: ${entry}`);
+      }
+      if (parsedUrl.port !== '' && parsedUrl.port !== '443') {
+        throw new Error(
+          `Policy "${policy}" URL must use default port 443: ${entry}`,
+        );
+      }
+      if (parsedUrl.username || parsedUrl.password) {
+        throw new Error(
+          `Policy "${policy}" URL must not contain credentials: ${entry}`,
+        );
+      }
+      if (parsedUrl.search || parsedUrl.hash) {
+        throw new Error(
+          `Policy "${policy}" URL prefix must not contain query or hash: ${entry}`,
+        );
+      }
+      if (isIP(host) !== 0 || host.toLowerCase() === 'localhost') {
+        throw new Error(
+          `Policy "${policy}" URL must not target IP literals or localhost: ${entry}`,
+        );
+      }
+      normalized.push(`${parsedUrl.origin}${parsedUrl.pathname}`);
+    }
+    result[policy] = [...new Set(normalized)];
+  }
+  return result;
+}
 
 const envBoolean = (fallback: boolean) =>
   z.preprocess((value) => {
@@ -248,6 +311,19 @@ export const configValidationSchema = z.object({
         new Set(names).size === names.length
       );
     }, 'NEWS_BRIEF_SEARCH_PROVIDERS must contain unique tavily/deepseek names'),
+  // 自定义简报工作流配置（默认关闭，需配合 ADMIN_MODE=read|manage 与 MongoDB 使用）
+  WORKFLOWS_ENABLED: envBoolean(false),
+  WORKFLOWS_OFFICIAL_SOURCES: z
+    .string()
+    .default('{}')
+    .refine((value) => {
+      try {
+        parseWorkflowsOfficialSources(value);
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'WORKFLOWS_OFFICIAL_SOURCES must be a valid JSON map of policy -> HTTPS URL prefixes without IP literals'),
 });
 
 export type ConfigType = z.infer<typeof configValidationSchema>;

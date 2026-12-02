@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { DailyBriefConfigService } from '../daily-brief.config';
 import { BriefSearchResult } from '../interfaces/daily-brief.interface';
-import { SearchProvider } from '../interfaces/search-provider.interface';
+import {
+  SearchProvider,
+  SearchProviderOptions,
+} from '../interfaces/search-provider.interface';
 
 interface DeepseekSearchResponse {
   results?: Array<{
@@ -23,7 +26,10 @@ export class DeepseekSearchClient implements SearchProvider {
     return this.config.deepseekSearchConfigured;
   }
 
-  async search(query: string): Promise<BriefSearchResult[]> {
+  async search(
+    query: string,
+    options?: SearchProviderOptions,
+  ): Promise<BriefSearchResult[]> {
     if (!this.isConfigured()) {
       throw new Error('DEEPSEEK_SEARCH_API_KEY is not configured');
     }
@@ -31,6 +37,15 @@ export class DeepseekSearchClient implements SearchProvider {
     // Search API accepts at most 128 Unicode characters per query.
     const searchQuery = Array.from(query.trim()).slice(0, 128).join('');
     if (!searchQuery) return [];
+
+    const maxResults =
+      options?.maxResults ?? this.config.deepseekSearchMaxResults;
+    const timeoutSignal = AbortSignal.timeout(
+      this.config.deepseekSearchTimeoutMs,
+    );
+    const signal = options?.signal
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
 
     const response = await fetch('https://api.deepseek.com/v1/tools/search', {
       method: 'POST',
@@ -40,10 +55,10 @@ export class DeepseekSearchClient implements SearchProvider {
       },
       body: JSON.stringify({
         query: searchQuery,
-        count: this.config.deepseekSearchMaxResults,
+        count: maxResults,
         need_content: false,
       }),
-      signal: AbortSignal.timeout(this.config.deepseekSearchTimeoutMs),
+      signal,
     });
 
     if (!response.ok) {
