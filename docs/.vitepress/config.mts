@@ -70,6 +70,18 @@ export default defineConfig({
               text: '新闻简报前端接入',
               link: '/development/news-brief-frontend',
             },
+            {
+              text: '自定义简报工作流产品与体验评审',
+              link: '/development/brief-workflow-product',
+            },
+            {
+              text: '自定义简报工作流技术架构',
+              link: '/development/brief-workflow-architecture',
+            },
+            {
+              text: '自定义简报工作流实施与验收',
+              link: '/development/brief-workflow-implementation',
+            },
             { text: 'X 帖子模块设计', link: '/development/x-posts-design' },
             {
               text: '架构评审与优化建议',
