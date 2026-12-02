@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { TaskRunRecord } from '../../database/repositories/task-run.repository';
@@ -14,10 +15,12 @@ import { TaskRunsService } from '../../task-runs/task-runs.service';
 import {
   SCHEDULED_TASKS,
   ScheduledTaskKey,
+  WORKFLOW_DISPATCH_TASK_KEY,
   X_POSTS_TASK_KEY,
   isScheduledTaskKey,
 } from '../../task-runs/task.registry';
 import { XPostsScheduler } from '../../x-posts/x-posts.scheduler';
+import { WorkflowDispatchScheduler } from '../../workflows/workflow-dispatch.scheduler';
 import { TaskSchedulesService } from '../../task-schedules/task-schedules.service';
 import { readSchedulePlan } from '../../task-schedules/task-schedule-plan';
 import type {
@@ -58,11 +61,16 @@ export class AdminTasksService {
     private readonly newsBriefService: NewsBriefService,
     private readonly xPostsScheduler: XPostsScheduler,
     private readonly taskSchedules: TaskSchedulesService,
+    @Optional()
+    private readonly workflowDispatch?: WorkflowDispatchScheduler,
   ) {}
 
   async getTasks(): Promise<AdminTasksResponse> {
     const tasks = SCHEDULED_TASKS.filter(
-      (task) => task.key !== X_POSTS_TASK_KEY || this.xPostsScheduler.enabled,
+      (task) =>
+        (task.key !== X_POSTS_TASK_KEY || this.xPostsScheduler.enabled) &&
+        (task.key !== WORKFLOW_DISPATCH_TASK_KEY ||
+          this.workflowDispatch?.enabled === true),
     );
     const latest = await this.withStorage(async () => {
       // 先把超时的 running 回收掉：否则崩溃留下的记录会同时显示「执行中」并
@@ -133,6 +141,12 @@ export class AdminTasksService {
   ): Promise<AdminTaskTriggerResponse> {
     const key = this.requireTaskKey(taskKey);
     if (key === X_POSTS_TASK_KEY) await this.xPostsScheduler.prepareRun();
+    if (key === WORKFLOW_DISPATCH_TASK_KEY && !this.workflowDispatch?.enabled) {
+      throw new NotFoundException({
+        code: 'not_found',
+        message: '自定义简报工作流未启用',
+      });
+    }
 
     let run: TaskRunRecord | null;
     try {
@@ -191,6 +205,14 @@ export class AdminTasksService {
         return this.dispatchNewsBrief();
       case X_POSTS_TASK_KEY:
         return this.xPostsScheduler.execute(run);
+      case WORKFLOW_DISPATCH_TASK_KEY:
+        if (!this.workflowDispatch?.enabled) {
+          throw new NotFoundException({
+            code: 'not_found',
+            message: '自定义简报工作流未启用',
+          });
+        }
+        return this.workflowDispatch.execute(run.startedAt);
       default:
         throw new NotFoundException({
           code: 'not_found',

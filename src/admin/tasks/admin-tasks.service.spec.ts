@@ -56,7 +56,7 @@ describe('AdminTasksService', () => {
     taskRuns.finishRun.mockResolvedValue(undefined);
 
     taskSchedules.getStatus.mockImplementation(
-      (key: Exclude<AdminTaskKey, 'x-posts-sync'>) => {
+      (key: Exclude<AdminTaskKey, 'x-posts-sync' | 'workflow-dispatch'>) => {
         const metadata = {
           'hot-data-fetch': { cronExpression: '0 */12 * * *', timezone: null },
           'daily-brief': {

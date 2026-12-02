@@ -209,7 +209,11 @@ export interface AdminErrorBody {
 
 /** 定时任务中心支持的任务键。 */
 export type AdminTaskKey =
-  'hot-data-fetch' | 'daily-brief' | 'news-brief' | 'x-posts-sync';
+  | 'hot-data-fetch'
+  | 'daily-brief'
+  | 'news-brief'
+  | 'x-posts-sync'
+  | 'workflow-dispatch';
 
 /** 一次任务执行的状态。 */
 export type AdminTaskRunStatus = 'running' | 'success' | 'failed';

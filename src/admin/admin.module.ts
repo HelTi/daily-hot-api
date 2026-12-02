@@ -20,6 +20,7 @@ import { AdminSettingsService } from './settings/admin-settings.service';
 import { AdminTasksController } from './tasks/admin-tasks.controller';
 import { AdminTasksService } from './tasks/admin-tasks.service';
 import { XPostsModule } from '../x-posts/x-posts.module';
+import { WorkflowsModule } from '../workflows/workflows.module';
 import { AdminXPostsController } from './x-posts/admin-x-posts.controller';
 import { AdminDeploymentSettingsController } from './deployment-settings/admin-deployment-settings.controller';
 import { AdminDeploymentSettingsService } from './deployment-settings/admin-deployment-settings.service';
@@ -41,6 +42,7 @@ import { DeploymentConnectionTester } from './deployment-settings/deployment-con
     DailyBriefModule,
     NewsBriefModule,
     XPostsModule,
+    WorkflowsModule,
   ],
   controllers: [
     AdminAuthController,
