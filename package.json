@@ -83,6 +83,8 @@
     "@nestjs/mongoose": "^11.0.3",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/schedule": "^6.0.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
     "axios": "^1.11.0",
     "cache-manager": "^7.1.0",
     "cheerio": "^1.0.0",

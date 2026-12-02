@@ -80,7 +80,7 @@ views/
 
 ## 阶段 1 实现可执行的输出契约
 
-1. 定义 `WorkflowSpecV1`、节点输入输出、字段绑定和 `RunContext`。根定义用 Zod 严格解析。节点使用注册表中的固定 `kind` 和实现版本。编译时拓扑排序并检查从输入到最终行集的可达性，对重复 ID、环、错误端口和未声明字段返回字段路径。
+1. 定义 `WorkflowSpecV1`、节点输入输出、字段绑定和 `RunContext`（纯类型放在 `src/workflows/workflow.types.ts` 并由 `src/admin/contracts.ts` 重导出，确保零运行时依赖）。根定义用 Zod 严格解析。节点使用注册表中的固定 `kind` 和实现版本。编译时拓扑排序并检查从输入到最终行集的可达性（为支持零模型调用的热榜摘要与分组计数，`rows.select` 接受 `rows | evidence` 且 `output.rows` 可直接引用 `evidence` 节点），对重复 ID、环、错误端口和未声明字段返回字段路径。
 2. 在服务端显式声明 `ajv`（Ajv 8）和 `ajv-formats` 依赖（根包目前直接依赖 `zod`，`ajv` 仅存在于传递依赖中；修改根 `package.json` 后须按 `AGENTS.md` 依赖约束跑全套构建与测试）。采用 Draft-07 验证最终输出和管理员提供的样例，配置严格模式，关闭类型转换、自动填默认值和自动删字段。只注册用到的 `date-time` 和 `uri` 格式。白名单解析后才编译，限制节点数、字段数、Schema 大小和嵌套深度，例如首版上限 16 个步骤、64 个字段、6 层嵌套。
 3. 用对象树解释 `object/each/field/count/groupBy`。`each` 将当前行绑定为 `row`，`evidence` 绑定为该行已验证的主证据。`groupBy` 的参数为 `{by,item}`，组内可读 `group.key`，`{"count":true}` 返回当前行集长度。读取路径、排序和计数均使用平台操作。解释器在生成输出对象的同时递归拼装 `provenance: Record<string, string[]>`（记录每个输出 JSON Pointer 对应的证据 `ref` 数组），校验器用 JSON Pointer 定位错误，例如 `/updates/0/publishedAt`。
 4. 分开计算 `draftHash`、`schemaHash`、`semanticsHash` 和采集配置摘要。草稿摘要包含阅读映射。契约结构摘要忽略说明文字。机器字段的单位、计时含义和聚合粒度作为独立声明参与含义摘要。两种契约摘要任一有变就要求新主版本。采集摘要涵盖来源、参数、窗口及连接器版本。对象键规范排序，保留有意义的数组顺序。用零行校验 `onEmpty=publish` 的投影。
