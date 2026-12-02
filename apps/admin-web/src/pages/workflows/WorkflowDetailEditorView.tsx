@@ -463,8 +463,9 @@ export function WorkflowDetailEditorView({
   const handleDeleteDraft = async () => {
     setActionBusy(true);
     try {
-      await deleteWorkflowDraft(workflowId, server.editRevision);
-      message.success('草稿已删除，标识名已释放');
+      const needForce = server.everPublished || server.visible;
+      await deleteWorkflowDraft(workflowId, server.editRevision, needForce);
+      message.success('简报栏目已彻底删除，标识名已释放');
       navigate(WORKFLOWS_PATH);
     } catch (err) {
       message.error(describeAdminError(err));
@@ -561,11 +562,6 @@ export function WorkflowDetailEditorView({
               下线栏目
             </Button>
           )}
-          {!server.everPublished && !server.visible && (
-            <Button danger onClick={() => setDeleteDraftOpen(true)}>
-              删除草稿
-            </Button>
-          )}
           {server.everPublished && !server.visible && !archived && (
             <Button
               loading={actionBusy}
@@ -583,6 +579,9 @@ export function WorkflowDetailEditorView({
               恢复栏目
             </Button>
           )}
+          <Button danger onClick={() => setDeleteDraftOpen(true)}>
+            删除栏目
+          </Button>
         </Space>
       </Flex>
 
@@ -1526,6 +1525,9 @@ export function WorkflowDetailEditorView({
       <DeleteDraftModal
         open={deleteDraftOpen}
         slug={server.slug}
+        name={server.name}
+        everPublished={server.everPublished}
+        visible={server.visible}
         submitting={actionBusy}
         onCancel={() => setDeleteDraftOpen(false)}
         onConfirm={() => void handleDeleteDraft()}

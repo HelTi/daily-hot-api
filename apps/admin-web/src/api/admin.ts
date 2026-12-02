@@ -550,8 +550,10 @@ export function getWorkflowDetail(id: string): Promise<AdminWorkflowDetail> {
 export function deleteWorkflowDraft(
   id: string,
   baseRevision: number,
+  force = false,
 ): Promise<void> {
-  return request<void>(`${workflowPath(id)}?baseRevision=${baseRevision}`, {
+  const qs = `baseRevision=${baseRevision}${force ? '&force=true' : ''}`;
+  return request<void>(`${workflowPath(id)}?${qs}`, {
     method: 'DELETE',
   });
 }

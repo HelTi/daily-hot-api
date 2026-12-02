@@ -106,4 +106,8 @@ export class WorkflowVersionRepository {
       .lean<WorkflowVersion[]>()
       .exec();
   }
+
+  async deleteByWorkflow(workflowId: string): Promise<void> {
+    await this.model.deleteMany({ workflowId }).exec();
+  }
 }

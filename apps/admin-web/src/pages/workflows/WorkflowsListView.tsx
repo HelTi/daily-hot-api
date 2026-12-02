@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  App as AntdApp,
   Button,
   Card,
   Collapse,
@@ -14,13 +15,19 @@ import {
   Typography,
 } from 'antd';
 import {
+  DeleteOutlined,
   ExportOutlined,
   PlusOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
 import type { AdminWorkflowSummary } from '@contracts';
-import { describeAdminError, listWorkflows } from '../../api/admin';
+import {
+  deleteWorkflowDraft,
+  describeAdminError,
+  listWorkflows,
+} from '../../api/admin';
 import { navigate } from '../../router';
+import { DeleteDraftModal } from './components/WorkflowActionModals';
 import { workflowDetailPath, WORKFLOWS_NEW_PATH } from './navigation';
 import {
   describeSchedulePlan,
@@ -30,11 +37,15 @@ import {
 } from './utils/workflowLabels';
 
 export function WorkflowsListView() {
+  const { message } = AntdApp.useApp();
   const [items, setItems] = useState<AdminWorkflowSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [sourceDependency, setSourceDependency] = useState('');
+  const [deletingTarget, setDeletingTarget] =
+    useState<AdminWorkflowSummary | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,6 +66,26 @@ export function WorkflowsListView() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleConfirmDelete = async () => {
+    if (!deletingTarget) return;
+    setDeleteSubmitting(true);
+    try {
+      const needForce = deletingTarget.everPublished || deletingTarget.visible;
+      await deleteWorkflowDraft(
+        deletingTarget.id,
+        deletingTarget.editRevision,
+        needForce,
+      );
+      message.success(`已删除简报栏目「${deletingTarget.name}」`);
+      setDeletingTarget(null);
+      await load();
+    } catch (err) {
+      message.error(describeAdminError(err));
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  };
 
   const blockingItems = items.filter((i) => i.attentionLevel === 'blocking');
   const noticeItems = items.filter((i) => i.attentionLevel === 'notice');
@@ -333,7 +364,7 @@ export function WorkflowsListView() {
               {
                 title: '操作',
                 key: 'actions',
-                width: 150,
+                width: 190,
                 render: (_, wf) => (
                   <Space size={4}>
                     <Button
@@ -355,6 +386,15 @@ export function WorkflowsListView() {
                         阅读页
                       </Button>
                     )}
+                    <Button
+                      type="link"
+                      size="small"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={() => setDeletingTarget(wf)}
+                    >
+                      删除
+                    </Button>
                   </Space>
                 ),
               },
@@ -362,6 +402,17 @@ export function WorkflowsListView() {
           />
         )}
       </Card>
+
+      <DeleteDraftModal
+        open={Boolean(deletingTarget)}
+        slug={deletingTarget?.slug ?? ''}
+        name={deletingTarget?.name}
+        everPublished={deletingTarget?.everPublished}
+        visible={deletingTarget?.visible}
+        submitting={deleteSubmitting}
+        onCancel={() => setDeletingTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </Flex>
   );
 }

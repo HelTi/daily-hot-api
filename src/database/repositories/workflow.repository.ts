@@ -563,6 +563,39 @@ export class WorkflowRepository {
     };
   }
 
+  /**
+   * 管理员显式确认强制删除栏目（无论是否曾公开上线），按 editRevision 做并发保护并释放 slug。
+   */
+  async deleteAnyWorkflow(
+    workflowId: string,
+    baseRevision: number,
+  ): Promise<
+    | { ok: true }
+    | {
+        ok: false;
+        reason: 'not_found' | 'revision_conflict';
+        currentRevision?: number;
+      }
+  > {
+    const deleted = await this.model
+      .findOneAndDelete({
+        _id: workflowId,
+        editRevision: baseRevision,
+      })
+      .lean<Workflow>()
+      .exec();
+
+    if (deleted) return { ok: true };
+
+    const existing = await this.findById(workflowId);
+    if (!existing) return { ok: false, reason: 'not_found' };
+    return {
+      ok: false,
+      reason: 'revision_conflict',
+      currentRevision: existing.editRevision,
+    };
+  }
+
   /** 扫描待恢复的 pendingSlot。 */
   findWithPendingSlots(limit = 50): Promise<Workflow[]> {
     return this.model

@@ -896,31 +896,66 @@ export function WithdrawRunModal({
 export function DeleteDraftModal({
   open,
   slug,
+  name,
+  everPublished = false,
+  visible = false,
   submitting,
   onCancel,
   onConfirm,
 }: {
   open: boolean;
   slug: string;
+  name?: string;
+  everPublished?: boolean;
+  visible?: boolean;
   submitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const [ackPublished, setAckPublished] = useState(false);
+  const requiresForceAck = everPublished || visible;
+
+  useEffect(() => {
+    if (!open) setAckPublished(false);
+  }, [open]);
+
   return (
     <Modal
       open={open}
-      title="彻底删除未上线草稿"
-      okText="确认删除"
+      title={requiresForceAck ? '彻底删除简报栏目（永久清理）' : '删除简报草稿'}
+      okText="确认彻底删除"
       cancelText="取消"
-      okButtonProps={{ danger: true }}
+      okButtonProps={{
+        danger: true,
+        disabled: requiresForceAck && !ackPublished,
+      }}
       confirmLoading={submitting}
       onCancel={onCancel}
       onOk={onConfirm}
     >
-      <Typography.Paragraph style={{ margin: 0 }}>
-        栏目 <Typography.Text code>{slug}</Typography.Text>{' '}
-        尚未对外公开。删除后将清理其草稿并释放该英文标识供其他栏目使用，此操作不可恢复。
-      </Typography.Paragraph>
+      {requiresForceAck ? (
+        <Flex vertical gap={12}>
+          <Alert
+            type="error"
+            showIcon
+            message={`即将永久删除栏目「${name ?? slug}」（${slug}）`}
+            description={`该栏目${visible ? '当前正在公开上线运行中' : '曾对外公开发布过'}。彻底删除将立即关闭 /feeds/${slug} 与 /api/feeds/${slug}/* 接口，永久清空全部历史期次、版本快照与试跑数据，并释放标识 ${slug}。若只需暂停对外展示但保留历史记录，建议改用「下线栏目」或「归档」。`}
+          />
+          <Checkbox
+            checked={ackPublished}
+            onChange={(e) => setAckPublished(e.target.checked)}
+          >
+            我确认无需保留该栏目的公开链接与历史期次，执行永久删除
+          </Checkbox>
+        </Flex>
+      ) : (
+        <Typography.Paragraph style={{ margin: 0 }}>
+          确认删除简报草稿{' '}
+          <Typography.Text strong>{name ?? slug}</Typography.Text>（
+          <Typography.Text code>{slug}</Typography.Text>
+          ）？删除后将一并清理试跑记录并释放该英文标识供新栏目使用，此操作不可恢复。
+        </Typography.Paragraph>
+      )}
     </Modal>
   );
 }

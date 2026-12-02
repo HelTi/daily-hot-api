@@ -199,4 +199,8 @@ export class WorkflowQuotaUsageRepository {
     );
     return res.modifiedCount === 1;
   }
+
+  async deleteByWorkflow(workflowId: string): Promise<void> {
+    await this.model.deleteMany({ workflowId }).exec();
+  }
 }

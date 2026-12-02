@@ -171,4 +171,8 @@ export class WorkflowPreviewRepository {
       .lean<WorkflowPreview>()
       .exec();
   }
+
+  async deleteByWorkflow(workflowId: string): Promise<void> {
+    await this.model.deleteMany({ workflowId }).exec();
+  }
 }

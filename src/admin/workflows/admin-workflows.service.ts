@@ -344,19 +344,42 @@ export class AdminWorkflowsService {
     return this.buildWorkflowDetail(wf);
   }
 
-  async deleteDraft(id: string, baseRevision: number): Promise<void> {
+  async deleteDraft(
+    id: string,
+    baseRevision: number,
+    force = false,
+  ): Promise<void> {
     this.assertManageEnabled();
-    const res = await this.withStorage(() =>
-      this.workflows.deleteUnpublishedDraft(id, baseRevision),
-    );
-    if (res.ok) return;
+    const res = force
+      ? await this.withStorage(() =>
+          this.workflows.deleteAnyWorkflow(id, baseRevision),
+        )
+      : await this.withStorage(() =>
+          this.workflows.deleteUnpublishedDraft(id, baseRevision),
+        );
+
+    if (res.ok) {
+      await this.withStorage(() =>
+        Promise.all([
+          this.versions.deleteByWorkflow(id),
+          this.results.deleteByWorkflow(id),
+          this.previews.deleteByWorkflow(id),
+          this.evidence.deleteByWorkflow(id),
+          this.quotaUsage.deleteByWorkflow(id),
+        ]),
+      );
+      this.feedsPublic.invalidateHomeDirectoryCache();
+      return;
+    }
+
     if (res.reason === 'not_found') {
       throw new NotFoundException({ code: 'not_found', message: '栏目不存在' });
     }
     if (res.reason === 'already_published') {
       throw new ConflictException({
         code: 'workflow_already_published',
-        message: '已曾公开上线的栏目不支持物理删除，请改用下架或归档',
+        message:
+          '已曾公开上线的栏目需显式确认强制删除（force=true），或改用下线/归档',
         currentRevision: res.currentRevision,
       });
     }

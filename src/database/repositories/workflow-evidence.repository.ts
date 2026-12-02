@@ -107,4 +107,8 @@ export class WorkflowEvidenceRepository {
       .lean<WorkflowEvidence>()
       .exec();
   }
+
+  async deleteByWorkflow(workflowId: string): Promise<void> {
+    await this.model.deleteMany({ workflowId }).exec();
+  }
 }
