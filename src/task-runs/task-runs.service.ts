@@ -5,8 +5,11 @@ import {
   TaskRunRecord,
   TaskRunRepository,
   TaskRunStatus,
+  UpsertTerminalAuditInput,
 } from '../database/repositories/task-run.repository';
 import { ScheduledTaskKey, getScheduledTaskDefinition } from './task.registry';
+
+const TASK_RUN_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export interface StartTaskRunOptions {
   taskKey: ScheduledTaskKey;
@@ -144,5 +147,20 @@ export class TaskRunsService {
 
   findRunning(taskKey: string): Promise<TaskRunRecord | null> {
     return this.repository.findRunning(taskKey);
+  }
+
+  /**
+   * 幂等写入或补写单栏目工作流的终态审计记录（`workflow/<id>`）。
+   * 超出 30 天保留期的陈旧记录不再回填，返回 `'expired'`。
+   */
+  async recordWorkflowTerminalAudit(
+    input: UpsertTerminalAuditInput,
+    now: Date = new Date(),
+  ): Promise<'written' | 'stale_skipped' | 'expired'> {
+    if (now.getTime() - input.startedAt.getTime() >= TASK_RUN_RETENTION_MS) {
+      return 'expired';
+    }
+    const written = await this.repository.upsertTerminalAudit(input);
+    return written ? 'written' : 'stale_skipped';
   }
 }

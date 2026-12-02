@@ -1,0 +1,109 @@
+import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import type { WorkflowSpecV1 } from '../../workflows/workflow.types';
+import { WorkflowVersion } from '../schemas/workflow-version.schema';
+
+export interface CreateWorkflowVersionInput {
+  id: string;
+  workflowId: string;
+  releaseNo: number;
+  parentReleaseId: string | null;
+  restoredFromReleaseId?: string | null;
+  contractMajor: number;
+  spec: WorkflowSpecV1;
+  draftHash: string;
+  schemaHash: string;
+  semanticsHash: string;
+  acquisitionHash: string;
+  nodeDependencies: string[];
+  sourceDependencies: string[];
+  createdBy: string;
+  createdAt?: Date;
+}
+
+@Injectable()
+export class WorkflowVersionRepository {
+  constructor(
+    @InjectModel(WorkflowVersion.name)
+    private readonly model: Model<WorkflowVersion>,
+  ) {}
+
+  async ensureIndexes(): Promise<void> {
+    await this.model.createIndexes();
+  }
+
+  async createImmutable(
+    input: CreateWorkflowVersionInput,
+  ): Promise<WorkflowVersion> {
+    const doc = await this.model.create({
+      _id: input.id,
+      workflowId: input.workflowId,
+      releaseNo: input.releaseNo,
+      parentReleaseId: input.parentReleaseId,
+      restoredFromReleaseId: input.restoredFromReleaseId ?? null,
+      contractMajor: input.contractMajor,
+      spec: input.spec,
+      draftHash: input.draftHash,
+      schemaHash: input.schemaHash,
+      semanticsHash: input.semanticsHash,
+      acquisitionHash: input.acquisitionHash,
+      nodeDependencies: input.nodeDependencies,
+      sourceDependencies: input.sourceDependencies,
+      createdBy: input.createdBy,
+      createdAt: input.createdAt ?? new Date(),
+    });
+    return doc.toObject<WorkflowVersion>();
+  }
+
+  findById(releaseId: string): Promise<WorkflowVersion | null> {
+    return this.model.findById(releaseId).lean<WorkflowVersion>().exec();
+  }
+
+  findByWorkflowAndId(
+    workflowId: string,
+    releaseId: string,
+  ): Promise<WorkflowVersion | null> {
+    return this.model
+      .findOne({ _id: releaseId, workflowId })
+      .lean<WorkflowVersion>()
+      .exec();
+  }
+
+  async findLatestReleaseNo(workflowId: string): Promise<number> {
+    const latest = await this.model
+      .findOne({ workflowId })
+      .sort({ releaseNo: -1 })
+      .select({ releaseNo: 1 })
+      .lean<Pick<WorkflowVersion, 'releaseNo'>>()
+      .exec();
+    return latest?.releaseNo ?? 0;
+  }
+
+  listByWorkflow(workflowId: string, limit = 50): Promise<WorkflowVersion[]> {
+    return this.model
+      .find({ workflowId })
+      .sort({ releaseNo: -1 })
+      .limit(limit)
+      .lean<WorkflowVersion[]>()
+      .exec();
+  }
+
+  /** 按来源依赖反查受影响版本（如 `official:tool-official`、`hot:cls`）。 */
+  findBySourceDependency(sourceDep: string): Promise<WorkflowVersion[]> {
+    return this.model
+      .find({ sourceDependencies: sourceDep })
+      .sort({ createdAt: -1 })
+      .lean<WorkflowVersion[]>()
+      .exec();
+  }
+
+  /** 按节点版本依赖反查受影响版本（如 `official.read@1`）。 */
+  findByNodeDependency(nodeDep: string): Promise<WorkflowVersion[]> {
+    return this.model
+      .find({ nodeDependencies: nodeDep })
+      .sort({ createdAt: -1 })
+      .lean<WorkflowVersion[]>()
+      .exec();
+  }
+}

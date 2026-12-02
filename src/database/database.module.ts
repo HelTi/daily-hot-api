@@ -47,6 +47,33 @@ import {
 import { XPostAccountRepository } from './repositories/x-post-account.repository';
 import { XPostRepository } from './repositories/x-post.repository';
 import { XPostUsageRepository } from './repositories/x-post-usage.repository';
+import { Workflow, WorkflowSchema } from './schemas/workflow.schema';
+import {
+  WorkflowVersion,
+  WorkflowVersionSchema,
+} from './schemas/workflow-version.schema';
+import {
+  WorkflowResult,
+  WorkflowResultSchema,
+} from './schemas/workflow-result.schema';
+import {
+  WorkflowEvidence,
+  WorkflowEvidenceSchema,
+} from './schemas/workflow-evidence.schema';
+import {
+  WorkflowPreview,
+  WorkflowPreviewSchema,
+} from './schemas/workflow-preview.schema';
+import {
+  WorkflowQuotaUsage,
+  WorkflowQuotaUsageSchema,
+} from './schemas/workflow-quota-usage.schema';
+import { WorkflowRepository } from './repositories/workflow.repository';
+import { WorkflowVersionRepository } from './repositories/workflow-version.repository';
+import { WorkflowResultRepository } from './repositories/workflow-result.repository';
+import { WorkflowEvidenceRepository } from './repositories/workflow-evidence.repository';
+import { WorkflowPreviewRepository } from './repositories/workflow-preview.repository';
+import { WorkflowQuotaUsageRepository } from './repositories/workflow-quota-usage.repository';
 
 @Module({
   imports: [
@@ -85,6 +112,12 @@ import { XPostUsageRepository } from './repositories/x-post-usage.repository';
       { name: XPostAccount.name, schema: XPostAccountSchema },
       { name: XPost.name, schema: XPostSchema },
       { name: XPostUsageDay.name, schema: XPostUsageDaySchema },
+      { name: Workflow.name, schema: WorkflowSchema },
+      { name: WorkflowVersion.name, schema: WorkflowVersionSchema },
+      { name: WorkflowResult.name, schema: WorkflowResultSchema },
+      { name: WorkflowEvidence.name, schema: WorkflowEvidenceSchema },
+      { name: WorkflowPreview.name, schema: WorkflowPreviewSchema },
+      { name: WorkflowQuotaUsage.name, schema: WorkflowQuotaUsageSchema },
     ]),
   ],
   providers: [
@@ -100,6 +133,12 @@ import { XPostUsageRepository } from './repositories/x-post-usage.repository';
     XPostAccountRepository,
     XPostRepository,
     XPostUsageRepository,
+    WorkflowRepository,
+    WorkflowVersionRepository,
+    WorkflowResultRepository,
+    WorkflowEvidenceRepository,
+    WorkflowPreviewRepository,
+    WorkflowQuotaUsageRepository,
   ],
   exports: [
     HotItemRepository,
@@ -114,6 +153,12 @@ import { XPostUsageRepository } from './repositories/x-post-usage.repository';
     XPostAccountRepository,
     XPostRepository,
     XPostUsageRepository,
+    WorkflowRepository,
+    WorkflowVersionRepository,
+    WorkflowResultRepository,
+    WorkflowEvidenceRepository,
+    WorkflowPreviewRepository,
+    WorkflowQuotaUsageRepository,
   ],
 })
 export class DatabaseModule {}

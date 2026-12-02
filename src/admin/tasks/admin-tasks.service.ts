@@ -310,10 +310,16 @@ export class AdminTasksService {
 
 function toAdminTaskRun(run: TaskRunRecord): AdminTaskRun {
   const definition = SCHEDULED_TASKS.find((task) => task.key === run.taskKey);
+  const workflowLabel =
+    run.taskKey.startsWith('workflow/') &&
+    typeof run.summary?.workflowName === 'string' &&
+    run.summary.workflowName.trim() !== ''
+      ? run.summary.workflowName
+      : undefined;
   return {
     id: run.id,
     taskKey: run.taskKey as AdminTaskRun['taskKey'],
-    taskLabel: definition?.label ?? run.taskKey,
+    taskLabel: definition?.label ?? workflowLabel ?? run.taskKey,
     trigger: run.trigger,
     status: run.status,
     startedAt: run.startedAt.toISOString(),

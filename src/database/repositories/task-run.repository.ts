@@ -40,6 +40,20 @@ export interface FinishTaskRunInput {
   error?: string;
 }
 
+export interface UpsertTerminalAuditInput {
+  id: string;
+  taskKey: `workflow/${string}`;
+  trigger: TaskRunTrigger;
+  status: 'success' | 'failed';
+  startedAt: Date;
+  finishedAt: Date;
+  durationMs: number;
+  actor?: string;
+  attemptSeq: number;
+  summary: Record<string, unknown>;
+  error?: string;
+}
+
 export interface ListTaskRunsInput {
   page: number;
   limit: number;
@@ -184,6 +198,53 @@ export class TaskRunRepository {
         (entry): entry is [string, TaskRunRecord] => entry !== null,
       ),
     );
+  }
+
+  /**
+   * 幂等写入工作流终态审计（按 runId + 递增 attemptSeq）。
+   *
+   * 严禁写入 `running` 状态，不触发 `taskKey + status='running'` 部分唯一索引；
+   * 当旧尝试补写遇上已存在更高 attemptSeq 时条件不匹配，upsert 会命中 `_id` 唯一冲突
+   * （11000），此处显式捕获并当作幂等无操作返回 false，保证旧补写绝不覆盖新尝试。
+   */
+  async upsertTerminalAudit(input: UpsertTerminalAuditInput): Promise<boolean> {
+    const summary = {
+      ...input.summary,
+      attemptSeq: input.attemptSeq,
+    };
+
+    try {
+      const res = await this.taskRunModel.updateOne(
+        {
+          _id: input.id,
+          $or: [
+            { 'summary.attemptSeq': { $exists: false } },
+            { 'summary.attemptSeq': { $lt: input.attemptSeq } },
+          ],
+        },
+        {
+          $set: {
+            taskKey: input.taskKey,
+            trigger: input.trigger,
+            status: input.status,
+            startedAt: input.startedAt,
+            finishedAt: input.finishedAt,
+            durationMs: input.durationMs,
+            ...(input.actor !== undefined ? { actor: input.actor } : {}),
+            summary,
+            ...(input.error !== undefined ? { error: input.error } : {}),
+          },
+          ...(input.error === undefined ? { $unset: { error: '' } } : {}),
+        },
+        { upsert: true },
+      );
+      return res.upsertedCount === 1 || res.modifiedCount === 1;
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        return false;
+      }
+      throw error;
+    }
   }
 
   /**

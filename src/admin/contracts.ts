@@ -217,10 +217,13 @@ export type AdminTaskRunStatus = 'running' | 'success' | 'failed';
 /** 触发方式：Cron 自动调度，或管理员手动触发。 */
 export type AdminTaskRunTrigger = 'cron' | 'manual';
 
+/** 任务执行记录中的任务键（系统定时任务或单栏目工作流审计键）。 */
+export type AdminTaskRunKey = AdminTaskKey | `workflow/${string}`;
+
 /** 一次任务执行记录。 */
 export interface AdminTaskRun {
   id: string;
-  taskKey: AdminTaskKey;
+  taskKey: AdminTaskRunKey;
   taskLabel: string;
   trigger: AdminTaskRunTrigger;
   status: AdminTaskRunStatus;
