@@ -82,6 +82,10 @@ export default defineConfig({
               text: '自定义简报工作流实施与验收',
               link: '/development/brief-workflow-implementation',
             },
+            {
+              text: '自定义简报工作流产品复核',
+              link: '/development/brief-workflow-product-review',
+            },
             { text: 'X 帖子模块设计', link: '/development/x-posts-design' },
             {
               text: '架构评审与优化建议',

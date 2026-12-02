@@ -2,18 +2,24 @@
 
 **实施提案 · 2026-12-02 · 面向后端、前端、测试与运维**
 
+> [!NOTE]
+> **提案状态 · 尚未实现（2026-12-02）**
+> 本文所述目录、集合、路由与测试夹具均为规划实施步骤，尚未合入主分支。交付分档（**首批试点最小闭环** vs **完整运营能力**）与[产品与体验评审](./brief-workflow-product#版本分档与关键产品决策)保持一致。
+
 首版由三类任务验收。读者能从首页找到公告栏目，看懂哪一期在更新、根据什么材料写成并分享这一期。接入方能使用约定的 JSON，并能识别覆盖缺口和延迟。管理员能在同一个后端构建上开出官方公告、热榜摘要两个结构不同的栏目，私下验证样刊，选定首期上线，处理漏刊或错稿并把栏目交给下一位维护者。下列页面、文件与工作流路由均为拟实施内容。[产品与体验评审](./brief-workflow-product) · [技术架构与完整示例](./brief-workflow-architecture)
 
 ## 迭代顺序
 
-| 阶段 | 依赖 | 可独立演示的结果 |
-| --- | --- | --- |
-| 1 定义与投影 | 仓库现有基础库 | 输入固定证据行，输出对象、裸数组或分组对象。阅读卡片能指回同一份公开字段，错误可定位 |
-| 2 版本、发行与存储 | 阶段 1 | 保存定义、选择公开首期、撤回各可独立演示。并发操作有确定结果，旧版契约可回看 |
-| 3 搜索与执行 | 阶段 1、2 | 用可控来源跑通公告和热榜两条链路，能区分零命中、覆盖不足和模型失败 |
-| 4 调度与恢复 | 阶段 2、3 | 两个实例只受理一次原期。重启可续跑，管理员能补原窗口，所有入口共用栏目日限额 |
-| 5 管理后台、阅读页与读取 API | 后端契约在阶段 1 确定，联调依赖阶段 2 至 4 | 管理员用中文字段开栏，读者可以查证、分享，接入方能识别延迟和冻结 |
-| 6 试点上线 | 前五阶段验收通过 | 让读者辨认空刊与延迟，让接手的管理员修正一次真实流程中的错稿，再决定扩大范围 |
+为控制交付风险，六阶段按**首批试点最小闭环**优先推进；自然语言编译、快照回放、快照更正稿、跨主版本切换、栏目复制与来源依赖反查属于**完整运营能力（阶段 2+）**，可在首批试点闭环稳定后再按需交付。
+
+| 阶段 | 所属分档 | 依赖 | 可独立演示的结果 |
+| --- | --- | --- | --- |
+| 1 定义与投影 | 首批试点必交 | 仓库现有基础库 | 输入固定证据行，输出对象、裸数组或分组对象。阅读卡片能指回同一份公开字段，错误可定位 |
+| 2 版本、发行与存储 | 首批试点必交（更正/跨主版切换归入完整运营） | 阶段 1 | 保存定义、选择公开首期、撤回、暂停/下架/删除未上线草稿各可独立演示。并发操作有确定结果，旧版契约可回看 |
+| 3 搜索与执行 | 首批试点必交（自然语言编译与快照回放归入完整运营） | 阶段 1、2 | 用可控来源跑通公告和热榜两条链路，能区分零命中、覆盖不足和模型失败 |
+| 4 调度与恢复 | 首批试点必交 | 阶段 2、3 | 两个实例只受理一次原期。重启可续跑，管理员能补原窗口，所有入口共用分桶日限额 |
+| 5 管理后台、阅读页与读取 API | 首批试点必交（完整运营项按需解锁） | 后端契约在阶段 1 确定，联调依赖阶段 2 至 4 | 管理员用两模板与中文表单开栏，读者可见三态文案并查证、分享，接入方能识别延迟与空刊 |
+| 6 试点上线 | 首批试点必交 | 前五阶段试点闭环验收通过 | 让读者辨认空刊、部分覆盖与延迟，让接手管理员演练阻塞处置、重试原期与撤回错稿（下期说明收口），再按需解锁完整运营能力并扩大范围 |
 
 指标型输出不在上表六阶段内，列在文末「可选阶段」并标为待决策。
 
@@ -24,17 +30,59 @@
 | `src/workflows/definition/` | 节点目录、Zod 定义、拓扑检查、字段投影、Schema 校验和摘要计算 | `src/admin/contracts.ts` 只导出可序列化的管理端类型 |
 | `src/workflows/connectors/`、`src/workflows/execution/` | 搜索、官方原文、热榜、历史、模型客户端适配、证据快照、执行器 | `src/daily-brief/clients/`、`FetchHotDataTask`、`HotItemRepository`、`RuntimeSettingsService` |
 | `src/workflows/workflows.module.ts`、`workflows.config.ts`、`workflow-dispatch.scheduler.ts` | 模块装配、功能门控、扫描器、工作进程生命周期 | `src/app.module.ts`、`src/task-schedules/`、`src/task-runs/` |
-| `src/database/schemas/workflow-*.schema.ts` 和 `src/database/repositories/workflow-*.repository.ts` | 定义、版本、正式结果、证据、试跑集合和原子操作 | `src/database/database.module.ts`、`src/database/repositories/mongo-compatibility.spec.ts` |
+| `src/database/schemas/workflow-*.schema.ts` 和 `src/database/repositories/workflow-*.repository.ts` | 定义、版本、正式结果、证据、试跑、日额度账本六个集合和原子操作 | `src/database/database.module.ts`、`src/database/repositories/mongo-compatibility.spec.ts` |
 | `src/admin/workflows/`、`src/workflows/feeds.controller.ts` | 草稿、试跑、执行、版本、计划和只读数据接口 | `src/admin/admin.module.ts`、`src/admin/auth/`、`src/admin/admin-exception.filter.ts` |
 | `src/workflows/feed-reader.controller.ts`、`views/feeds*.hbs` | 公开栏目目录、阅读页、固定期次，和 API 共用发行、状态查询 | `src/x-posts/x-posts.controller.ts` 的公开页模式，`src/app.service.ts`、`views/home.hbs` 的首页入口，`src/admin/admin-http.ts` 的分路径 CORS |
 | `apps/admin-web/src/pages/workflows/` | 栏目列表、模板、能力目录、编辑、读者预览、开栏、运行详情与接入地址 | `routes.tsx`、`router.tsx`、`api/admin.ts`、`useLeaveGuard`、`TaskSchedulePicker` |
 | `test/workflows.e2e-spec.ts`、`test/fixtures/workflows/` | 隔离数据库、受控时钟、供应商与模型替身、故障用例 | 复用 `test/x-posts.e2e-spec.ts` 装配测试模块及替换外部依赖的方式 |
 
+```text
+src/workflows/
+  workflows.module.ts              # 按 WORKFLOWS_ENABLED 门控加载与导出
+  workflows.config.ts              # 校验启动变量，捕获当次运行模型与连接快照
+  workflow-dispatch.scheduler.ts   # 注册 workflow-dispatch（TaskSchedulesService）+ 进程内工作池
+  feeds.controller.ts              # GET /api/feeds/:slug/v:major/{schema,latest,status}
+  feed-reader.controller.ts        # GET /feeds 与 /feeds/:slug（SSR Handlebars）
+  feed-no-store.interceptor.ts     # 全路径（含 404/503 异常分支）强制 Cache-Control: no-store
+  feed-presentation.ts             # 共享的三态文案、10 分钟宽限与时区格式化视图模型
+  definition/
+    node-registry.ts               # 内置节点定义、参数 Zod Schema 与 UI 属性描述符
+    compiler.ts                    # Kahn 拓扑排序、端口检查、字段可达性与哈希计算
+    projector.ts                   # object/each/field/count/groupBy 解释器 + provenance 索引
+    schema-validator.ts            # Ajv 8 Draft-07 Strict 白名单编译与 JSON Pointer 报错
+  connectors/
+    ssrf-http-client.ts            # IP 字面量拦截 + 自定义 dns.lookup Pinning + 手动重定向
+    official-read.connector.ts     # cheerio 正文摘录、canonical URL 与发布时间解析
+    search.connector.ts            # 复用 Tavily/DeepSeek 客户端，补充 AbortSignal 与诊断指标
+    hot-history.connector.ts       # 复用 FetchHotDataTask 与 HotItemRepository.getFirstSeenByTimeRange
+  execution/
+    workflow-runner.service.ts     # 租约抢占、15s 心跳续租、AbortController 栅栏、节点执行循环
+    quota-ledger.service.ts        # 按 UTC 日原子预留与回执幂等释放
+
+apps/admin-web/src/pages/workflows/
+  WorkflowsListPage.tsx            # 分级“需要处理”列表 + 来源依赖反查 + 模板创建入口
+  WorkflowDetailPage.tsx           # 栏目概览、版本链、交付地址（含非保证提示）、维护操作
+  WorkflowEditorPage.tsx           # 模板参数表单（默认）+ 可折叠 DAG/Schema + 读者预览与溯源高亮
+  WorkflowRunDetailPage.tsx        # 窗口/步骤明细、快照回放对比、重试/撤回/更正确认
+  hooks/
+    useWorkflowDraft.ts            # 对齐 useSettingsDraft：baseRevision + draftHash + useLeaveGuard
+    useWorkflowRunPolling.ts       # 对齐 useAccountSync：Idempotency-Key + 202 轮询 + 卸载中断
+  components/
+    WorkflowCapabilityForm.tsx     # 根据能力清单描述渲染中文来源/窗口/字段表单（复用 TaskSchedulePicker）
+    WorkflowReaderPreview.tsx      # 纯数据驱动卡片预览，点击字段联动高亮证据摘录
+    WorkflowActionModals.tsx       # 暂停在途提示、下架重置高危二次确认、撤回与切换主版本弹窗
+
+views/
+  feeds-directory.hbs              # /feeds 公开目录
+  feeds-detail.hbs                 # /feeds/:slug 与 ?issue= 固定分享页（含 OG Meta 与两标签展示）
+  feeds-error.hbs                  # 404 通用撤回/不可读提示页
+```
+
 ## 阶段 1 实现可执行的输出契约
 
 1. 定义 `WorkflowSpecV1`、节点输入输出、字段绑定和 `RunContext`。根定义用 Zod 严格解析。节点使用注册表中的固定 `kind` 和实现版本。编译时拓扑排序并检查从输入到最终行集的可达性，对重复 ID、环、错误端口和未声明字段返回字段路径。
-2. 在服务端显式声明 Ajv 8 和格式验证依赖。根包目前直接依赖 Zod，Ajv 属于依赖树中的间接依赖。采用 Draft-07 验证最终输出和管理员提供的样例，配置严格模式，关闭类型转换、自动填默认值和自动删字段。只注册用到的日期时间和 URI 格式。白名单解析后才编译，限制节点数、字段数、Schema 大小和嵌套深度，例如首版上限 16 个步骤、64 个字段、6 层嵌套。
-3. 用对象树解释 `object/each/field/count/groupBy`。`each` 将当前行绑定为 `row`，`evidence` 绑定为该行已验证的主证据。`groupBy` 的参数为 `{by,item}`，组内可读 `group.key`，`{"count":true}` 返回当前行集长度。读取路径、排序和计数均使用平台操作。校验器用 JSON Pointer 定位错误，例如 `/updates/0/publishedAt`。
+2. 在服务端显式声明 `ajv`（Ajv 8）和 `ajv-formats` 依赖（根包目前直接依赖 `zod`，`ajv` 仅存在于传递依赖中；修改根 `package.json` 后须按 `AGENTS.md` 依赖约束跑全套构建与测试）。采用 Draft-07 验证最终输出和管理员提供的样例，配置严格模式，关闭类型转换、自动填默认值和自动删字段。只注册用到的 `date-time` 和 `uri` 格式。白名单解析后才编译，限制节点数、字段数、Schema 大小和嵌套深度，例如首版上限 16 个步骤、64 个字段、6 层嵌套。
+3. 用对象树解释 `object/each/field/count/groupBy`。`each` 将当前行绑定为 `row`，`evidence` 绑定为该行已验证的主证据。`groupBy` 的参数为 `{by,item}`，组内可读 `group.key`，`{"count":true}` 返回当前行集长度。读取路径、排序和计数均使用平台操作。解释器在生成输出对象的同时递归拼装 `provenance: Record<string, string[]>`（记录每个输出 JSON Pointer 对应的证据 `ref` 数组），校验器用 JSON Pointer 定位错误，例如 `/updates/0/publishedAt`。
 4. 分开计算 `draftHash`、`schemaHash`、`semanticsHash` 和采集配置摘要。草稿摘要包含阅读映射。契约结构摘要忽略说明文字。机器字段的单位、计时含义和聚合粒度作为独立声明参与含义摘要。两种契约摘要任一有变就要求新主版本。采集摘要涵盖来源、参数、窗口及连接器版本。对象键规范排序，保留有意义的数组顺序。用零行校验 `onEmpty=publish` 的投影。
 5. 为两个模板提供可断网使用的示例、中文字段名称和默认阅读映射。阅读模式支持对象内列表、根数组、分组中的条目，检查标题及经服务端绑定的原文链接，对读者预览和正式页使用同一渲染器。纯计数模板可选择 `api_only`。映射错误在对应字段显示“选择条目标题/原文链接”，预览只使用公开字段。
 
@@ -59,18 +107,18 @@
 
 ## 阶段 2 建立版本和结果的持久化边界
 
-按架构文档建立五个集合。索引准备完成后开放写入，功能关闭时跳过自动建集合和索引。正式运行和试跑分开保存。建立共享的对外期次查询，按当前公开周期、主版本发行批次、指定首期、完成时刻及撤回状态过滤。对外只投影公开内容与状态。管理端分页读取运行记录，按需读取调试明细。
+按架构文档建立六个集合（`workflows`、`workflow_versions`、`workflow_results`、`workflow_evidence`、`workflow_previews`、`workflow_quota_usage`）。索引准备完成后开放写入，功能关闭或 `ADMIN_MODE=off` 时跳过自动建集合和索引。正式运行和试跑分开保存。建立共享的对外期次查询，按当前公开周期、主版本发行批次、指定首期、完成时刻及撤回状态过滤。对外只投影公开内容与状态。管理端分页读取运行记录，按需读取调试明细。
 
 | 仓储操作 | 条件与写入 | 冲突或中断后的行为 |
 | --- | --- | --- |
 | 保存草稿、计划或设置 | 对 `_id + editRevision` 条件更新并递增版本。改计划额外递增 `scheduleRevision` | 失配返回 `409 revision_conflict` 和当前版本，表单保留本地编辑 |
 | 保存执行版本 | 验证草稿摘要，先写不可变版本，再按旧 `latestReleaseId` 和修订提交链头。私有或对外同主版可启用，已公开栏目的跨主版本保存为待切换 | 中断时检查链头。只有提交进版本链的定义可使用。候选首期显式指定 `releaseId`，已有计划继续使用 `activeReleaseId` |
 | 首次上线、切换主版本 | 核对所选成功期与版本，按修订在栏目文档一次保存公开周期、批次首期、执行版本及本次确认的计划。跨主版同时关闭旧批次 | 校验失败保留原先服务。公开查询再次检查成功和撤回状态。旧批次关闭后才完成的任务始终保留在后台 |
-| 撤回、下架、归档 | 撤回按期次条件写入一次内部原因、时间和操作者。下架使整个公开周期失效。归档在栏目文档同时关闭可见性、计划和新任务受理 | 撤回后回到上一可读期，原固定链接 `404`。恢复栏目为私有且暂停。再次上线开启新周期，只纳入新选择的首期和后续符合条件的任务 |
+| 撤回、下架、归档、删除草稿 | 撤回按期次条件写入一次内部原因、时间和操作者。下架使整个公开周期失效。归档在栏目文档同时关闭可见性、计划和新任务受理。删除草稿按 `_id + editRevision + 从未公开条件` 物理清理并释放 `slug` | 撤回后回到上一可读期，原固定链接 `404`。恢复栏目为私有且暂停。再次上线开启新周期，只纳入新选择的首期和后续符合条件的任务。对曾公开栏目调用删除返回 `409` |
 | 手动正式入队 | 唯一键 `(workflowId, manual/请求键)`，保存请求摘要、当时的版本、窗口及发行批次 | 双击或网络重发得到同一 ID，复用键但参数不同返回 `409` |
-| 完成正式任务 | 用 `runId + running + leaseToken + 有效期` 匹配，同一条更新设置结果、覆盖详情、版本、快照、用量及审计待补标记。`edition` 保存正文，`no_change` 只记已完成检查 | 条件失配的旧执行者丢弃本次结果。确认响应遗失时重读原记录 |
-| 发行更正稿 | 必须引用原期实际快照，先保存私有正式更正稿及 `payloadHash`。确认时匹配已阅内容、原公开批次和来源授权，写 `issuedAt` 并记录原期。已确认更正对原期建部分唯一索引 | 同一原期只确认一份直接更正。确认不再调用模型，旧期链接保持失效。批次关闭后才确认的样稿对外不可见 |
-| 补任务中心审计 | 按 `runId` 和递增的 `attemptSeq` 幂等写终态，成功后按相同序号清除待补标记 | 旧尝试的补写不能覆盖新尝试。日志短暂失败可重试。超出审计保留期的记录不再回填 |
+| 完成正式任务 | 用 `runId + running + leaseToken + 有效期` 匹配，同一条更新设置结果、覆盖详情（含 `partialReasons`）、实际完成时间（`lastCheckedAt`）、版本、快照、用量及审计待补标记。`edition` 保存正文，`no_change` 只记已完成检查 | 条件失配的旧执行者丢弃本次结果。确认响应遗失时重读原记录 |
+| 发行更正稿（完整运营能力） | 必须引用原期实际快照，先保存私有正式更正稿及 `payloadHash`。确认时匹配已阅内容、原公开批次和来源授权，写 `issuedAt` 并记录原期。已确认更正对原期建部分唯一索引 | 同一原期只确认一份直接更正。确认不再调用模型，旧期链接保持失效。批次关闭后才确认的样稿对外不可见 |
+| 补任务中心审计 | 以 `taskKey = workflow/<id>`、`_id = runId`、终态 `status` 写 `task_runs`（严禁写 `running`），条件校验 `summary.attemptSeq < 当前 attemptSeq`（或不存在），成功后按相同序号清除待补标记 | 捕获 `11000` 冲突视为旧补写 no-op，不能覆盖新尝试。重试原期写入本轮 `startedAt` 防止被 30 天 TTL 误清。超出审计保留期的记录不再回填 |
 
 回滚验证目标属于同一栏目的已保存版本链，复制定义并记录 `restoredFrom`，跨主版本仍需私下生成首期再切换。版本链、执行版本、读者实际可读期次分别展示。对抢占槽位、两个会话并发上线、撤回与上线交错、下架后旧任务迟到等情况使用 MongoDB 6.0 单机实例验证。
 
@@ -78,15 +126,15 @@
 
 **草稿生成。** 用当前模型连接将管理员输入、可用能力和可选示例转为 `{spec,scheduleSuggestion,issues}`。模型返回的节点、字段和参数再次走阶段 1 的编译器。给出中文范围摘要和逐项差异，标出哪些来自人工编辑。管理员可以只采纳“换关键词”，保留手调字段和计划。返回建议及原草稿摘要，另行保存。凭据缺失时可创建草稿、看静态示例。执行入口指明需要配置的连接。编译有独立单次上限，使用本栏目每日模型额度。
 
-**搜索与热榜。** 搜索节点调用 Tavily 和 DeepSeek 的底层客户端，记录每个查询及备选的结果。供应商出错、响应无效、成功空、被缓存命中可区分。必要时向现有客户端增添可选的中止信号或诊断方法，原 `search(query)` 调用方式继续通过现有测试。空数组只有在适配器能确认上游成功且确实零命中时才算正常空。记录因格式缺失过滤掉的上游条数。缓存键纳入供应商、连接器版本、查询及其约束，故障不得写成零命中缓存。若配置 `followUp`，零条允许的官网线索才触发一次定向补搜。来源禁用时，热榜节点返回带来源的原因。
+**搜索与热榜。** 搜索节点调用 `TavilySearchClient` 和 `DeepseekSearchClient` 的底层客户端，记录每个查询及备选的结果。供应商出错、响应无效、成功空、被缓存命中可区分。向现有客户端增添可选的第二个参数（`options?: { signal?: AbortSignal; maxResults?: number }`），内部使用 `AbortSignal.any` 合并任务总超时与单次超时，确保原 `search(query)` 单参调用方式继续通过现有测试。空数组只有在适配器能确认上游成功且确实零命中时才算正常空。记录因格式缺失过滤掉的上游条数。缓存键纳入供应商、连接器版本、查询及其约束，故障不得写成零命中缓存。若配置 `followUp`，零条允许的官网线索才触发一次定向补搜。来源禁用时，热榜节点返回带来源的原因。
 
-**历史与实时采样。** 新增 `HotItemRepository.getFirstSeenByTimeRange`，按 `source` 及 `createdAt` 的 `$gt/$lte` 范围过滤，按 `createdAt`、`_id` 倒序并传入每来源 `limit`。为该路径准备 `{source:1, createdAt:-1, _id:-1}` 索引。既有 `getDataByTimeRange` 继续按 `timestamp` 服务旧调用方。严格历史窗口只接受时间可核实的记录。实时榜单显式采用 `sampling=live`，记录 `observedThrough`，与历史头部重复的链接按归并规则只保留一条。
+**历史与实时采样。** 新增 `HotItemRepository.getFirstSeenByTimeRange`，按 `source` 及 `createdAt` 的 `$gt/$lte` 范围过滤，按 `createdAt`、`_id` 倒序并传入每来源 `limit`。`{source:1, createdAt:-1, _id:-1}` 索引**不在 `HotItemSchema` 无条件自动建索引**，而是仅在 `WORKFLOWS_ENABLED=true && ADMIN_MODE !== 'off'` 的工作流索引初始化阶段按需创建，避免未启用工作流的老部署在历史大表上被动建索引。既有 `getDataByTimeRange` 继续按 `timestamp` 服务旧调用方。严格历史窗口只接受时间可核实的记录。实时榜单显式采用 `sampling=live`，记录 `observedThrough`，与历史头部重复的链接按归并规则只保留一条。
 
-**官网识别。** `WORKFLOWS_OFFICIAL_SOURCES` 在启动配置中解析为 HTTPS 主机及路径前缀集合。官方原文节点使用受限的独立 HTTP 客户端，验证实际连接地址、每次跳转、响应类型及流式字节上限。解析来源声明的发布时间、公开标题、规范 URL 和短摘录，并校验最终规范链接仍属于该策略。相同页面内存在相互冲突的发布时间时产生“时间待核验”结果。未知域名仅作为搜索线索。
+**官网识别。** `WORKFLOWS_OFFICIAL_SOURCES` 在启动配置中解析为 HTTPS 主机及路径前缀集合。官方原文节点基于 Node.js 内置 `node:https` 实现独立受限 HTTP 客户端（零新增 `undici` 依赖），校验 IP 字面量、自定义 `lookup` DNS Pinning（含 `0.0.0.0/8`、`::/128`、组播/保留段及 NAT64 等完整屏蔽清单）、TLS SNI、最多 3 跳手动重定向、响应类型及 2 MiB 流式截断，并使用仓库已有 `iconv-lite` 解码页面后再以 `cheerio` 提取正文摘录、公开标题、规范 URL 和发布时间，确认最终规范链接仍属于该策略。相同页面内存在相互冲突的发布时间时产生“时间待核验”结果。未知域名仅作为搜索线索。
 
-**提取和计算。** 将外部材料作为带 `ref` 的数据输入，执行指令仅从发布定义读取。模型产生含 `primaryRef`、字段值及引用的中间行。服务端验证引用属于当前快照，按字段绑定回填链接及发布日期，执行排序、同产品归并和数量限制，再校验最终 JSON。模型适配器使用内部根对象容纳行，最终投影可以生成根数组。把修复次数、HTTP 重试与备选供应商都计入实际额度。
+**提取和计算。** 将外部材料作为带 `ref` 的数据输入，执行指令仅从发布定义读取。模型调用从 `RuntimeSettingsService` 捕获当次运行快照、复核 `OPENAI_API_BASE_URL` 同源约束并通过 `fetchOpenAi` 发送，且 **OpenAI SDK `maxRetries` 强制设为 `0`**，所有重试均经额度预留后由执行器控制。模型产生含 `primaryRef`、字段值及引用的中间行。服务端验证引用属于当前快照，按字段绑定回填链接及发布日期，执行排序、同产品归并和数量限制，再校验最终 JSON。模型适配器使用内部根对象容纳行，最终投影可以生成根数组。把修复次数、HTTP 重试与备选供应商都计入实际额度。
 
-**执行与回放。** 注入时钟、供应商、存储和外呼预算。先预留单次和栏目日额度，再按剩余时限发送。编译、实时试跑、历史回放、定时、手动和重试分别记账，按 UTC 日共享计数，后台显示本地重置时间。对同一调用序号幂等预留，避免 SDK 在计数器外自动重试。快照记录可用来源、覆盖缺口、采集策略摘要、时间窗和材料。保存后用有效租约提交指针。回放从同一材料重跑提取、投影并对照原始摘要、字段和出处。更换来源或窗口提示需要实时试跑，返回 `422 replay_incompatible`。已撤销授权的材料不能再送入模型。预览和回放均写私有结果。
+**执行与回放。** 注入时钟、供应商、存储和外呼预算。先在 `workflow_quota_usage` 分桶按 `${runId}:${attemptSeq}:${callSeq}` 幂等预留单次和栏目日额度，再按剩余时限发送。编译、实时试跑、历史回放、定时、手动和重试分别记账，按 UTC 日分桶共享计数，后台显示本地重置时间。快照记录可用来源、覆盖缺口（含 `partialReasons`）、采集策略摘要、时间窗和材料。保存后用有效租约提交指针。回放从同一材料重跑提取、投影并对照原始摘要、字段和出处。更换来源或窗口提示需要实时试跑，返回 `422 workflow_replay_incompatible`。已撤销授权的材料不能再送入模型。预览和回放均写 `workflow_previews` 私有结果。
 
 **覆盖判定。** 为每个必查逻辑输入记录“可用、成功零命中、不可用”，另记候选的未核实数量和原因。所有必查输入可用、四条核实而一条缺日期时，`publish_verified` 仅发四条并标为部分覆盖。`retain_previous` 保留上期。任一必查输入整体不可用，或有缺口且合格条目为零，两种策略均保留上期。仅在来源完整、确认零命中且 `onEmpty=publish` 时生成契约约定的空刊。完整查询的展示数量上限单独记载。将公开原因概括为来源或时间核验缺口，后台可追到具体输入。
 
@@ -94,9 +142,9 @@
 
 ## 阶段 4 接入任务中心和恢复流程
 
-在 `src/task-runs/task.registry.ts` 登记 `workflow-dispatch`，在 `AdminTasksService` 增加一次调度分派。建议默认一分钟扫描，持有系统任务锁的扫描器只负责预留时刻和投递任务，随后释放锁。由 Nest 生命周期管理的工作进程在启动、定期唤醒和入队后消费持久化任务。扫描、消费、过期租约回收和审计补写分别可在重启后恢复。
+在 `src/task-runs/task.registry.ts` 登记 `workflow-dispatch`，在 `AdminTasksService` 增加一次调度分派。建议默认一分钟扫描，持有系统任务锁的扫描器只负责预留时刻和投递任务，随后释放锁。由 Nest 生命周期管理的工作进程在启动、定期唤醒和入队后消费持久化任务：先接管过期 `running` 租约，再出队 `queued`/`retry_wait` 并显式捕获 `E11000`（跳过已有运行中任务的栏目继续处理其他栏目）；在 `BeforeApplicationShutdown` 停止拉取新任务并优雅收尾在途任务。扫描、消费、过期租约回收和审计补写分别可在重启后恢复。
 
-单个正式工作流的排队和有效租约以 `workflow_results` 为准。`TaskRunsService` 新增写终态审计的方法，使用 `workflow/<id>` 作为**审计键**，记录触发者、定时或手动、版本与结果统计。任务中心的历史类型和筛选器支持这类审计键，系统计划和分派 API 仍只接受注册的任务键。这样现有 `taskKey + running` 部分唯一索引继续保护扫描批次，`workflow_results` 的按工作流索引保护单次正式执行。列表读取要能解析旧任务记录。
+单个正式工作流的排队和有效租约以 `workflow_results` 为准。`TaskRunsService` 新增直接写终态审计的方法，使用 `workflow/<id>` 作为**审计键**（**严禁写 `running` 状态**），`trigger` 沿用现有 `cron | manual` 枚举，并在 `summary` 记录 `runKind`（`scheduled/manual/candidate/retry/correction`）、`workflowName`、`attemptSeq`、版本与结果统计。`src/admin/contracts.ts` 将 `AdminTaskRun.taskKey` 扩展为 `AdminTaskKey | \`workflow/${string}\``，`toAdminTaskRun()` 对工作流审计记录优先读取 `summary.workflowName` 作为 `taskLabel`；系统计划和分派 API 仍只接受注册的任务键。这样现有 `taskKey + running` 部分唯一索引继续保护扫描批次，`workflow_results` 的按工作流索引保护单次正式执行。列表读取要能解析旧任务记录。
 
 | 中断位置 | 恢复动作 | 必须断言 |
 | --- | --- | --- |
@@ -110,32 +158,41 @@
 
 ## 阶段 5 实现 API 和后台操作
 
-管理端读接口使用 `AdminModeGuard` 和 `AdminSessionGuard`。写接口按现有任务中心顺序应用模式、Origin、会话、CSRF 四项校验。`AdminErrorCode` 增加工作流错误命名空间，保留 `fieldErrors`、`currentRevision` 和 `Retry-After` 约定。跨工作流访问运行或快照时同时校验所属 `workflowId`。
+管理端读接口使用 `AdminModeGuard` 和 `AdminSessionGuard`。写接口按现有任务中心顺序应用模式、Origin、会话、CSRF 四项校验。`AdminErrorCode` 增加 `workflow_${string}` 错误命名空间，并在 `src/admin/admin-exception.filter.ts` 补齐 `410` / `422` 默认错误映射，保留 `fieldErrors`、`currentRevision` 和 `Retry-After` 约定。跨工作流访问运行或快照时同时校验所属 `workflowId`。
 
 | 页面 | 操作及反馈 |
 | --- | --- |
-| 栏目列表与能力目录 | “需要处理”优先显示延迟、部分覆盖、缺凭据、授权变更、日额度耗尽等原因，带处理入口。显示对外期次、最近尝试和下次时间。可按来源查看正在使用或准备切换的栏目 |
-| 新建与编辑 | 两个内置模板或从已保存版本复制。默认显示用途、给谁看、所选来源、语义化字段和示例卡片，支持展开节点、类型、路径和 JSON。展示前三个计划时刻、每个窗口和七天调用上限。并发保存冲突保留编辑 |
+| 栏目列表与能力目录 | “需要处理”分两级展示：**阻塞异常**（更新延迟/连续失败、必查来源失效或授权撤销、日额度耗尽、无可读期次）置顶带处理入口；**一般提醒**（快讯模板策略允许下的正常 `partial` 部分覆盖、额度接近上限）默认折叠，避免告警疲劳。每行显示对外期次、最近尝试和下次时间。完整运营阶段支持按来源反查受影响栏目 |
+| 新建与编辑 | 两个内置模板（完整运营阶段支持从已保存版本复制）。默认显示用途、给谁看、所选来源、语义化字段和示例卡片，支持展开节点、类型、路径和 JSON。通过 `POST /schedule-preview` 展示前三个计划时刻、每个窗口和七天调用上限（禁用分钟级高频）。并发保存冲突保留编辑 |
 | 试跑与回放 | 明示示例、实时、快照及可能用量，默认看读者卡片，接入方切到返回数据。仅 API 栏目默认看数据样例。点击字段看原文和摘录。改过草稿后给旧结果加版本提示 |
-| 上线与交付 | 分别提供“保存执行版本”“生成首期”“上线栏目”。上线前核对读者预览、公开范围、首期、计划开关及时间。已上线栏目可打开阅读页或复制版本化的 Schema、数据、状态地址及实际样例 |
-| 运行、版本与维护 | 运行详情并列显示原窗口、完成时间、节点原因和用量。提供原期重试、立即出刊、撤回一期、回滚定义、暂停、下架和归档，对应操作显示受影响的期次和链接。列明用途、维护说明、变更日期和管理账号 |
-| 读者目录、栏目、分享页 | 服务首页按条件链接 `/feeds`，目录卡片展示用途、更新承诺和实际期次。栏目页展示本期、来源、最近十期及分享本期入口。固定链接按原版本排版，沿用同一可见性判定 |
+| 上线与交付 | 分别提供“保存执行版本”“生成首期”“上线栏目”。上线前核对读者预览、公开范围、首期（`reader_and_api` 空刊首期须预览并二次确认；`retain_previous` 无历史给三项明确分支）、计划开关及时间。已上线栏目可打开阅读页或复制版本化的 Schema、数据、状态地址、实际样例及三项非保证说明 |
+| 运行、版本与维护 | 运行详情并列显示原窗口、实际完成时间、节点原因和用量。按情境组织原期重试、立即出刊、撤回一期、暂停、下架、归档和删除未上线草稿（完整运营阶段增加回滚定义与快照更正），对应操作显示受影响的期次和链接。列明用途、维护说明与最近变更时间（沿用单套共享凭据） |
+| 读者目录、栏目、分享页 | 服务首页按条件链接 `/feeds`，目录卡片展示用途、更新承诺和实际期次。栏目页展示本期（含时区、至多两枚主标签+附注、AI 整理标识）、来源、最近十期（空刊轻标“无新增”）及分享本期入口。固定链接按原版本排版，沿用同一可见性判定 |
 
-会话信息或能力查询向前端提供工作流功能是否可用。新功能关闭时，注册状态、任务中心列表、首页菜单和路由共同使用门控，避免概览读取一个尚未注册的任务。`workflows.config.ts` 读取启动配置和现有运行时模型设置，执行开始时固定模型名与允许的连接引用，发送请求时再次检查当前服务端目标策略。
+会话信息或能力查询向前端提供工作流功能是否可用。新功能关闭或 `ADMIN_MODE=off` 时，注册状态、任务中心列表、首页菜单和路由共同使用门控，避免概览读取一个尚未注册的任务。`workflows.config.ts` 读取启动配置和现有运行时模型设置，执行开始时固定模型名与允许的连接引用，发送请求时再次检查当前服务端目标策略。
+
+### 前端页面、Hooks 与 SSR 渲染实现
+
+1. **纯类型契约与接口封装（零新增前端依赖）**：在 `src/admin/contracts.ts` 扩展工作流纯类型（`WorkflowSummary`、`WorkflowSpecV1`、`WorkflowCapabilityItem`、`WorkflowPreviewResult` 等，`AdminSessionInfo` 增加可选 `workflowsEnabled?: true`、`AdminErrorCode` 增加 `workflow_${string}`、`AdminTaskRun.taskKey` 扩展支持 `workflow/${string}`）；`apps/admin-web/src/api/admin.ts` 复用现有带 Cookie + CSRF 头的请求封装新增工作流 API 调用。`apps/admin-web` 保持仅依赖 React 19、Ant Design 6、`dayjs`，不引入第三方流程图或路由库。
+2. **路由分包与菜单门控**：在 `apps/admin-web/src/routes.tsx` 参照 `XPostsPage` 使用 `React.lazy` 懒加载工作流页面，注册 `#/workflows`、`#/workflows/new`、`#/workflows/:id`、`#/workflows/:id/runs/:runId`；只有 `session.workflowsEnabled === true` 时才向 `MENU_ITEMS` 注入导航项并在登录回跳白名单（`canResumeAfterLogin`）放行工作流路径。
+3. **表单草稿与并发冲突流（`useWorkflowDraft`）**：参照 `useSettingsDraft.ts` 用 `useReducer` 维护草稿状态，在每次表单改动后记录本地 `isDirty` 并接入 `useLeaveGuard`；保存/编译/发布携带 `baseRevision`，收到 `409 revision_conflict` 时保留本地未提交表单并在弹窗展示 `currentRevision` 供合并或刷新。计划编辑复用 `TaskSchedulePicker`（增加可选 `allowedFrequencies` 属性禁用 `minutes` 频率，保持原任务中心默认行为不变），外包 IANA 时区选择器，并调用 `POST /api/admin/workflows/schedule-preview` 展示未来三档时刻、对应窗口与七天调用估算。
+4. **试跑轮询与溯源高亮（`useWorkflowRunPolling`）**：参照 `useAccountSync.ts` 在提交试跑或“立即出刊”时生成 `crypto.randomUUID()` 作为 `Idempotency-Key`；试跑收到 `202` 后轮询 `GET /previews/{previewId}`，正式运行收到 `202` 后轮询 `GET /runs/{runId}`；组件卸载或切换草稿时通过 `AbortController` 终止轮询。预览区渲染 `WorkflowReaderPreview`（纯文本与已核验外链），点击条目字段时按 `provenance[jsonPointer]` 高亮右侧证据抽屉的原始摘录。
+5. **高危动作二次确认组件（`WorkflowActionModals`）**：暂停自动更新时先检查是否存在进行中任务并给出提示；下架栏目弹窗强制列明“所有公开页、固定链接及旧版冻结地址将立即 404，再次上线不自动恢复历史”；撤回与更正操作记录必填内部原因与 `payloadHash`；未上线草稿删除弹窗提示释放 `slug`。
+6. **公开阅读页与 CORS 暴露头**：`FeedReaderController` 参照 `XPostsController` 模式使用 `@Render('feeds-directory' | 'feeds-detail' | 'feeds-error')`，并与 `FeedsController` 一同挂接前置 `FeedNoStoreInterceptor`（同时覆盖异常分支的 `404`/`503`），保障全路径 `Cache-Control: no-store`；模板严格使用 Handlebars 默认双花括号 HTML 转义插值、禁止三花括号非转义输出，外链渲染前断言 `http:`/`https:` 协议；通过 `feed-presentation.ts` 按栏目 `timezone`（`Intl.DateTimeFormat`）与 10 分钟宽限期规则计算展示文案（至多两枚主标签 + 附注）与 `<meta property="og:*">` 分享头；`AppService.getHomeData()` 通过可选注入与 30 秒缓存 + 500ms 超时降级按条件注入首页“简报栏目”入口；`src/admin/admin-http.ts` 的 `installPathScopedCors` 为 `/api/feeds/` 正常响应下发 `Access-Control-Expose-Headers`。
 
 **管理端联调顺序。** 以下请求共用已登录的测试会话和 CSRF 头。每次保存采用上一步返回的版本值。
 
 | 操作 | 请求的关键字段 | 应观察到的变化 |
 | --- | --- | --- |
-| 新建、生成草稿 | `POST /api/admin/workflows` 传 `slug,name`，按需带 `templateId` 或 `copyFromReleaseId`。对该 ID 的 `/compile` 传 `instruction,baseRevision` 和可选输出样例 | 新栏目私有、暂停，固定示例可立即打开。编译返回字段和计划建议，由管理员选择应用 |
-| 保存、试跑 | `PATCH /{id}/draft` 传 `spec,baseRevision`。`POST /{id}/previews` 传 `draftHash,inputMode`，附唯一请求键 | 保存返回新修订和草稿摘要。试跑返回 `202`，通过 `GET /{id}/runs/{runId}` 查询私有样例 |
+| 新建、预览计划（可选编译） | `POST /api/admin/workflows` 传 `slug,name`，按需带 `templateId`（完整运营支持 `copyFromReleaseId`）。`POST /schedule-preview` 传 `plan,timezone,window`。完整运营阶段可对 `/{id}/compile` 传 `instruction,baseRevision` | 新栏目私有、暂停，固定示例可立即打开；计划预览返回未来三档时刻与窗口；未上线草稿可用 `DELETE /{id}?baseRevision=` 物理删除释放 `slug` |
+| 保存、试跑 | `PATCH /{id}/draft` 传 `spec,baseRevision`。`POST /{id}/previews` 传 `draftHash,inputMode`，附唯一请求键 | 保存返回新修订和草稿摘要。试跑返回 `202` 与 `previewId`，通过 `GET /{id}/previews/{previewId}` 查询私有样例 |
 | 保存执行版本、生成首期 | `POST /{id}/publish` 传 `baseRevision,draftHash,contractMajor`。`POST /{id}/runs` 附唯一请求键，待切换版本显式传 `releaseId` | 获取 `releaseId,releaseNo,activation,editRevision`。正式运行返回 `202`，成功后有可选的 `issueId`。本步完成后首期仍可私下审阅 |
 | 上线、调整计划 | `PATCH /{id}/visibility` 传 `baseRevision,visible=true,releaseId,issueId,deliveryMode`，可同时确认 `schedule`。只改计划用 `PATCH /{id}/schedule` | 首期和受众一起生效，其他私有历史保持私有。展示未来三个时间与交付地址。新主版本通过此操作才替换旧版 |
-| 漏刊、错稿、停办 | 失败期调用 `POST /{id}/runs/{runId}/retry` 传 `expectedAttempt` 和请求键。`.../withdraw` 传原因及请求键。更正通过 `POST /{id}/runs` 传 `correctsIssueId,snapshotId`，对新运行以 `.../confirm-correction` 确认 `payloadHash`。归档及恢复调用 `PATCH /{id}/lifecycle` | 重试沿用原期。撤回可审计，原固定链接失效。更正稿经确认才发行，重放确认不会生成第二份内容。恢复归档后重新选择首期和计划 |
+| 漏刊、错稿、停办 | 失败期调用 `POST /{id}/runs/{runId}/retry` 传 `expectedAttempt` 和请求键。`.../withdraw` 传原因及请求键。完整运营阶段更正通过 `POST /{id}/runs` 传 `correctsIssueId,snapshotId`，对新运行以 `.../confirm-correction` 确认 `payloadHash`。归档及恢复调用 `PATCH /{id}/lifecycle` | 重试沿用原期。撤回可审计，原固定链接失效。更正稿经确认才发行，重放确认不会生成第二份内容。恢复归档后重新选择首期和计划 |
 
 表中以 `/{id}` 开头的路径均相对于 `/api/admin/workflows`。示例工作日计划为 `{"frequency":"weekly","daysOfWeek":[1,2,3,4,5],"time":"08:30"}`，时区单独提交 `Asia/Shanghai`。管理端错误可区分无效定义及字段路径（`422`）、草稿冲突或幂等键冲突（`409`）、已过期快照（`410`）和存储不可用（`503`）。异步任务的采集或模型错误体现在运行记录上。
 
-**公开查询验收。** `/schema` 公开该主版输出契约。`/latest` 按有效发行批次取最近可读期，精确比较 JSON 正文，包括裸数组、嵌套对象及合法空刊。`/status` 对同一期返回内容、覆盖、更新三项状态及窗口，故障细节留在后台。`latest` 的 `X-Feed-Issue` 与 `status.issueId` 可配对，跨域浏览器能读取此标识以及 `X-Feed-As-Of`、`X-Feed-Release`、`X-Feed-Coverage` 和实时采样时的 `X-Feed-Observed-Through`。在公开 feed 路径设 `Access-Control-Expose-Headers`。测试真实浏览器的跨域 `fetch`、换刊重取和管理端同源策略。
+**公开查询验收。** `/schema` 公开该主版输出契约。`/latest` 按有效发行批次取最近可读期，精确比较 JSON 正文，包括裸数组、嵌套对象及合法空刊。`/status` 对同一期返回内容、覆盖（含 `partialReasons`）、更新三项状态、窗口及 `lastCheckedFor`/`lastCheckedAt`，故障细节留在后台。`latest` 的 `X-Feed-Issue` 与 `status.issueId` 可配对，跨域浏览器能读取此标识以及 `X-Feed-As-Of`、`X-Feed-Release`、`X-Feed-Coverage` 和实时采样时的 `X-Feed-Observed-Through`。在公开 feed 路径设 `Access-Control-Expose-Headers`，并校验 `200`/`204`/`404`/`503` 响应均携带 `Cache-Control: no-store`。测试真实浏览器的跨域 `fetch`、换刊重取、非法 `slug`/`major`/`issueId` 前置 404 和管理端同源策略。
 
 ## 可选阶段：指标型输出（待决策）
 
@@ -202,22 +259,22 @@
 
 ## 从读者和管理员两端验收
 
-测试时固定时钟、使用独立数据库和来源替身。每一行同时观察后台反馈和对外交付。
+测试时固定时钟、使用独立数据库和来源替身。每一行同时观察后台反馈、接口字段与**读者页面渲染结果**（包含状态文案、至多两枚主标签规则、时区标注与 CTA 链接），并按分档区分首批试点门槛与完整运营能力。
 
-| 任务 | 操作与通过条件 |
-| --- | --- |
-| 从零开一个栏目 | 移除搜索凭据。从模板建私有草稿、查看中文字段和“示例数据”的卡片，外呼计数为零。补齐连接后实时试跑，改字段、再编译，仅采纳一项建议，人工设置保留，旧试跑标为上一版。所有预览永久不能充当上线首期 |
-| 选择首期，隔离内部历史 | 私下生成 A、B，再预留任务 C，只选 B 上线。C 在上线后才完成。目录、栏目最近十期、固定链接和数据接口均只可读 B。选择另一栏目的期次、试跑 ID、已撤回期或与版本不符的期次时，原公开状态保持有效 |
-| 阅读、查证和接入 | 从首页进入栏目，点开一条的原文并分享本期。出下一期后固定链接仍指向原期。过期调试快照不影响已发原文链接。将相同材料改为纯计数、选“仅 API”，目录与阅读链接均不可见，版本化 API 可读且正文符合契约 |
-| 区分“没发生”和“没查清” | 必查输入可用，四条有依据、一条缺日期。快讯模板得到四条与 `partial`，严格策略保留上期。有覆盖缺口且零条合格，或一个必查输入整体失效，即使另一个有条目也保留上期。只有完成检索且确实零命中才可返回 `200 {"updates":[]}` 与 `empty,complete` |
-| 核完无新增后沿用上期 | 配置 `onEmpty=retain_previous`。本档各来源正常且零命中。正文及 `issueId` 仍是前一期，`status` 指明本档 `lastCheckedFor`、`checkOutcome=no_change`、`updateState=current`。之后一档使查询失败，应能读到延迟及上次实际检查时间 |
-| 兑现时间承诺 | 上海工作日 08:30。12 月 7 日周一的固定 24 小时窗口从 12 月 6 日周日 08:30 开始。从上一档起的窗口从 12 月 4 日周五 08:30 开始。12 月 5 日周六看到周五期仍是 `current`。12 月 2 日周三 08:35 运行中为 `updating`，08:41 仍无新一期为 `delayed`，终态失败立即标延迟。此时阅读页和 `latest` 的期次都仍指向周二 |
-| 处理一期错稿 | 读者能打开两期时撤回最新一期，固定链接立即 `404`，栏目回到前一期。继续撤回最后一期，公开页显示“暂无可读期次”，`latest` 返回 `204`、`status.contentState=none`。首次公开前、下架后，旧版和新版的所有数据及期次地址均为 `404`。数据库中断返回 `503` |
-| 用原材料正式更正 | 撤回周一期，用它的快照和已修正规则生成更正稿。确认前仅后台可见。对照原文确认后，公开的字段与预览逐字相同，确认的模型调用为零。新链接显示原窗口与更正时间，周二的正常期仍为最新。跨期快照、已失效授权或已换主版时不能确认发行 |
-| 带着接入方升级 | 保持 JSON 类型不变，将金额单位从元改成万元，须切主版。生成私有 v2 正式首期期间 v1 按原计划更新，v2 的数据、契约和状态均为 `404`。选择 v2 首期切换后 v1 返回冻结提示和已公开的迁移地址。旧队列迟到结果不会进 v1 公开历史 |
-| 接手维护和停办 | 从待处理列表定位来源故障，两个会话同时重试原期，只新增一次尝试，版本和窗口一致。立即出刊使用新的截止时间。暂停计划后保留已发内容并显示 `paused`。归档后目录和链接不可见，恢复后私有、暂停。再次选一期上线，前一公开周期的其他历史和冻结地址不会自行恢复 |
-| 管住成本和来源扩展 | 给一个栏目设较低的模型日限额。编译、回放、实时试跑或两个实例执行的合计外呼不超限，后台显示耗尽项及本地重置时间，模板示例仍可用。批准一个新官网后，旧版本沿用原有来源范围。撤销已用官网后，后台能反查受影响栏目并定位该依赖 |
-| 复制交接 | 从公告栏目已保存版本复制，选择可用来源和新的 `slug`。新栏目私有、暂停，有自己的用途、维护说明及用量。原栏目已发结果、运行记录、额度用量和公开地址各自独立 |
+| 分档 | 任务 | 操作与通过条件 |
+| --- | --- | --- |
+| 首批试点必验 | 从零开一个栏目 | 移除搜索凭据。从模板用中文表单建私有草稿、查看中文字段和“示例数据”的卡片，外呼计数为零；可删除未上线草稿并释放 `slug`。补齐连接后实时试跑（走 `/previews/{previewId}`），修改草稿后旧试跑标为“对应上一版草稿”。所有预览永久不能充当上线首期 |
+| 首批试点必验 | 选择首期，隔离内部历史 | 私下生成 A、B，再预留任务 C，只选 B 上线。C 在上线后才完成。目录、栏目最近十期、固定链接和数据接口均只可读 B。`reader_and_api` 选空刊作首期需先预览并二次确认；`retain_previous` 无历史提供明确三项分支。选择另一栏目的期次、试跑 ID、已撤回期或与版本不符的期次时，原公开状态保持有效 |
+| 首批试点必验 | 阅读、查证、分享与页面级文案 | 从首页进入 `/feeds` 与 `/feeds/{slug}`：页面显式标出栏目时区、“AI 整理，请以原文为准”与每条“查看原文”链接，输出正确的 `<meta property="og:*">` 标题与摘要，适配移动端宽度。分享 `?issue=` 后出下一期，固定链接仍指向原期。过期快照不影响已发原文链接。改为纯计数并选 `api_only` 时，目录与阅读页返回 `404`，版本化 API 正常可读且符合契约 |
+| 首批试点必验 | 区分“没发生”和“没查清” | 必查输入可用，四条有依据、一条缺日期。快讯模板得到四条、`coverage=partial` 与 `partialReasons=["missing_published_at"]`，**页面展示本期期次 + 部分覆盖附注（不占更新标签）**；严格策略保留上期。有覆盖缺口且零条合格，或一个必查输入整体失效，即使另一个有条目也保留上期。仅在完成检索且确实零命中时返回 `200 {"updates":[]}` 与 `empty,complete`，**页面展示“本期在所选来源中没有找到符合条件的更新”与“查看上一期”链接，且历史列表项轻标“无新增”** |
+| 首批试点必验 | 核完无新增后沿用上期 | 配置 `onEmpty=retain_previous`。本档各来源正常且零命中。正文及 `issueId` 仍是前一期，`status` 返回本档 `lastCheckedFor`、实际完成时间 `lastCheckedAt`、`checkOutcome=no_change`、`updateState=current`，**页面展示“XX 档已检查（完成时间），无新增 · 当前展示上一期（含时区）”**。之后一档失败时页面切换为延迟提示 |
+| 首批试点必验 | 兑现时间承诺与两标签优先级 | 上海工作日 08:30。12 月 7 日周一固定 24 小时窗口从 12 月 6 日 08:30 起；上一档窗口从 12 月 4 日 08:30 起。周六看到周五期仍为 `current`。周三 08:35 运行中为 `updating`（**页面显示“本期更新中，预计 10 分钟内完成”**），08:41 仍未交付或终态失败立即为 `delayed`（**页面显示“本期更新延迟 · 当前展示周二期”**，且可与上期部分覆盖附注共存、主标签总数 ≤ 2） |
+| 首批试点必验 | 处理一期错稿与停办动作 | 撤回最新一期后固定链接立即 `404`（带 `Cache-Control: no-store` 且展示通用“该期内容已不可读”页与返回 `/feeds` 入口），栏目回到前一期。继续撤回最后一期，页面展示“暂无可读期次”，`latest` 返回 `204`、`status.contentState=none`。暂停计划保留已发内容并显示“自动更新已暂停”（在途任务触发二次提示）。下架后所有阅读与数据地址均 `404`，再上线不自动恢复历史。数据库中断返回 `503` |
+| 首批试点必验 | 接手维护、成本与权限边界 | 从“需要处理”列表确认阻塞异常置顶、正常 `partial` 归入可折叠提醒；两个会话同时重试原期只新增一次尝试；重复点击立即出刊按幂等键去重。编译/试跑/正式执行共用 `workflow_quota_usage` 分桶日限额不超限，显示耗尽项及本地重置时间。归档后不可见，恢复后私有暂停 |
+| 完整运营能力 | 自然语言编译与快照回放 | 用自然语言编译并仅采纳一项字段建议，保留人工设置与计划；用同一快照改提示词回放，验证搜索与官网抓取计数为零，后台并列展示字段差异与出处；过期快照返回 `410`，换来源回放返回 `422` |
+| 完整运营能力 | 用原材料正式更正 | 撤回周一期，用其快照和修订规则生成私有更正稿，确认前仅后台可见。按 `payloadHash` 确认后公开正文逐字一致且确认阶段模型调用为零。新链接显示原窗口与更正时间，周二正常期仍为最新。跨期快照、已撤销授权或已换主版时禁止确认 |
+| 完整运营能力 | 带着接入方升级（跨主版） | 保持 JSON 类型不变，将金额单位从元改成万元，须切主版。生成私有 v2 首期期间 v1 按原计划更新，v2 地址均为 `404`。选择 v2 首期切换后 v1 返回 `frozen`、迁移地址与页面“此版本已停止更新，前往新版”提示。旧队列迟到结果不会进入 v1 公开历史 |
+| 完整运营能力 | 来源反查与复制交接 | 批准新官网后旧版本沿用原范围；撤销已用官网后后台反查受影响栏目。从已保存版本复制新栏目，新栏目私有暂停且历史、可见性与日额度与原栏目完全独立 |
 
 功能实现后的本地检查使用独立测试实例。夹具将 `ai-tool-updates` 的一份正式成功期选为公开 `v1` 首期。依次检查契约、正文与期次头、公开状态和读者页。
 
@@ -254,6 +311,6 @@ npm pack --dry-run
 1. **部署兼容代码。** 所有实例先升级并保持 `WORKFLOWS_ENABLED=false`。在隔离环境启用功能，准备索引，检查没有重复键、错误的 TTL 或不兼容算子。向 `WORKFLOWS_OFFICIAL_SOURCES` 登记一组明确的公开公告来源，确认模型和搜索连接可用。
 2. **私有试点。** 建立公告和热榜两个私有栏目。用有命中、完整零命中、部分覆盖、必查来源失败四种样本及一次回放核对内容、引用、结构、用量。生成私有正式样刊，核对任务中心和将来对外可见的内容。提供给初用者的测试任务和观察表见[产品与体验评审](./brief-workflow-product#试点如何检验这些判断)。
 3. **小范围公开。** 确认所有读取实例支持该版本。管理员选取已验收的正式首期、阅读模式和计划后上线。让首次读者从首页找期次、识别延迟、打开原文。让接入方从不同来源的网页验证期次头和状态接口。记录首次上线耗时、按时出刊比例及抽查原文支持摘要的结果，连同待处理队列和实际用量判断是否扩大试点。
-4. **按影响范围处置。** 一期错稿先撤回该期，再回放修正、出更正期。后续生成有系统性偏差时回滚执行定义。来源异常可暂停计划或恢复后补原期。需要关闭所有公开入口时下架栏目。模块级故障可关闭功能开关并滚动重启，保留 Mongo 数据。重新开启后已受理队列按原窗口、版本和原发行批次恢复，核对积压与是否仍有公开资格。
+4. **按影响范围处置。** 一期错稿在首批试点先撤回该期并通过下一期说明收口（完整运营能力上线后再启用快照回放修正与更正期）。后续生成有系统性偏差时修订草稿并发布新执行版本（或回滚执行定义）。来源异常可暂停计划或恢复后补原期。需要关闭所有公开入口时下架栏目。模块级故障可关闭功能开关并滚动重启，保留 Mongo 数据。重新开启后已受理队列按原窗口、版本和原发行批次恢复，核对积压与是否仍有公开资格。
 
 两条自定义栏目通过试点后，可将通用新闻简报的一个板块复制为私有模板，用相同输入对照引用、条数和耗时。每日简报的产业链、A 股映射及股票排行有专门的消费方，迁移前另做领域输出与历史查询的兼容验收。
