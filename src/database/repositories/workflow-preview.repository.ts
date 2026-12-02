@@ -116,6 +116,25 @@ export class WorkflowPreviewRepository {
       .exec();
   }
 
+  findLatestByWorkflow(workflowId: string): Promise<WorkflowPreview | null> {
+    return this.model
+      .findOne({ workflowId })
+      .sort({ createdAt: -1, _id: -1 })
+      .lean<WorkflowPreview>()
+      .exec();
+  }
+
+  findLatestSuccessBySnapshot(
+    workflowId: string,
+    snapshotId: string,
+  ): Promise<WorkflowPreview | null> {
+    return this.model
+      .findOne({ workflowId, state: 'success', snapshotId })
+      .sort({ createdAt: -1, _id: -1 })
+      .lean<WorkflowPreview>()
+      .exec();
+  }
+
   claimNextQueued(): Promise<WorkflowPreview | null> {
     return this.model
       .findOneAndUpdate(

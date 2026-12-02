@@ -561,11 +561,38 @@ export interface AdminWorkflowVersionItem {
   createdAt: string;
 }
 
+export interface AdminWorkflowEvidenceBrief {
+  ref: string;
+  source: string;
+  sourceName: string | null;
+  canonicalUrl: string;
+  title: string;
+  excerpt: string | null;
+  publishedAt: string | null;
+  observedAt: string;
+}
+
+export interface AdminWorkflowDiagnosticItem {
+  nodeId: string;
+  kind: string;
+  status: 'ok' | 'empty' | 'partial' | 'failed' | 'disabled';
+  candidateCount?: number;
+  truncatedCount?: number;
+  checkedCount?: number;
+  detail?: string;
+}
+
+export interface AdminWorkflowHotSourceOption {
+  name: string;
+  title: string;
+}
+
 export interface AdminWorkflowDetail extends AdminWorkflowSummary {
   draftSpec: WorkflowSpecV1;
   dailyUsage: AdminWorkflowDailyUsage;
   versions: AdminWorkflowVersionItem[];
   hasRunningTask: boolean;
+  latestPreview: AdminWorkflowPreviewItem | null;
   publicEndpoints: {
     readerUrl: string | null;
     schemaUrl: string | null;
@@ -617,6 +644,9 @@ export interface AdminWorkflowRunDetail extends AdminWorkflowRunItem {
   payload: unknown;
   provenance: Record<string, string[]> | null;
   readerPreview: WorkflowReaderViewModel | null;
+  evidenceMap: Record<string, AdminWorkflowEvidenceBrief> | null;
+  diagnostics: AdminWorkflowDiagnosticItem[];
+  snapshotExpiresAt: string | null;
 }
 
 export interface AdminWorkflowPreviewItem {
@@ -628,9 +658,12 @@ export interface AdminWorkflowPreviewItem {
   state: 'queued' | 'running' | 'success' | 'failed';
   payload: unknown;
   provenance: Record<string, string[]> | null;
-  diff: unknown;
+  diff: Array<{ path: string; before: unknown; after: unknown }> | null;
   snapshotId: string | null;
+  snapshotExpiresAt: string | null;
   readerPreview: WorkflowReaderViewModel | null;
+  evidenceMap: Record<string, AdminWorkflowEvidenceBrief> | null;
+  diagnostics: AdminWorkflowDiagnosticItem[];
   usage: AdminWorkflowRunItem['usage'];
   errorCode: string | null;
   errorMessage: string | null;
@@ -643,6 +676,7 @@ export interface AdminWorkflowCapabilitiesResponse {
   templates: WorkflowTemplateDefinition[];
   officialPolicies: Array<{ policy: string; prefixes: string[] }>;
   hotSources: string[];
+  hotSourceCatalog: AdminWorkflowHotSourceOption[];
   providers: {
     openaiConfigured: boolean;
     tavilyConfigured: boolean;

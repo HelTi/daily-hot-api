@@ -118,6 +118,74 @@ export function formatClockInTimezone(
   }
 }
 
+export function formatCardPublishedAt(
+  raw: string | undefined,
+  timezone: string,
+): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const ms = Date.parse(trimmed);
+    if (!Number.isNaN(ms)) {
+      return formatTimeInTimezone(new Date(ms), timezone);
+    }
+  }
+  return trimmed;
+}
+
+const WEEKDAY_NAMES: Record<number, string> = {
+  0: '日',
+  1: '一',
+  2: '二',
+  3: '三',
+  4: '四',
+  5: '五',
+  6: '六',
+  7: '日',
+};
+
+export function formatScheduleSummary(
+  plan: Record<string, unknown> | null | undefined,
+  scheduleEnabled: boolean,
+): string {
+  if (!scheduleEnabled || !plan || typeof plan !== 'object') {
+    return '按需更新';
+  }
+  const freq = plan.frequency;
+  const time = typeof plan.time === 'string' ? plan.time : '09:00';
+  if (freq === 'hourly') {
+    const interval =
+      typeof plan.interval === 'number' && plan.interval > 1
+        ? plan.interval
+        : 1;
+    return interval === 1 ? '每小时更新' : `每 ${interval} 小时更新`;
+  }
+  if (freq === 'daily') {
+    return `每日 ${time} 更新`;
+  }
+  if (freq === 'weekly') {
+    const days = Array.isArray(plan.daysOfWeek)
+      ? (plan.daysOfWeek as number[])
+      : [];
+    const sorted = [...new Set(days.map((d) => (d === 7 ? 0 : d)))].sort(
+      (a, b) => a - b,
+    );
+    if (sorted.join(',') === '1,2,3,4,5') {
+      return `工作日 ${time} 更新`;
+    }
+    if (sorted.length > 0) {
+      return `每周${sorted.map((d) => WEEKDAY_NAMES[d] ?? String(d)).join('、')} ${time} 更新`;
+    }
+    return `每周 ${time} 更新`;
+  }
+  if (freq === 'monthly') {
+    const dom = typeof plan.dayOfMonth === 'number' ? plan.dayOfMonth : 1;
+    return `每月 ${dom} 日 ${time} 更新`;
+  }
+  return '定时自动更新';
+}
+
 /**
  * 计算 `/api/feeds/:slug/v:major/status` 的三轴状态：
  * - `contentState`: items | empty | none

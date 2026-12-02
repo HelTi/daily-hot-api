@@ -406,12 +406,20 @@ export class WorkflowRunnerService
     const now = nowFn();
     try {
       if (preview.inputMode === 'replay' && preview.sourceSnapshotId) {
+        const previousPreview = await this.previews.findLatestSuccessBySnapshot(
+          workflow._id,
+          preview.sourceSnapshotId,
+        );
         const replayRes = await this.executor.replayFromSnapshot({
           workflowId: workflow._id,
           runId: preview._id,
           attemptSeq: 1,
           draftSpec: workflow.draftSpec,
           snapshotId: preview.sourceSnapshotId,
+          previousPayload:
+            previousPreview && previousPreview.payload !== null
+              ? previousPreview.payload
+              : undefined,
           dailyLimits: workflow.dailyLimits,
           signal: this.shutdownController.signal,
           now: nowFn,

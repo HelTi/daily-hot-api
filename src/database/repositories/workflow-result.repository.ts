@@ -296,6 +296,127 @@ export class WorkflowResultRepository {
   }
 
   /**
+   * 从已验证成功的同契约草稿试跑直接晋升生成正式期次记录（零重复搜索与模型开销）。
+   * 同样走 `(workflowId, occurrenceKey)` 唯一索引保证幂等。
+   */
+  async createPromotedIdempotent(input: {
+    runId: string;
+    workflowId: string;
+    releaseId: string;
+    contractMajor: number;
+    occurrenceKey: string;
+    requestHash: string;
+    runKind: WorkflowRunKind;
+    actor: string;
+    cycleId: string | null;
+    batchId: string | null;
+    windowStart: Date;
+    asOf: Date;
+    now: Date;
+    coverage: WorkflowCoverageStatus;
+    partialReasons: WorkflowPartialReason[];
+    validItemCount: number;
+    payload: unknown;
+    payloadHash: string;
+    provenance: Record<string, string[]> | null;
+    snapshotId: string | null;
+  }): Promise<EnqueueWorkflowRunResult> {
+    const isPublicBatch = input.cycleId !== null && input.batchId !== null;
+    try {
+      const created = await this.model.create({
+        _id: input.runId,
+        workflowId: input.workflowId,
+        releaseId: input.releaseId,
+        contractMajor: input.contractMajor,
+        occurrenceKey: input.occurrenceKey,
+        requestHash: input.requestHash,
+        trigger: 'manual',
+        runKind: input.runKind,
+        actor: input.actor,
+        cycleId: input.cycleId,
+        batchId: input.batchId,
+        windowStart: input.windowStart,
+        asOf: input.asOf,
+        observedThrough: null,
+        issuedAt: isPublicBatch ? input.now : null,
+        lastCheckedAt: input.now,
+        state: 'success',
+        outcome: 'edition',
+        availableAt: input.now,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        attemptSeq: 1,
+        deadlineAt: null,
+        startedAt: input.now,
+        finishedAt: input.now,
+        coverage: input.coverage,
+        partialReasons: input.partialReasons,
+        checkedSourceNames: [],
+        validItemCount: input.validItemCount,
+        payload: input.payload,
+        payloadHash: input.payloadHash,
+        provenance: input.provenance,
+        snapshotId: input.snapshotId,
+        usage: {
+          searchCalls: 0,
+          articleReads: 0,
+          modelCalls: 0,
+          durationMs: 0,
+        },
+        errorCode: null,
+        errorMessage: null,
+        attempts: [
+          {
+            attemptSeq: 1,
+            startedAt: input.now,
+            finishedAt: input.now,
+            state: 'success',
+            errorCode: null,
+            errorMessage: null,
+            usage: {
+              searchCalls: 0,
+              articleReads: 0,
+              modelCalls: 0,
+              durationMs: 0,
+            },
+          },
+        ],
+        withdrawnAt: null,
+        withdrawReason: null,
+        withdrawnBy: null,
+        correctsIssueId: null,
+        correctionConfirmedAt: null,
+        correctionConfirmedBy: null,
+        lastRetryKey: null,
+        auditPendingAttemptSeq: 1,
+      });
+      return {
+        ok: true,
+        created: true,
+        result: created.toObject<WorkflowResult>(),
+      };
+    } catch (error) {
+      if (!isMongoDuplicate(error)) throw error;
+      const existing = await this.model
+        .findOne({
+          workflowId: input.workflowId,
+          occurrenceKey: input.occurrenceKey,
+        })
+        .lean<WorkflowResult>()
+        .exec();
+      if (!existing) throw error;
+      if (existing.requestHash && input.requestHash !== existing.requestHash) {
+        return {
+          ok: false,
+          reason: 'idempotency_conflict',
+          existingRunId: existing._id,
+        };
+      }
+      return { ok: true, created: false, result: existing };
+    }
+  }
+
+  /**
    * 阶段 1 抢占：优先原位接管已过期的 running 租约（不触发 partial unique 冲突）。
    */
   reclaimExpiredLease(

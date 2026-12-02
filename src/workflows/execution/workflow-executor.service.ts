@@ -307,6 +307,96 @@ export class WorkflowExecutorService {
     let usedModel: string | undefined;
     let modelCallSeq = 0;
 
+    // 0. 若携带 resumeSnapshotId（例如已撤回期次的快照更正稿），直接校验并复用原快照证据与诊断，跳过实时采集
+    if (input.resumeSnapshotId) {
+      const rawSnapshot = await this.evidenceRepo.findRawByWorkflowAndId(
+        input.workflowId,
+        input.resumeSnapshotId,
+      );
+      if (!rawSnapshot) {
+        return this.failedResult({
+          errorCode: 'workflow_snapshot_not_found',
+          errorMessage: '原期证据快照不存在或不属于当前栏目',
+          budget,
+          startMs,
+          nowFn,
+        });
+      }
+      if (rawSnapshot.expiresAt <= nowFn()) {
+        return this.failedResult({
+          errorCode: 'workflow_snapshot_expired',
+          errorMessage: '原期证据快照已超过保留期，无法基于原快照恢复执行',
+          budget,
+          startMs,
+          nowFn,
+        });
+      }
+      if (rawSnapshot.acquisitionHash !== compiled.hashes.acquisitionHash) {
+        return this.failedResult({
+          errorCode: 'workflow_replay_incompatible',
+          errorMessage:
+            '当前版本采集定义与原期证据快照不兼容，无法跳过采集执行',
+          budget,
+          startMs,
+          nowFn,
+        });
+      }
+
+      for (const node of compiled.spec.nodes) {
+        if (node.kind === 'official.read') {
+          const policy =
+            typeof node.params.sourcePolicy === 'string'
+              ? node.params.sourcePolicy
+              : '';
+          const effectivePrefixes = this.resolveEffectiveOfficialPrefixes(
+            policy,
+            input.pinnedOfficialPrefixes,
+          );
+          const snapPrefixes = rawSnapshot.sourcePolicySnapshot?.[policy] ?? [];
+          const hasValidIntersection =
+            effectivePrefixes.length > 0 &&
+            (snapPrefixes.length === 0 ||
+              snapPrefixes.some((p) =>
+                isUrlAllowedByPrefixes(p, effectivePrefixes),
+              ));
+          if (!hasValidIntersection) {
+            return this.failedResult({
+              errorCode: 'workflow_source_policy_revoked',
+              errorMessage: `官方来源策略 "${policy}" 授权已撤销，无法基于该快照执行`,
+              budget,
+              startMs,
+              nowFn,
+            });
+          }
+        }
+      }
+
+      return this.runDownstreamPipeline({
+        compiled,
+        selectedEvidence: rawSnapshot.items,
+        partialReasons: rawSnapshot.partialReasons,
+        checkedSourceNames: [],
+        diagnostics: rawSnapshot.sourceDiagnostics,
+        budget,
+        snapshotId: rawSnapshot._id,
+        observedThrough: null,
+        startMs,
+        nowFn,
+        signal: input.signal,
+        modelSnapshot: input.modelSnapshot,
+        getNextModelCallSeq: () => {
+          modelCallSeq += 1;
+          return modelCallSeq;
+        },
+        onUsage: (p, c, m) => {
+          if (p) promptTokens += p;
+          if (c) completionTokens += c;
+          if (m) usedModel = m;
+        },
+        getUsageExtras: () => ({ promptTokens, completionTokens, usedModel }),
+      });
+    }
+
     // 1. 采集与选择阶段
     const extractNodeIndex = compiled.executionOrder.findIndex(
       (id) => nodeMap.get(id)?.kind === 'ai.extract',

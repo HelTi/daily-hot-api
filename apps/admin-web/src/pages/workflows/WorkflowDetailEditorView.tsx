@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   App as AntdApp,
   Button,
   Card,
+  Col,
+  Collapse,
   Descriptions,
+  Empty,
   Flex,
   Input,
   InputNumber,
   Progress,
+  Row,
   Select,
   Space,
+  Spin,
   Table,
   Tabs,
   Tag,
@@ -18,8 +23,12 @@ import {
 } from 'antd';
 import {
   ArrowLeftOutlined,
+  CopyOutlined,
+  ExportOutlined,
+  HistoryOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
+  RocketOutlined,
   SaveOutlined,
 } from '@ant-design/icons';
 import type {
@@ -28,7 +37,6 @@ import type {
   AdminWorkflowSchedulePreviewResponse,
   AdminWorkflowVersionItem,
   TaskSchedulePlan,
-  WorkflowDeliveryMode,
 } from '@contracts';
 import {
   deleteWorkflowDraft,
@@ -63,21 +71,22 @@ import {
   useWorkflowRunPolling,
 } from './hooks/useWorkflowRunPolling';
 import { workflowRunDetailPath, WORKFLOWS_PATH } from './navigation';
+import {
+  COMMON_TIMEZONE_OPTIONS,
+  describeSchedulePlan,
+  formatCoverage,
+  formatInTimezone,
+  formatRunKind,
+  formatRunOutcome,
+  formatRunState,
+  runStateColor,
+} from './utils/workflowLabels';
 
 const ALLOWED_WORKFLOW_FREQUENCIES: ScheduleFrequency[] = [
   'hours',
   'daily',
   'weekly',
   'monthly',
-];
-
-const COMMON_TIMEZONES = [
-  'Asia/Shanghai',
-  'UTC',
-  'America/New_York',
-  'America/Los_Angeles',
-  'Europe/London',
-  'Asia/Tokyo',
 ];
 
 function defaultPlanForFrequency(freq: ScheduleFrequency): TaskSchedulePlan {
@@ -98,13 +107,6 @@ function defaultPlanForFrequency(freq: ScheduleFrequency): TaskSchedulePlan {
   }
 }
 
-function formatIso(value: string | null): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('zh-CN', { hour12: false });
-}
-
 export function WorkflowDetailEditorView({
   workflowId,
 }: {
@@ -112,26 +114,33 @@ export function WorkflowDetailEditorView({
 }) {
   const { message } = AntdApp.useApp();
   const draft = useWorkflowDraft(workflowId);
-  const previewPoll = useWorkflowPreviewPolling(workflowId);
+  const server = draft.server;
+  const previewPoll = useWorkflowPreviewPolling(
+    workflowId,
+    server?.latestPreview ?? null,
+  );
 
+  const [activeTab, setActiveTab] = useState<string>('workbench');
   const [capabilities, setCapabilities] =
     useState<AdminWorkflowCapabilitiesResponse | null>(null);
   const [runs, setRuns] = useState<AdminWorkflowRunItem[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
 
   const [actionBusy, setActionBusy] = useState(false);
-  const [publishMajor, setPublishMajor] = useState<number>(1);
-  const [publishChannelOpen, setPublishChannelOpen] = useState(false);
+  const [publishWizardOpen, setPublishWizardOpen] = useState(false);
   const [unpublishOpen, setUnpublishOpen] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [deleteDraftOpen, setDeleteDraftOpen] = useState(false);
 
-  // 基本信息编辑
+  // 基本信息与每日配额编辑
   const [metaName, setMetaName] = useState('');
   const [metaPurpose, setMetaPurpose] = useState('');
   const [metaNote, setMetaNote] = useState('');
+  const [dailyModelLimit, setDailyModelLimit] = useState<number>(20);
+  const [dailySearchLimit, setDailySearchLimit] = useState<number>(30);
+  const [dailyArticleLimit, setDailyArticleLimit] = useState<number>(60);
 
-  // 定时编辑
+  // 定时排期编辑
   const [schedPlan, setSchedPlan] = useState<TaskSchedulePlan>({
     frequency: 'daily',
     time: '09:00',
@@ -150,7 +159,7 @@ export function WorkflowDetailEditorView({
       const res = await listWorkflowRuns(workflowId, { page: 1, limit: 30 });
       setRuns(res.items);
     } catch {
-      // 列表刷新失败不阻断页面主交互
+      // 不阻断主界面交互
     } finally {
       setRunsLoading(false);
     }
@@ -167,28 +176,36 @@ export function WorkflowDetailEditorView({
         const cap = await getWorkflowCapabilities();
         setCapabilities(cap);
       } catch {
-        // 能力目录加载失败不阻断页面
+        // 忽略能力目录瞬时异常
       }
     })();
     void loadRuns();
   }, [loadRuns]);
-
-  const server = draft.server;
 
   useEffect(() => {
     if (!server) return;
     setMetaName(server.name);
     setMetaPurpose(server.purpose);
     setMetaNote(server.maintenanceNote);
+    setDailyModelLimit(server.dailyUsage.modelLimit);
+    setDailySearchLimit(server.dailyUsage.searchLimit);
+    setDailyArticleLimit(server.dailyUsage.articleReadLimit);
     setSchedTimezone(server.timezone);
     if (server.schedulePlan && server.schedulePlan.frequency !== 'minutes') {
       setSchedPlan(server.schedulePlan);
     }
-    setPublishMajor(server.activeMajor ?? 1);
   }, [server]);
 
+  const sourceTitleMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of capabilities?.hotSourceCatalog ?? []) {
+      map.set(item.name, item.title);
+    }
+    return map;
+  }, [capabilities]);
+
   if (draft.status === 'loading') {
-    return <LoadingState text="正在加载工作流栏目详情…" />;
+    return <LoadingState text="正在加载简报工作台…" />;
   }
 
   if (draft.status === 'error' || !server || !draft.localSpec) {
@@ -211,52 +228,126 @@ export function WorkflowDetailEditorView({
   }
 
   const archived = Boolean(server.archivedAt);
-  const previewStale = Boolean(
-    previewPoll.preview && previewPoll.preview.draftHash !== server.draftHash,
+  const currentPreview = previewPoll.preview;
+  const snapshotExpired = Boolean(
+    currentPreview?.snapshotExpiresAt &&
+    new Date(currentPreview.snapshotExpiresAt).getTime() <= Date.now(),
   );
+  const effectiveSnapshotId =
+    currentPreview?.snapshotId ?? currentPreview?.sourceSnapshotId ?? null;
+  const canReplaySnapshot = Boolean(
+    !archived && effectiveSnapshotId && !snapshotExpired,
+  );
+
+  const previewStale = Boolean(
+    currentPreview &&
+    (draft.isDirty || currentPreview.draftHash !== server.draftHash),
+  );
+
+  const copyText = (text: string, label: string) => {
+    const full = text.startsWith('/')
+      ? `${window.location.origin}${text}`
+      : text;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(full).then(() => {
+        message.success(`已复制${label}`);
+      });
+    }
+  };
 
   const handleSaveDraft = async () => {
     const updated = await draft.saveDraft();
     if (updated) {
-      message.success(`草稿已保存（修订号 #${updated.editRevision}）`);
+      message.success(`草稿已保存（修订 #${updated.editRevision}）`);
     }
+    return updated;
   };
 
-  const handleTriggerPreview = async (inputMode: 'live' | 'replay') => {
+  /** 一键保存并试跑：若草稿有未保存修改则先自动保存，再启动试跑/回放。 */
+  const handleSaveAndPreview = async (inputMode: 'live' | 'replay') => {
+    let targetDraftHash = server.draftHash;
     if (draft.isDirty) {
-      message.warning('本地草稿有未保存修改，请先保存后再试跑');
-      return;
+      const saved = await draft.saveDraft();
+      if (!saved) return;
+      targetDraftHash = saved.draftHash;
     }
     await previewPoll.start({
-      draftHash: server.draftHash,
+      draftHash: targetDraftHash,
       inputMode,
       snapshotId:
-        inputMode === 'replay'
-          ? (previewPoll.preview?.snapshotId ?? undefined)
-          : undefined,
+        inputMode === 'replay' ? (effectiveSnapshotId ?? undefined) : undefined,
     });
   };
 
-  const handlePublishVersion = async () => {
+  const handleOpenPublishWizard = async () => {
     if (draft.isDirty) {
-      message.warning('请先保存当前草稿再发布版本');
-      return;
+      const saved = await draft.saveDraft();
+      if (!saved) return;
     }
-    setActionBusy(true);
-    try {
-      const res = await publishWorkflowVersion(workflowId, {
-        baseRevision: server.editRevision,
-        draftHash: server.draftHash,
-        contractMajor: publishMajor,
-      });
-      message.success(
-        `已发布版本 #${res.releaseNo}（v${res.contractMajor}，${res.activation === 'active' ? '已自动切换为当前激活版本' : '已生成新版本，公开切换需确认首期'}）`,
+    // 已上线栏目的同契约小改动：尝试直接静默激活新版本，若跨主版则进入上线向导引导升级
+    if (server.visible && server.activeMajor !== null) {
+      const latestDetail = draft.server ?? server;
+      const alreadyReleased = latestDetail.versions.find(
+        (v) =>
+          v.draftHash === latestDetail.draftHash &&
+          v.releaseId === latestDetail.activeReleaseId,
       );
-      await draft.reload();
-    } catch (err) {
-      message.error(describeAdminError(err));
-    } finally {
-      setActionBusy(false);
+      if (!alreadyReleased) {
+        setActionBusy(true);
+        try {
+          const res = await publishWorkflowVersion(workflowId, {
+            baseRevision: latestDetail.editRevision,
+            draftHash: latestDetail.draftHash,
+            contractMajor: latestDetail.activeMajor ?? server.activeMajor,
+          });
+          await draft.reload();
+          if (res.activation === 'active') {
+            message.success(
+              `已发布并激活版本 #${res.releaseNo}（v${res.contractMajor}），后续定时与手动出刊将立即采用新配置`,
+            );
+            return;
+          }
+        } catch {
+          // 若命中 major_contract_mismatch 等需要升主版的情形，交由向导引导处理
+        } finally {
+          setActionBusy(false);
+        }
+      }
+    }
+    setPublishWizardOpen(true);
+  };
+
+  const handleTriggerFormalRun = async () => {
+    let releaseId = server.activeReleaseId ?? server.latestReleaseId;
+    if (!releaseId || draft.isDirty) {
+      if (draft.isDirty) {
+        const saved = await draft.saveDraft();
+        if (!saved) return;
+      }
+      const cur = draft.server ?? server;
+      if (!cur.latestReleaseId) {
+        setActionBusy(true);
+        try {
+          const pub = await publishWorkflowVersion(workflowId, {
+            baseRevision: cur.editRevision,
+            draftHash: cur.draftHash,
+            contractMajor: cur.activeMajor ?? 1,
+          });
+          releaseId = pub.releaseId;
+          await draft.reload();
+        } catch (err) {
+          message.error(describeAdminError(err));
+          setActionBusy(false);
+          return;
+        }
+        setActionBusy(false);
+      }
+    }
+    if (!releaseId) return;
+    const runId = await runPoll.triggerAndPoll({ releaseId });
+    if (runId) {
+      message.info('已触发正式出刊，正在后台执行并同步状态…');
+      await loadRuns();
     }
   };
 
@@ -267,45 +358,8 @@ export function WorkflowDetailEditorView({
         baseRevision: server.editRevision,
         targetReleaseId,
       });
-      message.success(`已基于历史版本生成新版本 #${res.releaseNo}`);
+      message.success(`已回滚并生成新版本 #${res.releaseNo}`);
       await draft.reload();
-    } catch (err) {
-      message.error(describeAdminError(err));
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const handleTriggerFormalRun = async () => {
-    if (!server.latestReleaseId) {
-      message.warning('请先发布至少一个版本后再触发正式出刊');
-      return;
-    }
-    const runId = await runPoll.triggerAndPoll({
-      releaseId: server.latestReleaseId,
-    });
-    if (runId) {
-      message.info('已触发正式出刊，正在后台执行并轮询进度…');
-      await loadRuns();
-    }
-  };
-
-  const handlePublishChannel = async (params: {
-    issueId: string;
-    deliveryMode: WorkflowDeliveryMode;
-  }) => {
-    setActionBusy(true);
-    try {
-      const updated = await updateWorkflowVisibility(workflowId, {
-        baseRevision: server.editRevision,
-        visible: true,
-        releaseId: server.latestReleaseId ?? undefined,
-        issueId: params.issueId,
-        deliveryMode: params.deliveryMode,
-      });
-      draft.syncServerDetail(updated, draft.isDirty);
-      setPublishChannelOpen(false);
-      message.success('栏目已公开！对外阅读页与 JSON 接口现已生效');
     } catch (err) {
       message.error(describeAdminError(err));
     } finally {
@@ -322,7 +376,7 @@ export function WorkflowDetailEditorView({
       });
       draft.syncServerDetail(updated, draft.isDirty);
       setUnpublishOpen(false);
-      message.success('栏目已取消公开，所有公开链接现已返回 404');
+      message.success('栏目已下线，公开链接现已关闭');
     } catch (err) {
       message.error(describeAdminError(err));
     } finally {
@@ -341,7 +395,7 @@ export function WorkflowDetailEditorView({
       });
       draft.syncServerDetail(updated, draft.isDirty);
       setPauseOpen(false);
-      message.success(enabled ? '定时计划已保存并启用' : '定时计划已暂停');
+      message.success(enabled ? '自动更新排期已启用' : '自动更新排期已暂停');
     } catch (err) {
       message.error(describeAdminError(err));
     } finally {
@@ -367,7 +421,7 @@ export function WorkflowDetailEditorView({
     }
   };
 
-  const handleSaveMeta = async () => {
+  const handleSaveSettingsAndLimits = async () => {
     setActionBusy(true);
     try {
       const updated = await updateWorkflowSettings(workflowId, {
@@ -375,9 +429,14 @@ export function WorkflowDetailEditorView({
         name: metaName.trim(),
         purpose: metaPurpose.trim(),
         maintenanceNote: metaNote.trim(),
+        dailyLimits: {
+          modelCalls: dailyModelLimit,
+          searchCalls: dailySearchLimit,
+          articleReads: dailyArticleLimit,
+        },
       });
       draft.syncServerDetail(updated, draft.isDirty);
-      message.success('栏目基本信息已保存');
+      message.success('栏目信息与每日配额上限已保存');
     } catch (err) {
       message.error(describeAdminError(err));
     } finally {
@@ -405,7 +464,7 @@ export function WorkflowDetailEditorView({
     setActionBusy(true);
     try {
       await deleteWorkflowDraft(workflowId, server.editRevision);
-      message.success('未发布草稿已彻底删除，slug 已释放');
+      message.success('草稿已删除，标识名已释放');
       navigate(WORKFLOWS_PATH);
     } catch (err) {
       message.error(describeAdminError(err));
@@ -417,7 +476,7 @@ export function WorkflowDetailEditorView({
   const usage = server.dailyUsage;
 
   return (
-    <Flex vertical gap={16}>
+    <Flex vertical gap={14}>
       <Flex justify="space-between" align="center" gap={12} wrap>
         <Space wrap>
           <Button
@@ -433,17 +492,32 @@ export function WorkflowDetailEditorView({
           <Typography.Text code>{server.slug}</Typography.Text>
           {server.visible ? (
             <Tag color="green">
-              已公开 · v{server.activeMajor} ·{' '}
-              {server.deliveryMode === 'api_only' ? '仅 API' : '阅读页 + API'}
+              已上线 · v{server.activeMajor} ·{' '}
+              {server.deliveryMode === 'api_only'
+                ? '仅 JSON API'
+                : '阅读页 + API'}
             </Tag>
           ) : (
-            <Tag>{server.everPublished ? '已取消公开' : '未公开草稿'}</Tag>
+            <Tag>{server.everPublished ? '已下线' : '草稿调试中'}</Tag>
           )}
+          <Tag color={server.scheduleEnabled ? 'processing' : 'default'}>
+            {describeSchedulePlan(server.schedulePlan, server.scheduleEnabled)}
+          </Tag>
           {archived && <Tag color="default">已归档</Tag>}
-          {draft.isDirty && <Tag color="orange">草稿未保存</Tag>}
+          {draft.isDirty && <Tag color="orange">有未保存改动</Tag>}
         </Space>
 
         <Space wrap>
+          {server.publicEndpoints.readerUrl && (
+            <Button
+              icon={<ExportOutlined />}
+              href={server.publicEndpoints.readerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              打开阅读页
+            </Button>
+          )}
           <Button
             icon={<ReloadOutlined />}
             onClick={() => {
@@ -453,30 +527,38 @@ export function WorkflowDetailEditorView({
           >
             刷新
           </Button>
-          {!archived && (
+          {!archived && draft.isDirty && (
             <Button
-              type="primary"
               icon={<SaveOutlined />}
-              disabled={!draft.isDirty}
               loading={draft.saving}
               onClick={() => void handleSaveDraft()}
             >
-              保存草稿
+              仅保存草稿
             </Button>
           )}
-          {!archived && !server.visible && (
+          {!archived && (
+            <Button
+              type={server.visible && !draft.isDirty ? 'default' : 'primary'}
+              icon={<PlayCircleOutlined />}
+              loading={draft.saving || previewPoll.polling}
+              onClick={() => void handleSaveAndPreview('live')}
+            >
+              {draft.isDirty ? '保存并试跑' : '实时试跑'}
+            </Button>
+          )}
+          {!archived && (
             <Button
               type="primary"
-              ghost
-              disabled={!server.latestReleaseId}
-              onClick={() => setPublishChannelOpen(true)}
+              icon={<RocketOutlined />}
+              loading={actionBusy || draft.saving}
+              onClick={() => void handleOpenPublishWizard()}
             >
-              公开栏目
+              {server.visible ? '发布改动 / 升版' : '一键上线公开'}
             </Button>
           )}
           {server.visible && (
             <Button danger onClick={() => setUnpublishOpen(true)}>
-              取消公开
+              下线栏目
             </Button>
           )}
           {!server.everPublished && !server.visible && (
@@ -489,7 +571,7 @@ export function WorkflowDetailEditorView({
               loading={actionBusy}
               onClick={() => void handleLifecycle('archive')}
             >
-              归档栏目
+              归档
             </Button>
           )}
           {archived && (
@@ -504,6 +586,15 @@ export function WorkflowDetailEditorView({
         </Space>
       </Flex>
 
+      {server.attentionLevel === 'blocking' && server.attentionReason && (
+        <Alert
+          type="error"
+          showIcon
+          message="当前栏目存在运行异常"
+          description={server.attentionReason}
+        />
+      )}
+
       {draft.conflict && (
         <Alert
           type="warning"
@@ -512,7 +603,7 @@ export function WorkflowDetailEditorView({
           description={draft.conflict.message}
           action={
             <Button size="small" onClick={() => void draft.reload()}>
-              重新加载服务端版本
+              重新加载最新配置
             </Button>
           }
         />
@@ -522,136 +613,560 @@ export function WorkflowDetailEditorView({
       )}
 
       <Tabs
-        defaultActiveKey="draft"
+        activeKey={activeTab}
+        onChange={setActiveTab}
         items={[
           {
-            key: 'draft',
-            label: '草稿编辑与试跑',
+            key: 'workbench',
+            label: '编排与试跑工作台',
             children: (
-              <Flex vertical gap={16}>
-                <WorkflowSpecEditor
-                  workflowId={workflowId}
-                  baseRevision={server.editRevision}
-                  spec={draft.localSpec}
-                  capabilities={capabilities}
-                  disabled={archived}
-                  onChange={draft.updateLocalSpec}
-                />
+              <Row gutter={[16, 16]}>
+                <Col xs={24} xl={13}>
+                  <WorkflowSpecEditor
+                    workflowId={workflowId}
+                    baseRevision={server.editRevision}
+                    spec={draft.localSpec}
+                    capabilities={capabilities}
+                    disabled={archived}
+                    onChange={draft.updateLocalSpec}
+                    onApplyScheduleSuggestion={(plan, tz) => {
+                      if (plan.frequency !== 'minutes') {
+                        setSchedPlan(plan);
+                      }
+                      setSchedTimezone(tz);
+                      setActiveTab('settings');
+                      message.info(
+                        '已填入推荐排期，确认无误后点击「保存并启用排期」即可',
+                      );
+                    }}
+                  />
+                </Col>
 
+                <Col xs={24} xl={11}>
+                  <Card
+                    size="small"
+                    style={{ position: 'sticky', top: 16 }}
+                    title={
+                      <Space wrap>
+                        <span>试跑预览与溯源核验</span>
+                        {currentPreview && (
+                          <Tag color={runStateColor(currentPreview.state)}>
+                            {formatRunState(currentPreview.state)} ·{' '}
+                            {currentPreview.inputMode === 'replay'
+                              ? '快照回放'
+                              : '实时采集'}
+                          </Tag>
+                        )}
+                      </Space>
+                    }
+                    extra={
+                      <Space size={6} wrap>
+                        <Button
+                          size="small"
+                          type="primary"
+                          icon={<PlayCircleOutlined />}
+                          disabled={archived}
+                          loading={draft.saving || previewPoll.polling}
+                          onClick={() => void handleSaveAndPreview('live')}
+                        >
+                          {draft.isDirty ? '保存并试跑' : '实时试跑'}
+                        </Button>
+                        <Button
+                          size="small"
+                          icon={<HistoryOutlined />}
+                          disabled={!canReplaySnapshot || previewPoll.polling}
+                          onClick={() => void handleSaveAndPreview('replay')}
+                          title="复用上次采集快照直接测试新提示词或排序，不消耗搜索与网页抓取配额"
+                        >
+                          快照回放调优
+                        </Button>
+                      </Space>
+                    }
+                  >
+                    <Flex vertical gap={12}>
+                      {previewPoll.error && (
+                        <Alert
+                          type="error"
+                          showIcon
+                          message="试跑请求未成功"
+                          description={previewPoll.error}
+                        />
+                      )}
+
+                      {previewStale && !previewPoll.polling && (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          message="左侧配置已修改，下方展示的是上一版试跑结果"
+                          action={
+                            <Button
+                              size="small"
+                              type="primary"
+                              onClick={() => void handleSaveAndPreview('live')}
+                            >
+                              保存并重跑
+                            </Button>
+                          }
+                        />
+                      )}
+
+                      {previewPoll.polling && (
+                        <Card
+                          size="small"
+                          style={{ textAlign: 'center', padding: 18 }}
+                        >
+                          <Flex vertical align="center" gap={8}>
+                            <Spin />
+                            <Typography.Text>
+                              正在执行数据采集、去重与结构化提炼，通常需要 5–25
+                              秒…
+                            </Typography.Text>
+                          </Flex>
+                        </Card>
+                      )}
+
+                      {!currentPreview && !previewPoll.polling && (
+                        <Empty
+                          image={Empty.PRESENTED_IMAGE_SIMPLE}
+                          description={
+                            <Flex vertical gap={4} align="center">
+                              <Typography.Text>
+                                尚未运行过试跑预览
+                              </Typography.Text>
+                              <Typography.Text
+                                type="secondary"
+                                style={{ fontSize: 12 }}
+                              >
+                                点击右上角「实时试跑」即可在不影响公开读者的情况下预览本期成稿与原始摘录。
+                              </Typography.Text>
+                            </Flex>
+                          }
+                        >
+                          {!archived && (
+                            <Button
+                              type="primary"
+                              icon={<PlayCircleOutlined />}
+                              onClick={() => void handleSaveAndPreview('live')}
+                            >
+                              立即试跑当前配置
+                            </Button>
+                          )}
+                        </Empty>
+                      )}
+
+                      {currentPreview && !previewPoll.polling && (
+                        <>
+                          {currentPreview.usage && (
+                            <Flex
+                              justify="space-between"
+                              align="center"
+                              wrap
+                              style={{
+                                fontSize: 12,
+                                color: '#8c8c8c',
+                                background: '#fafafa',
+                                padding: '6px 10px',
+                                borderRadius: 6,
+                              }}
+                            >
+                              <span>
+                                消耗：模型 {currentPreview.usage.modelCalls} 次
+                                · 搜索 {currentPreview.usage.searchCalls} 次 ·
+                                精读 {currentPreview.usage.articleReads} 篇
+                              </span>
+                              <span>
+                                {currentPreview.usage.durationMs !== undefined
+                                  ? `耗时 ${(currentPreview.usage.durationMs / 1000).toFixed(1)}s · `
+                                  : ''}
+                                {formatInTimezone(
+                                  currentPreview.finishedAt ??
+                                    currentPreview.createdAt,
+                                  server.timezone,
+                                )}
+                              </span>
+                            </Flex>
+                          )}
+
+                          {currentPreview.state === 'failed' ? (
+                            <Flex vertical gap={10}>
+                              <Alert
+                                type="error"
+                                showIcon
+                                message="本次试跑未通过"
+                                description={
+                                  currentPreview.errorMessage ??
+                                  '请检查下方节点执行漏斗定位失败原因'
+                                }
+                              />
+                              <WorkflowReaderPreview
+                                readerView={null}
+                                provenance={null}
+                                diagnostics={currentPreview.diagnostics}
+                                timezone={server.timezone}
+                                sourceTitleMap={sourceTitleMap}
+                              />
+                            </Flex>
+                          ) : (
+                            <WorkflowReaderPreview
+                              readerView={currentPreview.readerPreview}
+                              provenance={currentPreview.provenance}
+                              evidenceMap={currentPreview.evidenceMap}
+                              diagnostics={currentPreview.diagnostics}
+                              diff={currentPreview.diff}
+                              payload={currentPreview.payload}
+                              timezone={server.timezone}
+                              sourceTitleMap={sourceTitleMap}
+                              badges={[
+                                {
+                                  label:
+                                    currentPreview.inputMode === 'replay'
+                                      ? '快照回放验证'
+                                      : '实时试跑通过',
+                                  color: 'green',
+                                },
+                              ]}
+                            />
+                          )}
+
+                          {currentPreview.state === 'success' &&
+                            currentPreview.payload !== null &&
+                            !previewStale &&
+                            !server.visible &&
+                            !archived && (
+                              <Alert
+                                type="success"
+                                showIcon
+                                message="试跑结果核验通过！可直接免配额上线"
+                                description="上线向导支持直接将本次试跑结果晋升为公开首期，无需重复调用 AI 模型。"
+                                action={
+                                  <Button
+                                    size="small"
+                                    type="primary"
+                                    icon={<RocketOutlined />}
+                                    onClick={() =>
+                                      void handleOpenPublishWizard()
+                                    }
+                                  >
+                                    一键上线公开
+                                  </Button>
+                                }
+                              />
+                            )}
+                        </>
+                      )}
+                    </Flex>
+                  </Card>
+                </Col>
+              </Row>
+            ),
+          },
+          {
+            key: 'runs',
+            label: `期次与运行记录（${runs.length}）`,
+            children: (
+              <Flex vertical gap={12}>
+                {runPoll.error && (
+                  <Alert type="error" showIcon message={runPoll.error} />
+                )}
+                {runPoll.polling && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="正在后台生成新的正式期次，完成后将自动刷新列表…"
+                  />
+                )}
                 <Card
                   size="small"
-                  title="试跑验证与版本发布"
+                  title={`正式期次与运行历史（时区：${server.timezone}）`}
                   extra={
-                    <Space wrap>
+                    <Space>
                       <Button
-                        icon={<PlayCircleOutlined />}
-                        disabled={archived || draft.isDirty}
-                        loading={previewPoll.polling}
-                        onClick={() => void handleTriggerPreview('live')}
+                        icon={<ReloadOutlined />}
+                        loading={runsLoading}
+                        onClick={() => void loadRuns()}
                       >
-                        实时试跑当前草稿
+                        刷新
                       </Button>
                       <Button
-                        disabled={
-                          archived ||
-                          draft.isDirty ||
-                          !previewPoll.preview?.snapshotId
-                        }
-                        loading={previewPoll.polling}
-                        onClick={() => void handleTriggerPreview('replay')}
+                        type="primary"
+                        disabled={archived}
+                        loading={runPoll.polling || actionBusy}
+                        onClick={() => void handleTriggerFormalRun()}
                       >
-                        基于上次快照回放
+                        立即手动出刊一期
                       </Button>
                     </Space>
                   }
                 >
-                  <Flex vertical gap={12}>
-                    <Flex gap={12} align="center" wrap>
-                      <Typography.Text strong>发布为正式版本：</Typography.Text>
-                      <Space>
-                        <span>契约主版本 v</span>
-                        <InputNumber
-                          min={1}
-                          max={99}
-                          disabled={archived}
-                          value={publishMajor}
-                          onChange={(val) => {
-                            if (typeof val === 'number') setPublishMajor(val);
-                          }}
-                        />
-                      </Space>
-                      <Button
-                        type="primary"
-                        disabled={archived || draft.isDirty}
-                        loading={actionBusy}
-                        onClick={() => void handlePublishVersion()}
-                      >
-                        发布不可变版本
-                      </Button>
-                      <Button
-                        disabled={archived || !server.latestReleaseId}
-                        loading={runPoll.polling}
-                        onClick={() => void handleTriggerFormalRun()}
-                      >
-                        执行一次正式出刊
-                      </Button>
-                    </Flex>
-
-                    {previewPoll.error && (
-                      <Alert
-                        type="error"
-                        showIcon
-                        message={previewPoll.error}
-                      />
-                    )}
-                    {runPoll.error && (
-                      <Alert type="error" showIcon message={runPoll.error} />
-                    )}
-
-                    {previewStale && (
-                      <Alert
-                        type="warning"
-                        showIcon
-                        message="下方预览对应上一版草稿"
-                        description="草稿已更新，请重新触发试跑以核验最新修改。"
-                      />
-                    )}
-
-                    {previewPoll.preview && (
-                      <Card
-                        size="small"
-                        type="inner"
-                        title={`试跑结果（${previewPoll.preview.state} · ${previewPoll.preview.inputMode === 'replay' ? '回放' : '实时'}）`}
-                      >
-                        {previewPoll.preview.state === 'failed' ? (
-                          <Alert
-                            type="error"
-                            showIcon
-                            message={
-                              previewPoll.preview.errorMessage ?? '试跑失败'
+                  <Table<AdminWorkflowRunItem>
+                    rowKey="runId"
+                    size="small"
+                    loading={runsLoading}
+                    dataSource={runs}
+                    pagination={{ pageSize: 15, hideOnSinglePage: true }}
+                    columns={[
+                      {
+                        title: '期次截止时间',
+                        key: 'asOf',
+                        render: (_, r) => (
+                          <Flex vertical gap={2}>
+                            <Typography.Link
+                              strong
+                              onClick={() =>
+                                navigate(
+                                  workflowRunDetailPath(workflowId, r.runId),
+                                )
+                              }
+                            >
+                              {formatInTimezone(r.asOf, server.timezone)}
+                            </Typography.Link>
+                            <Typography.Text
+                              type="secondary"
+                              style={{ fontSize: 11 }}
+                            >
+                              ID: {r.runId.slice(0, 8)} · v{r.contractMajor}
+                            </Typography.Text>
+                          </Flex>
+                        ),
+                      },
+                      {
+                        title: '运行状态 / 结果',
+                        key: 'state',
+                        render: (_, r) => (
+                          <Space size={4} wrap>
+                            <Tag color={runStateColor(r.state)}>
+                              {formatRunState(r.state)}
+                            </Tag>
+                            {r.outcome && (
+                              <Tag
+                                color={
+                                  r.outcome === 'edition' ? 'blue' : 'default'
+                                }
+                              >
+                                {formatRunOutcome(r.outcome)}
+                              </Tag>
+                            )}
+                            {r.coverage && (
+                              <Tag
+                                color={
+                                  r.coverage === 'partial'
+                                    ? 'warning'
+                                    : 'default'
+                                }
+                              >
+                                {formatCoverage(r.coverage)}
+                              </Tag>
+                            )}
+                            {r.withdrawnAt && <Tag color="error">已撤回</Tag>}
+                            {r.correctionConfirmedAt && (
+                              <Tag color="purple">已确认更正</Tag>
+                            )}
+                          </Space>
+                        ),
+                      },
+                      {
+                        title: '触发类型',
+                        key: 'runKind',
+                        width: 140,
+                        render: (_, r) => formatRunKind(r.runKind),
+                      },
+                      {
+                        title: '条目数',
+                        dataIndex: 'validItemCount',
+                        width: 80,
+                        render: (count: number) => `${count} 条`,
+                      },
+                      {
+                        title: '消耗 / 耗时',
+                        key: 'usage',
+                        width: 170,
+                        render: (_, r) =>
+                          r.usage ? (
+                            <Typography.Text
+                              type="secondary"
+                              style={{ fontSize: 12 }}
+                            >
+                              模型 {r.usage.modelCalls} · 搜索{' '}
+                              {r.usage.searchCalls}
+                              {r.usage.durationMs !== undefined
+                                ? ` · ${(r.usage.durationMs / 1000).toFixed(1)}s`
+                                : ''}
+                            </Typography.Text>
+                          ) : (
+                            '—'
+                          ),
+                      },
+                      {
+                        title: '操作',
+                        key: 'actions',
+                        width: 110,
+                        render: (_, r) => (
+                          <Button
+                            type="link"
+                            size="small"
+                            onClick={() =>
+                              navigate(
+                                workflowRunDetailPath(workflowId, r.runId),
+                              )
                             }
-                          />
-                        ) : (
-                          <WorkflowReaderPreview
-                            readerView={previewPoll.preview.readerPreview}
-                            provenance={previewPoll.preview.provenance}
-                            badges={[{ label: '草稿试跑', color: 'blue' }]}
-                          />
-                        )}
-                      </Card>
-                    )}
-                  </Flex>
+                          >
+                            查看 / 管理
+                          </Button>
+                        ),
+                      },
+                    ]}
+                  />
                 </Card>
               </Flex>
             ),
           },
           {
-            key: 'schedule',
-            label: '定时调度与配额',
+            key: 'settings',
+            label: '排期、配额与接入设置',
             children: (
               <Flex vertical gap={16}>
-                <Card size="small" title="定时执行计划（最小粒度为小时级）">
-                  <Flex vertical gap={14} style={{ maxWidth: 640 }}>
+                <Card size="small" title="公开访问地址与下游接入">
+                  {server.visible ? (
+                    <Flex vertical gap={12}>
+                      <Descriptions size="small" column={1} bordered>
+                        {server.publicEndpoints.readerUrl && (
+                          <Descriptions.Item label="公开阅读页">
+                            <Space wrap>
+                              <a
+                                href={server.publicEndpoints.readerUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {window.location.origin}
+                                {server.publicEndpoints.readerUrl}
+                              </a>
+                              <Button
+                                size="small"
+                                icon={<CopyOutlined />}
+                                onClick={() =>
+                                  copyText(
+                                    server.publicEndpoints.readerUrl!,
+                                    '公开阅读页链接',
+                                  )
+                                }
+                              >
+                                复制
+                              </Button>
+                            </Space>
+                          </Descriptions.Item>
+                        )}
+                        {server.publicEndpoints.latestUrl && (
+                          <Descriptions.Item label="最新一期 JSON">
+                            <Space wrap>
+                              <code>
+                                {window.location.origin}
+                                {server.publicEndpoints.latestUrl}
+                              </code>
+                              <Button
+                                size="small"
+                                icon={<CopyOutlined />}
+                                onClick={() =>
+                                  copyText(
+                                    server.publicEndpoints.latestUrl!,
+                                    '最新一期 API 地址',
+                                  )
+                                }
+                              >
+                                复制
+                              </Button>
+                            </Space>
+                          </Descriptions.Item>
+                        )}
+                        {server.publicEndpoints.schemaUrl && (
+                          <Descriptions.Item label="JSON Schema">
+                            <Space wrap>
+                              <code>
+                                {window.location.origin}
+                                {server.publicEndpoints.schemaUrl}
+                              </code>
+                              <Button
+                                size="small"
+                                icon={<CopyOutlined />}
+                                onClick={() =>
+                                  copyText(
+                                    server.publicEndpoints.schemaUrl!,
+                                    'Schema 地址',
+                                  )
+                                }
+                              >
+                                复制
+                              </Button>
+                            </Space>
+                          </Descriptions.Item>
+                        )}
+                        {server.publicEndpoints.statusUrl && (
+                          <Descriptions.Item label="栏目运行状态 API">
+                            <Space wrap>
+                              <code>
+                                {window.location.origin}
+                                {server.publicEndpoints.statusUrl}
+                              </code>
+                              <Button
+                                size="small"
+                                icon={<CopyOutlined />}
+                                onClick={() =>
+                                  copyText(
+                                    server.publicEndpoints.statusUrl!,
+                                    '状态接口地址',
+                                  )
+                                }
+                              >
+                                复制
+                              </Button>
+                            </Space>
+                          </Descriptions.Item>
+                        )}
+                      </Descriptions>
+
+                      <Collapse
+                        size="small"
+                        items={[
+                          {
+                            key: 'api-contract-notes',
+                            label: '下游 API 接入状态字段说明',
+                            children: (
+                              <ul
+                                style={{
+                                  margin: 0,
+                                  paddingLeft: 18,
+                                  fontSize: 12,
+                                }}
+                              >
+                                <li>
+                                  <code>coverage = complete</code>{' '}
+                                  表示本栏目配置的全部来源均按规则正常返回。
+                                </li>
+                                <li>
+                                  <code>contentState = empty</code>{' '}
+                                  表示当前窗口内未筛出符合条件的新增内容。
+                                </li>
+                                <li>
+                                  <code>checkOutcome = no_change</code>{' '}
+                                  表示最近一次计划检查无新增，继续展示上一期有效内容。
+                                </li>
+                              </ul>
+                            ),
+                          },
+                        ]}
+                      />
+                    </Flex>
+                  ) : (
+                    <Alert
+                      type="info"
+                      showIcon
+                      message="栏目当前尚未对外公开"
+                      description="完成试跑后点击右上角「一键上线公开」，即可同时生成公开阅读页与版本化 JSON API 地址。"
+                    />
+                  )}
+                </Card>
+
+                <Card size="small" title="自动更新排期（最小粒度：每小时）">
+                  <Flex vertical gap={14} style={{ maxWidth: 680 }}>
                     <TaskSchedulePicker
                       plan={schedPlan}
                       disabled={archived}
@@ -663,15 +1178,12 @@ export function WorkflowDetailEditorView({
                     />
 
                     <Flex vertical gap={6}>
-                      <Typography.Text strong>调度时区（IANA）</Typography.Text>
+                      <Typography.Text strong>排期基准时区</Typography.Text>
                       <Select
                         disabled={archived}
                         value={schedTimezone}
                         onChange={setSchedTimezone}
-                        options={COMMON_TIMEZONES.map((tz) => ({
-                          value: tz,
-                          label: tz,
-                        }))}
+                        options={COMMON_TIMEZONE_OPTIONS}
                       />
                     </Flex>
 
@@ -680,7 +1192,7 @@ export function WorkflowDetailEditorView({
                         loading={schedPreviewLoading}
                         onClick={() => void handlePreviewSchedule()}
                       >
-                        预览未来 3 次槽位与 7 日调用上限
+                        预览未来 3 次运行时间与 7 日配额估算
                       </Button>
                       <Button
                         type="primary"
@@ -688,7 +1200,7 @@ export function WorkflowDetailEditorView({
                         loading={actionBusy}
                         onClick={() => void handleSaveSchedule(true)}
                       >
-                        保存并启用定时
+                        保存并启用排期
                       </Button>
                       {server.scheduleEnabled && (
                         <Button
@@ -696,7 +1208,7 @@ export function WorkflowDetailEditorView({
                           loading={actionBusy}
                           onClick={() => setPauseOpen(true)}
                         >
-                          暂停定时更新
+                          暂停自动更新
                         </Button>
                       )}
                     </Space>
@@ -706,7 +1218,7 @@ export function WorkflowDetailEditorView({
                         type="secondary"
                         style={{ fontSize: 12 }}
                       >
-                        提示：栏目需先公开首期后才可启用定时自动更新；但可随时预览定时槽位与窗口。
+                        提示：首次上线时可在「一键上线公开」弹窗中直接同步开启自动排期。
                       </Typography.Text>
                     )}
 
@@ -719,34 +1231,49 @@ export function WorkflowDetailEditorView({
                     )}
 
                     {schedPreview && (
-                      <Card size="small" type="inner" title="定时预览结果">
-                        <Flex vertical gap={8}>
+                      <Card size="small" type="inner" title="排期与窗口预览">
+                        <Flex vertical gap={6}>
                           <Typography.Text>
-                            Cron：<code>{schedPreview.cronExpression}</code>（
-                            {schedPreview.timezone}） · 未来 7 天共触发{' '}
+                            Cron 表达式：
+                            <code>{schedPreview.cronExpression}</code>（
+                            {schedPreview.timezone}） · 未来 7 天共运行{' '}
                             <strong>{schedPreview.runsInNext7Days}</strong> 次
                           </Typography.Text>
                           <Typography.Text
                             type="secondary"
                             style={{ fontSize: 12 }}
                           >
-                            7 天理论资源上限：模型{' '}
+                            未来 7 天最大资源消耗估算：模型{' '}
                             {schedPreview.runsInNext7Days *
                               draft.localSpec.limits.modelCalls}{' '}
                             次、搜索{' '}
                             {schedPreview.runsInNext7Days *
                               draft.localSpec.limits.searchCalls}{' '}
-                            次、阅读{' '}
+                            次、网页精读{' '}
                             {schedPreview.runsInNext7Days *
                               draft.localSpec.limits.articleReads}{' '}
-                            次。
+                            篇。
                           </Typography.Text>
                           {schedPreview.slots.map((slot, idx) => (
                             <Typography.Text key={idx} style={{ fontSize: 12 }}>
-                              第 {idx + 1} 次：{formatIso(slot.scheduledFor)}
-                              （窗口 {formatIso(slot.windowStart)} ～{' '}
-                              {formatIso(slot.asOf)}
-                              {slot.truncatedByMaxHours ? '，已按上限截断' : ''}
+                              第 {idx + 1} 次：
+                              {formatInTimezone(
+                                slot.scheduledFor,
+                                schedPreview.timezone,
+                              )}
+                              （覆盖窗口{' '}
+                              {formatInTimezone(
+                                slot.windowStart,
+                                schedPreview.timezone,
+                              )}{' '}
+                              ～{' '}
+                              {formatInTimezone(
+                                slot.asOf,
+                                schedPreview.timezone,
+                              )}
+                              {slot.truncatedByMaxHours
+                                ? '，按最大衔接时长截断'
+                                : ''}
                               ）
                             </Typography.Text>
                           ))}
@@ -758,186 +1285,146 @@ export function WorkflowDetailEditorView({
 
                 <Card
                   size="small"
-                  title={`今日配额用量（UTC ${usage.dateUtc} · 本地重置时间 ${formatIso(usage.resetsAt)}）`}
+                  title={`栏目基本信息与每日配额上限（今日重置时间：${formatInTimezone(usage.resetsAt, server.timezone)}）`}
                 >
-                  <Flex gap={24} wrap>
-                    <div style={{ minWidth: 200 }}>
-                      <Typography.Text>
-                        模型调用：{usage.modelUsed} / {usage.modelLimit}
-                      </Typography.Text>
-                      <Progress
-                        percent={
-                          usage.modelLimit > 0
-                            ? Math.min(
-                                100,
-                                Math.round(
-                                  (usage.modelUsed / usage.modelLimit) * 100,
-                                ),
-                              )
-                            : 0
-                        }
-                        size="small"
-                      />
-                    </div>
-                    <div style={{ minWidth: 200 }}>
-                      <Typography.Text>
-                        搜索调用：{usage.searchUsed} / {usage.searchLimit}
-                      </Typography.Text>
-                      <Progress
-                        percent={
-                          usage.searchLimit > 0
-                            ? Math.min(
-                                100,
-                                Math.round(
-                                  (usage.searchUsed / usage.searchLimit) * 100,
-                                ),
-                              )
-                            : 0
-                        }
-                        size="small"
-                      />
-                    </div>
-                    <div style={{ minWidth: 200 }}>
-                      <Typography.Text>
-                        页面阅读：{usage.articleReadUsed} /{' '}
-                        {usage.articleReadLimit}
-                      </Typography.Text>
-                      <Progress
-                        percent={
-                          usage.articleReadLimit > 0
-                            ? Math.min(
-                                100,
-                                Math.round(
-                                  (usage.articleReadUsed /
-                                    usage.articleReadLimit) *
-                                    100,
-                                ),
-                              )
-                            : 0
-                        }
-                        size="small"
-                      />
-                    </div>
-                  </Flex>
-                </Card>
+                  <Flex vertical gap={16} style={{ maxWidth: 680 }}>
+                    <Flex gap={20} wrap>
+                      <Flex vertical gap={6} style={{ minWidth: 190 }}>
+                        <Typography.Text strong>
+                          每日模型调用（已用 {usage.modelUsed} / 上限）
+                        </Typography.Text>
+                        <InputNumber
+                          disabled={archived}
+                          min={0}
+                          max={500}
+                          value={dailyModelLimit}
+                          onChange={(v) => {
+                            if (typeof v === 'number') setDailyModelLimit(v);
+                          }}
+                        />
+                        <Progress
+                          percent={
+                            usage.modelLimit > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (usage.modelUsed / usage.modelLimit) * 100,
+                                  ),
+                                )
+                              : 0
+                          }
+                          size="small"
+                        />
+                      </Flex>
 
-                <Card size="small" title="栏目基本信息">
-                  <Flex vertical gap={10} style={{ maxWidth: 640 }}>
+                      <Flex vertical gap={6} style={{ minWidth: 190 }}>
+                        <Typography.Text strong>
+                          每日搜索调用（已用 {usage.searchUsed} / 上限）
+                        </Typography.Text>
+                        <InputNumber
+                          disabled={archived}
+                          min={0}
+                          max={500}
+                          value={dailySearchLimit}
+                          onChange={(v) => {
+                            if (typeof v === 'number') setDailySearchLimit(v);
+                          }}
+                        />
+                        <Progress
+                          percent={
+                            usage.searchLimit > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (usage.searchUsed / usage.searchLimit) *
+                                      100,
+                                  ),
+                                )
+                              : 0
+                          }
+                          size="small"
+                        />
+                      </Flex>
+
+                      <Flex vertical gap={6} style={{ minWidth: 190 }}>
+                        <Typography.Text strong>
+                          每日网页精读（已用 {usage.articleReadUsed} / 上限）
+                        </Typography.Text>
+                        <InputNumber
+                          disabled={archived}
+                          min={0}
+                          max={500}
+                          value={dailyArticleLimit}
+                          onChange={(v) => {
+                            if (typeof v === 'number') setDailyArticleLimit(v);
+                          }}
+                        />
+                        <Progress
+                          percent={
+                            usage.articleReadLimit > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (usage.articleReadUsed /
+                                      usage.articleReadLimit) *
+                                      100,
+                                  ),
+                                )
+                              : 0
+                          }
+                          size="small"
+                        />
+                      </Flex>
+                    </Flex>
+
                     <Flex vertical gap={4}>
-                      <Typography.Text strong>名称</Typography.Text>
+                      <Typography.Text strong>栏目名称</Typography.Text>
                       <Input
                         disabled={archived}
                         value={metaName}
+                        maxLength={64}
                         onChange={(e) => setMetaName(e.target.value)}
                       />
                     </Flex>
                     <Flex vertical gap={4}>
-                      <Typography.Text strong>对外简介</Typography.Text>
+                      <Typography.Text strong>读者简介</Typography.Text>
                       <Input.TextArea
                         rows={2}
                         disabled={archived}
                         value={metaPurpose}
+                        maxLength={240}
                         onChange={(e) => setMetaPurpose(e.target.value)}
                       />
                     </Flex>
                     <Flex vertical gap={4}>
-                      <Typography.Text strong>内部维护备注</Typography.Text>
+                      <Typography.Text strong>
+                        内部维护备注（仅管理端可见）
+                      </Typography.Text>
                       <Input.TextArea
                         rows={2}
                         disabled={archived}
                         value={metaNote}
+                        maxLength={500}
                         onChange={(e) => setMetaNote(e.target.value)}
                       />
                     </Flex>
                     <div>
                       <Button
-                        disabled={archived}
+                        type="primary"
+                        ghost
+                        disabled={archived || !metaName.trim()}
                         loading={actionBusy}
-                        onClick={() => void handleSaveMeta()}
+                        onClick={() => void handleSaveSettingsAndLimits()}
                       >
-                        保存基本信息
+                        保存信息与配额上限
                       </Button>
                     </div>
                   </Flex>
                 </Card>
-              </Flex>
-            ),
-          },
-          {
-            key: 'delivery',
-            label: '对外交付与版本历史',
-            children: (
-              <Flex vertical gap={16}>
-                <Card size="small" title="公开地址与下游契约说明">
-                  {server.visible ? (
-                    <Flex vertical gap={12}>
-                      <Descriptions size="small" column={1} bordered>
-                        {server.publicEndpoints.readerUrl && (
-                          <Descriptions.Item label="公开阅读页">
-                            <a
-                              href={server.publicEndpoints.readerUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {server.publicEndpoints.readerUrl}
-                            </a>
-                          </Descriptions.Item>
-                        )}
-                        <Descriptions.Item label="JSON Schema">
-                          <code>{server.publicEndpoints.schemaUrl}</code>
-                        </Descriptions.Item>
-                        <Descriptions.Item label="最新一期数据">
-                          <code>{server.publicEndpoints.latestUrl}</code>
-                        </Descriptions.Item>
-                        <Descriptions.Item label="栏目运行状态">
-                          <code>{server.publicEndpoints.statusUrl}</code>
-                        </Descriptions.Item>
-                      </Descriptions>
-
-                      {server.deliveryMode === 'api_only' && (
-                        <Alert
-                          type="info"
-                          showIcon
-                          message="当前为 api_only 模式（仍对外公开只读）"
-                          description="该模式仅隐藏 /feeds 阅读页入口，不提供鉴权控制；/api/feeds/<slug>/v<major>/* 仍可公开访问。"
-                        />
-                      )}
-
-                      <Alert
-                        type="warning"
-                        showIcon
-                        message="下游接入非保证边界（请务必向使用方说明）"
-                        description={
-                          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                            <li>
-                              <code>coverage = complete</code>{' '}
-                              仅表示本栏目配置的所有上游来源按规则完整返回，不代表覆盖全网所有事实。
-                            </li>
-                            <li>
-                              <code>contentState = empty</code>{' '}
-                              仅表示本次统计窗口内未提取到满足条件的新条目，不保证上游毫无动态。
-                            </li>
-                            <li>
-                              <code>checkOutcome = no_change</code>{' '}
-                              仅表示本次核查未产出新期并沿用上期，不保证外部原始页面未发生变更。
-                            </li>
-                          </ul>
-                        }
-                      />
-                    </Flex>
-                  ) : (
-                    <Alert
-                      type="info"
-                      showIcon
-                      message="栏目尚未公开"
-                      description="请先发布版本并执行一次正式出刊，确认内容后点击右上角「公开栏目」生成公开访问地址。"
-                    />
-                  )}
-                </Card>
 
                 <Card
                   size="small"
-                  title={`不可变版本历史（共 ${server.versions.length} 版）`}
+                  title={`已发布版本历史（共 ${server.versions.length} 个不可变快照）`}
                 >
                   <Table<AdminWorkflowVersionItem>
                     rowKey="releaseId"
@@ -949,32 +1436,33 @@ export function WorkflowDetailEditorView({
                         title: '版本号',
                         key: 'releaseNo',
                         render: (_, v) => (
-                          <Space>
+                          <Space wrap>
                             <Typography.Text strong>
-                              #{v.releaseNo}
+                              版本 #{v.releaseNo}
                             </Typography.Text>
-                            <Tag>v{v.contractMajor}</Tag>
+                            <Tag color="blue">契约 v{v.contractMajor}</Tag>
                             {v.releaseId === server.activeReleaseId && (
-                              <Tag color="green">当前激活</Tag>
+                              <Tag color="green">当前生效</Tag>
                             )}
-                            {v.restoredFromReleaseId && (
-                              <Tag color="blue">回滚生成</Tag>
-                            )}
+                            {v.restoredFromReleaseId && <Tag>回滚生成</Tag>}
                           </Space>
                         ),
                       },
                       {
-                        title: '来源依赖',
+                        title: '引用数据源',
                         key: 'sources',
                         render: (_, v) =>
                           v.sourceDependencies.length > 0
-                            ? v.sourceDependencies.join(', ')
+                            ? v.sourceDependencies
+                                .map((s) => sourceTitleMap.get(s) ?? s)
+                                .join('、')
                             : '—',
                       },
                       {
-                        title: '发布时间',
+                        title: '保存时间',
                         key: 'createdAt',
-                        render: (_, v) => formatIso(v.createdAt),
+                        render: (_, v) =>
+                          formatInTimezone(v.createdAt, server.timezone),
                       },
                       {
                         title: '操作',
@@ -989,7 +1477,7 @@ export function WorkflowDetailEditorView({
                             }
                             onClick={() => void handleRollback(v.releaseId)}
                           >
-                            回滚为此版
+                            回滚至此版
                           </Button>
                         ),
                       },
@@ -999,118 +1487,24 @@ export function WorkflowDetailEditorView({
               </Flex>
             ),
           },
-          {
-            key: 'runs',
-            label: `正式运行记录（${runs.length}）`,
-            children: (
-              <Card
-                size="small"
-                title="正式出刊与更正记录"
-                extra={
-                  <Space>
-                    <Button
-                      icon={<ReloadOutlined />}
-                      loading={runsLoading}
-                      onClick={() => void loadRuns()}
-                    >
-                      刷新
-                    </Button>
-                    <Button
-                      type="primary"
-                      disabled={archived || !server.latestReleaseId}
-                      loading={runPoll.polling}
-                      onClick={() => void handleTriggerFormalRun()}
-                    >
-                      立即执行一次正式出刊
-                    </Button>
-                  </Space>
-                }
-              >
-                <Table<AdminWorkflowRunItem>
-                  rowKey="runId"
-                  size="small"
-                  loading={runsLoading}
-                  dataSource={runs}
-                  pagination={{ pageSize: 15, hideOnSinglePage: true }}
-                  columns={[
-                    {
-                      title: '期次 ID',
-                      key: 'runId',
-                      render: (_, r) => (
-                        <Typography.Link
-                          onClick={() =>
-                            navigate(workflowRunDetailPath(workflowId, r.runId))
-                          }
-                        >
-                          <code>{r.runId.slice(0, 8)}</code>
-                        </Typography.Link>
-                      ),
-                    },
-                    {
-                      title: '状态 / 结果',
-                      key: 'state',
-                      render: (_, r) => (
-                        <Space size={4} wrap>
-                          <Tag
-                            color={
-                              r.state === 'success'
-                                ? 'green'
-                                : r.state === 'failed'
-                                  ? 'red'
-                                  : 'blue'
-                            }
-                          >
-                            {r.state}
-                          </Tag>
-                          {r.outcome && <Tag>{r.outcome}</Tag>}
-                          {r.coverage === 'partial' && (
-                            <Tag color="warning">部分覆盖</Tag>
-                          )}
-                          {r.withdrawnAt && <Tag color="default">已撤回</Tag>}
-                        </Space>
-                      ),
-                    },
-                    {
-                      title: '条目数',
-                      dataIndex: 'validItemCount',
-                      width: 80,
-                    },
-                    {
-                      title: '统计截止（asOf）',
-                      key: 'asOf',
-                      render: (_, r) => formatIso(r.asOf),
-                    },
-                    {
-                      title: '操作',
-                      key: 'actions',
-                      width: 90,
-                      render: (_, r) => (
-                        <Button
-                          type="link"
-                          size="small"
-                          onClick={() =>
-                            navigate(workflowRunDetailPath(workflowId, r.runId))
-                          }
-                        >
-                          详情
-                        </Button>
-                      ),
-                    },
-                  ]}
-                />
-              </Card>
-            ),
-          },
         ]}
       />
 
       <PublishChannelModal
-        open={publishChannelOpen}
+        open={publishWizardOpen}
         workflow={server}
         formalRuns={runs}
-        submitting={actionBusy}
-        onCancel={() => setPublishChannelOpen(false)}
-        onConfirm={(params) => void handlePublishChannel(params)}
+        latestPreview={currentPreview}
+        sourceTitleMap={sourceTitleMap}
+        onClose={() => setPublishWizardOpen(false)}
+        onWorkflowUpdated={(updated) => {
+          draft.syncServerDetail(updated, draft.isDirty);
+          void loadRuns();
+        }}
+        onRunsChanged={() => {
+          void loadRuns();
+          void draft.reload({ keepLocalDraft: true });
+        }}
       />
 
       <PauseScheduleModal

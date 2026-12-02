@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { CacheModule } from '../cache/cache.module';
 import { DailyBriefModule } from '../daily-brief/daily-brief.module';
 import { DatabaseModule } from '../database/database.module';
+import { HotListsModule } from '../host-lists/hot-lists.module';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { TaskRunsModule } from '../task-runs/task-runs.module';
@@ -29,6 +30,7 @@ import { WorkflowsConfigService } from './workflows.config';
   imports: [
     DatabaseModule,
     CacheModule,
+    HotListsModule,
     RuntimeSettingsModule,
     TaskRunsModule,
     TaskSchedulesModule,

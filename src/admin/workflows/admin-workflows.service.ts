@@ -25,6 +25,7 @@ import {
   WorkflowSlugConflictError,
 } from '../../database/repositories/workflow.repository';
 import type { Workflow } from '../../database/schemas/workflow.schema';
+import type { WorkflowPreview } from '../../database/schemas/workflow-preview.schema';
 import type { WorkflowResult } from '../../database/schemas/workflow-result.schema';
 import type { WorkflowVersion } from '../../database/schemas/workflow-version.schema';
 import { HotListsService } from '../../host-lists/hot-lists.service';
@@ -63,6 +64,8 @@ import type {
   AdminWorkflowCapabilitiesResponse,
   AdminWorkflowDailyUsage,
   AdminWorkflowDetail,
+  AdminWorkflowDiagnosticItem,
+  AdminWorkflowEvidenceBrief,
   AdminWorkflowPreviewItem,
   AdminWorkflowRunDetail,
   AdminWorkflowRunItem,
@@ -163,6 +166,7 @@ export class AdminWorkflowsService {
       templates: [...BUILTIN_WORKFLOW_TEMPLATES],
       officialPolicies,
       hotSources: this.hotListsService.getAllSources(),
+      hotSourceCatalog: this.hotListsService.getAllSourcesWithMetadata(),
       providers: {
         openaiConfigured: this.config.openaiConfigured,
         tavilyConfigured: this.tavilyClient.isConfigured(),
@@ -257,9 +261,7 @@ export class AdminWorkflowsService {
       }
       draftSpec = sourceVersion.spec;
     } else {
-      const tpl = getWorkflowTemplate(
-        input.templateId || 'official-announcements',
-      );
+      const tpl = getWorkflowTemplate(input.templateId || 'hot-ai-brief');
       if (!tpl) {
         throw new BadRequestException({
           code: 'invalid_request',
@@ -453,7 +455,7 @@ export class AdminWorkflowsService {
       runLimits: {
         searchCalls: 0,
         articleReads: 0,
-        modelCalls: 1,
+        modelCalls: 2,
         deadlineMs: 60_000,
       },
       dailyLimits: wf.dailyLimits,
@@ -474,6 +476,11 @@ export class AdminWorkflowsService {
       instruction: input.instruction,
       sampleJson: input.sampleJson,
       allowedPolicies: Object.keys(this.config.officialSources),
+      hotSources: this.hotListsService.getAllSources(),
+      reserveRepairCall: async () => {
+        const extra = await budget.reserve('model', 2);
+        return extra.allowed;
+      },
     });
 
     return {
@@ -590,32 +597,7 @@ export class AdminWorkflowsService {
       });
     }
 
-    let readerPreview: WorkflowReaderViewModel | null = null;
-    if (preview.state === 'success' && wf.draftSpec.output.readerView) {
-      readerPreview = renderReaderView(
-        wf.draftSpec.output.readerView,
-        preview.payload,
-      );
-    }
-
-    return {
-      previewId: preview._id,
-      workflowId: preview.workflowId,
-      draftHash: preview.draftHash,
-      inputMode: preview.inputMode,
-      sourceSnapshotId: preview.sourceSnapshotId,
-      state: preview.state,
-      payload: preview.payload,
-      provenance: preview.provenance,
-      diff: preview.diff,
-      snapshotId: preview.snapshotId,
-      readerPreview,
-      usage: preview.usage,
-      errorCode: preview.errorCode,
-      errorMessage: preview.errorMessage,
-      createdAt: preview.createdAt.toISOString(),
-      finishedAt: preview.finishedAt?.toISOString() ?? null,
-    };
+    return this.buildPreviewDto(wf, preview);
   }
 
   async publishVersion(
@@ -825,6 +807,7 @@ export class AdminWorkflowsService {
       releaseId?: string;
       correctsIssueId?: string;
       snapshotId?: string;
+      fromPreviewId?: string;
     },
     idempotencyKey: string,
     actor: string,
@@ -867,6 +850,179 @@ export class AdminWorkflowsService {
     const isCandidate = Boolean(
       input.releaseId && input.releaseId !== wf.activeReleaseId,
     );
+
+    // 路径 A：从已成功验证的同草稿摘要试跑直接晋升为正式期次（零额外搜索与模型消耗）
+    if (input.fromPreviewId) {
+      if (isCorrection) {
+        throw new BadRequestException({
+          code: 'invalid_request',
+          message: '试跑晋升不能与更正稿参数同时使用',
+        });
+      }
+      const preview = await this.withStorage(() =>
+        this.previews.findByWorkflowAndId(wf._id, input.fromPreviewId!),
+      );
+      if (!preview) {
+        throw new NotFoundException({
+          code: 'not_found',
+          message: '指定的试跑记录不存在或不属于当前栏目',
+        });
+      }
+      if (
+        preview.state !== 'success' ||
+        preview.payload === null ||
+        preview.payload === undefined
+      ) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_preview_not_promotable',
+          message:
+            '仅可将已成功产出有效内容的试跑记录晋升为正式期次（核查无新增不可晋升为首期）',
+        });
+      }
+      if (preview.draftHash !== version.draftHash) {
+        throw new ConflictException({
+          code: 'workflow_draft_hash_mismatch',
+          message:
+            '试跑结果对应的草稿与当前发布版本不一致，请重新试跑或运行正式期次',
+        });
+      }
+
+      const compiledRes = compileWorkflowSpec(version.spec, {
+        deliveryMode:
+          version.spec.output.deliveryMode ??
+          wf.publication.deliveryMode ??
+          'api_only',
+      });
+      if (!compiledRes.ok) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_spec_invalid',
+          message: '目标版本定义未通过静态校验',
+        });
+      }
+
+      for (const node of version.spec.nodes) {
+        if (node.kind === 'official.read') {
+          const policy =
+            typeof node.params.sourcePolicy === 'string'
+              ? node.params.sourcePolicy
+              : '';
+          if (this.config.getOfficialPrefixes(policy).length === 0) {
+            throw new UnprocessableEntityException({
+              code: 'workflow_source_policy_revoked',
+              message: `官方来源策略 "${policy}" 当前无有效授权前缀，无法晋升该试跑结果`,
+            });
+          }
+        }
+      }
+
+      const payloadIssues = compiledRes.compiled.validatePayload(
+        preview.payload,
+      );
+      if (payloadIssues.length > 0) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_output_invalid',
+          message: `试跑输出不符合版本契约: ${payloadIssues
+            .map((i) => `${i.path}: ${i.message}`)
+            .join('; ')}`,
+        });
+      }
+
+      const effectiveSnapshotId =
+        preview.snapshotId ?? preview.sourceSnapshotId;
+      const rawSnap = effectiveSnapshotId
+        ? await this.withStorage(() =>
+            this.evidence.findRawByWorkflowAndId(wf._id, effectiveSnapshotId),
+          )
+        : null;
+
+      const computed = computeWorkflowWindow(version.spec.window, now, {
+        cronExpression: wf.cronExpression,
+        timezone: wf.timezone,
+      });
+      const windowStart = rawSnap?.windowStart ?? computed.windowStart;
+      const asOf = rawSnap?.asOf ?? preview.finishedAt ?? now;
+
+      let cycleId: string | null = null;
+      let batchId: string | null = null;
+      if (
+        !isCandidate &&
+        wf.publication.visible &&
+        wf.publication.cycleId &&
+        wf.publication.activeMajor === version.contractMajor
+      ) {
+        const activeBatch = wf.publication.batches.find(
+          (b) => b.major === version.contractMajor && b.closedAt === null,
+        );
+        if (activeBatch) {
+          cycleId = wf.publication.cycleId;
+          batchId = activeBatch.batchId;
+        }
+      }
+
+      let validItemCount = 0;
+      if (Array.isArray(preview.payload)) {
+        validItemCount = preview.payload.length;
+      } else if (version.spec.output.readerView) {
+        const rv = renderReaderView(
+          version.spec.output.readerView,
+          preview.payload,
+        );
+        validItemCount =
+          rv.layout === 'list'
+            ? rv.items.length
+            : rv.groups.reduce((acc, g) => acc + g.items.length, 0);
+      } else if (preview.payload && typeof preview.payload === 'object') {
+        const firstArray = Object.values(
+          preview.payload as Record<string, unknown>,
+        ).find(Array.isArray);
+        validItemCount = Array.isArray(firstArray) ? firstArray.length : 1;
+      }
+
+      const occurrenceKey = `promote/${idempotencyKey.trim()}`;
+      const requestHash = sha256Canonical({
+        releaseId: version._id,
+        fromPreviewId: preview._id,
+      });
+
+      const promoted = await this.withStorage(() =>
+        this.results.createPromotedIdempotent({
+          runId: randomUUID(),
+          workflowId: wf._id,
+          releaseId: version._id,
+          contractMajor: version.contractMajor,
+          occurrenceKey,
+          requestHash,
+          runKind: isCandidate ? 'candidate' : 'manual',
+          actor,
+          cycleId,
+          batchId,
+          windowStart,
+          asOf,
+          now,
+          coverage: rawSnap?.coverage ?? 'complete',
+          partialReasons: rawSnap?.partialReasons ?? [],
+          validItemCount,
+          payload: preview.payload,
+          payloadHash: sha256Canonical(preview.payload),
+          provenance: preview.provenance,
+          snapshotId: effectiveSnapshotId ?? null,
+        }),
+      );
+
+      if (!promoted.ok) {
+        throw new ConflictException({
+          code: 'workflow_idempotency_conflict',
+          message: '同一 Idempotency-Key 被复用于不同参数的运行请求',
+        });
+      }
+
+      try {
+        await this.persistence.backfillPendingAudits(5, now);
+      } catch {
+        // 审计异步兜底
+      }
+      return { runId: promoted.result._id, state: promoted.result.state };
+    }
 
     let windowStart: Date;
     let asOf: Date;
@@ -1001,9 +1157,10 @@ export class AdminWorkflowsService {
         message: '运行记录不存在',
       });
     }
-    const version = await this.withStorage(() =>
-      this.versions.findById(run.releaseId),
-    );
+    const [version, snapCtx] = await Promise.all([
+      this.withStorage(() => this.versions.findById(run.releaseId)),
+      this.loadSnapshotContext(id, run.snapshotId),
+    ]);
     let readerPreview: WorkflowReaderViewModel | null = null;
     if (
       run.state === 'success' &&
@@ -1021,6 +1178,9 @@ export class AdminWorkflowsService {
       payload: run.payload,
       provenance: run.provenance,
       readerPreview,
+      evidenceMap: snapCtx.evidenceMap,
+      diagnostics: snapCtx.diagnostics,
+      snapshotExpiresAt: snapCtx.snapshotExpiresAt,
     };
   }
 
@@ -1291,21 +1451,133 @@ export class AdminWorkflowsService {
     };
   }
 
+  private resolveDisplaySourceName(
+    source: string,
+    sourceName?: string | null,
+  ): string | null {
+    if (sourceName) {
+      return this.hotListsService.getSourceTitle(sourceName);
+    }
+    const mapped = this.hotListsService.getSourceTitle(source);
+    return mapped !== source ? mapped : null;
+  }
+
+  private async loadSnapshotContext(
+    workflowId: string,
+    snapshotId: string | null | undefined,
+  ): Promise<{
+    evidenceMap: Record<string, AdminWorkflowEvidenceBrief> | null;
+    diagnostics: AdminWorkflowDiagnosticItem[];
+    snapshotExpiresAt: string | null;
+  }> {
+    if (!snapshotId) {
+      return { evidenceMap: null, diagnostics: [], snapshotExpiresAt: null };
+    }
+    const snap = await this.withStorage(() =>
+      this.evidence.findRawByWorkflowAndId(workflowId, snapshotId),
+    );
+    if (!snap) {
+      return { evidenceMap: null, diagnostics: [], snapshotExpiresAt: null };
+    }
+    const evidenceMap: Record<string, AdminWorkflowEvidenceBrief> = {};
+    for (const item of snap.items ?? []) {
+      evidenceMap[item.ref] = {
+        ref: item.ref,
+        source: item.source,
+        sourceName: this.resolveDisplaySourceName(item.source, item.sourceName),
+        canonicalUrl: item.canonicalUrl || item.url,
+        title: item.title,
+        excerpt: item.excerpt ?? null,
+        publishedAt: item.publishedAt ?? null,
+        observedAt: item.observedAt,
+      };
+    }
+    const diagnostics: AdminWorkflowDiagnosticItem[] = (
+      snap.sourceDiagnostics ?? []
+    ).map((d) => ({
+      nodeId: d.nodeId,
+      kind: d.kind,
+      status: d.status,
+      candidateCount: d.candidateCount,
+      truncatedCount: d.truncatedCount,
+      checkedCount: d.checkedCount,
+      detail: d.detail,
+    }));
+    return {
+      evidenceMap,
+      diagnostics,
+      snapshotExpiresAt: snap.expiresAt ? snap.expiresAt.toISOString() : null,
+    };
+  }
+
+  private async buildPreviewDto(
+    wf: Workflow,
+    preview: WorkflowPreview,
+  ): Promise<AdminWorkflowPreviewItem> {
+    let readerPreview: WorkflowReaderViewModel | null = null;
+    if (
+      preview.state === 'success' &&
+      preview.payload !== null &&
+      wf.draftSpec.output.readerView
+    ) {
+      readerPreview = renderReaderView(
+        wf.draftSpec.output.readerView,
+        preview.payload,
+      );
+    }
+    const effectiveSnapshotId = preview.snapshotId ?? preview.sourceSnapshotId;
+    const snapCtx = await this.loadSnapshotContext(wf._id, effectiveSnapshotId);
+
+    return {
+      previewId: preview._id,
+      workflowId: preview.workflowId,
+      draftHash: preview.draftHash,
+      inputMode: preview.inputMode,
+      sourceSnapshotId: preview.sourceSnapshotId,
+      state: preview.state,
+      payload: preview.payload,
+      provenance: preview.provenance,
+      diff: Array.isArray(preview.diff)
+        ? (preview.diff as Array<{
+            path: string;
+            before: unknown;
+            after: unknown;
+          }>)
+        : null,
+      snapshotId: preview.snapshotId,
+      snapshotExpiresAt: snapCtx.snapshotExpiresAt,
+      readerPreview,
+      evidenceMap: snapCtx.evidenceMap,
+      diagnostics: snapCtx.diagnostics,
+      usage: preview.usage,
+      errorCode: preview.errorCode,
+      errorMessage: preview.errorMessage,
+      createdAt: preview.createdAt.toISOString(),
+      finishedAt: preview.finishedAt?.toISOString() ?? null,
+    };
+  }
+
   private async buildWorkflowDetail(
     wf: Workflow,
   ): Promise<AdminWorkflowDetail> {
     const now = new Date();
-    const [summary, versionList, usageDoc, runningRuns] = await Promise.all([
-      this.buildWorkflowSummary(wf),
-      this.versions.listByWorkflow(wf._id, 20),
-      this.quotaUsage.getUsageForDate(wf._id, now),
-      this.results.listByWorkflow({
-        workflowId: wf._id,
-        page: 1,
-        limit: 1,
-        state: 'running',
-      }),
-    ]);
+    const [summary, versionList, usageDoc, runningRuns, latestPreviewDoc] =
+      await Promise.all([
+        this.buildWorkflowSummary(wf),
+        this.versions.listByWorkflow(wf._id, 20),
+        this.quotaUsage.getUsageForDate(wf._id, now),
+        this.results.listByWorkflow({
+          workflowId: wf._id,
+          page: 1,
+          limit: 1,
+          state: 'running',
+        }),
+        this.previews.findLatestByWorkflow(wf._id),
+      ]);
+
+    const latestPreview = latestPreviewDoc
+      ? await this.buildPreviewDto(wf, latestPreviewDoc)
+      : null;
 
     const { dateUtc, resetsAt } = workflowQuotaUtcWindow(now);
     const dailyUsage: AdminWorkflowDailyUsage = {
@@ -1328,6 +1600,7 @@ export class AdminWorkflowsService {
       dailyUsage,
       versions: versionList.map(toVersionDto),
       hasRunningTask: runningRuns.total > 0,
+      latestPreview,
       publicEndpoints: {
         readerUrl:
           isVisible && wf.publication.deliveryMode === 'reader_and_api'

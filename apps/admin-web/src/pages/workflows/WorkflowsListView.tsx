@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   Collapse,
+  Empty,
   Flex,
   Input,
   Space,
@@ -12,18 +13,21 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import {
+  ExportOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+} from '@ant-design/icons';
 import type { AdminWorkflowSummary } from '@contracts';
 import { describeAdminError, listWorkflows } from '../../api/admin';
 import { navigate } from '../../router';
 import { workflowDetailPath, WORKFLOWS_NEW_PATH } from './navigation';
-
-function formatIso(value: string | null): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('zh-CN', { hour12: false });
-}
+import {
+  describeSchedulePlan,
+  formatInTimezone,
+  formatRunState,
+  runStateColor,
+} from './utils/workflowLabels';
 
 export function WorkflowsListView() {
   const [items, setItems] = useState<AdminWorkflowSummary[]>([]);
@@ -63,8 +67,8 @@ export function WorkflowsListView() {
             自定义简报工作流
           </Typography.Title>
           <Typography.Text type="secondary">
-            按模板或自然语言创建结构化情报简报，经试跑确认后公开为阅读页与固定版本
-            JSON API。
+            从站内热榜或授权官网自动提炼结构化简报，试跑验证后一键上线为公开阅读页与版本化
+            JSON 接口。
           </Typography.Text>
         </div>
         <Space>
@@ -80,7 +84,7 @@ export function WorkflowsListView() {
             icon={<PlusOutlined />}
             onClick={() => navigate(WORKFLOWS_NEW_PATH)}
           >
-            新建栏目
+            新建简报栏目
           </Button>
         </Space>
       </Flex>
@@ -90,10 +94,13 @@ export function WorkflowsListView() {
       {blockingItems.length > 0 && (
         <Card
           size="small"
+          style={{ borderColor: '#ffa39e', background: '#fff2f0' }}
           title={
             <Space>
-              <Tag color="error">阻塞</Tag>
-              <span>需要立即处理（{blockingItems.length}）</span>
+              <Tag color="error">需处理</Tag>
+              <span>
+                存在运行阻塞或首期缺失的栏目（{blockingItems.length}）
+              </span>
             </Space>
           }
         >
@@ -106,16 +113,18 @@ export function WorkflowsListView() {
                 gap={8}
                 wrap
               >
-                <Space>
+                <Space wrap>
                   <Typography.Text strong>{wf.name}</Typography.Text>
                   <Typography.Text code>{wf.slug}</Typography.Text>
                   <Typography.Text type="danger">
-                    {wf.attentionReason ?? '存在阻塞异常'}
+                    {wf.attentionReason ?? '最近运行异常，请进入工作台排查'}
                   </Typography.Text>
                 </Space>
                 <Button
                   size="small"
-                  type="link"
+                  type="primary"
+                  danger
+                  ghost
                   onClick={() => navigate(workflowDetailPath(wf.id))}
                 >
                   进入排查
@@ -134,11 +143,8 @@ export function WorkflowsListView() {
               key: 'notice',
               label: (
                 <Space>
-                  <Tag color="warning">提示</Tag>
-                  <span>
-                    非阻塞异常提醒（{noticeItems.length}
-                    ，如部分来源覆盖或已暂停）
-                  </span>
+                  <Tag color="warning">提醒</Tag>
+                  <span>一般状态提醒（{noticeItems.length}）</span>
                 </Space>
               ),
               children: (
@@ -151,10 +157,10 @@ export function WorkflowsListView() {
                       gap={8}
                       wrap
                     >
-                      <Space>
+                      <Space wrap>
                         <Typography.Text strong>{wf.name}</Typography.Text>
                         <Typography.Text type="secondary">
-                          {wf.attentionReason ?? '请留意最新运行状态'}
+                          {wf.attentionReason ?? '请留意最近运行状态'}
                         </Typography.Text>
                       </Space>
                       <Button
@@ -184,8 +190,8 @@ export function WorkflowsListView() {
           <Flex gap={12} align="center" wrap>
             <Input.Search
               allowClear
-              placeholder="按来源依赖过滤（如 cls 或 policy:xxx）"
-              style={{ width: 280 }}
+              placeholder="按来源过滤（如 cls、36kr 或官网策略名）"
+              style={{ width: 290 }}
               value={sourceDependency}
               onChange={(e) => setSourceDependency(e.target.value)}
               onSearch={() => void load()}
@@ -204,103 +210,157 @@ export function WorkflowsListView() {
           </Typography.Text>
         </Flex>
 
-        <Table<AdminWorkflowSummary>
-          rowKey="id"
-          loading={loading}
-          dataSource={items}
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          columns={[
-            {
-              title: '栏目',
-              key: 'name',
-              render: (_, wf) => (
-                <Flex vertical gap={2}>
-                  <Space size={6}>
-                    <Typography.Link
-                      strong
+        {!loading &&
+        items.length === 0 &&
+        !sourceDependency.trim() &&
+        !includeArchived ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={
+              <Flex vertical gap={4} align="center">
+                <Typography.Text>还没有创建任何自定义简报栏目</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  推荐使用「热榜 AI 精选简报」模板，无需额外白名单即可在 1
+                  分钟内完成试跑与上线。
+                </Typography.Text>
+              </Flex>
+            }
+          >
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => navigate(WORKFLOWS_NEW_PATH)}
+            >
+              新建首个简报栏目
+            </Button>
+          </Empty>
+        ) : (
+          <Table<AdminWorkflowSummary>
+            rowKey="id"
+            loading={loading}
+            dataSource={items}
+            pagination={{ pageSize: 20, hideOnSinglePage: true }}
+            columns={[
+              {
+                title: '简报栏目',
+                key: 'name',
+                render: (_, wf) => (
+                  <Flex vertical gap={2}>
+                    <Space size={6} wrap>
+                      <Typography.Link
+                        strong
+                        onClick={() => navigate(workflowDetailPath(wf.id))}
+                      >
+                        {wf.name}
+                      </Typography.Link>
+                      <Typography.Text code style={{ fontSize: 12 }}>
+                        {wf.slug}
+                      </Typography.Text>
+                      {wf.archivedAt && <Tag>已归档</Tag>}
+                    </Space>
+                    {wf.purpose && (
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 12 }}
+                        ellipsis={{ tooltip: wf.purpose }}
+                      >
+                        {wf.purpose}
+                      </Typography.Text>
+                    )}
+                  </Flex>
+                ),
+              },
+              {
+                title: '上线状态',
+                key: 'visibility',
+                width: 190,
+                render: (_, wf) =>
+                  wf.visible ? (
+                    <Space size={4} wrap>
+                      <Tag color="green">已上线</Tag>
+                      <Tag color="blue">
+                        {wf.deliveryMode === 'api_only'
+                          ? '仅 JSON 接口'
+                          : '阅读页 + API'}
+                      </Tag>
+                      {wf.activeMajor !== null && <Tag>v{wf.activeMajor}</Tag>}
+                    </Space>
+                  ) : (
+                    <Tag>{wf.everPublished ? '已下线' : '草稿调试中'}</Tag>
+                  ),
+              },
+              {
+                title: '自动排期',
+                key: 'schedule',
+                width: 220,
+                render: (_, wf) => (
+                  <Flex vertical gap={2}>
+                    <Space size={4} wrap>
+                      <Tag
+                        color={wf.scheduleEnabled ? 'processing' : 'default'}
+                      >
+                        {describeSchedulePlan(
+                          wf.schedulePlan,
+                          wf.scheduleEnabled,
+                        )}
+                      </Tag>
+                    </Space>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {wf.scheduleEnabled && wf.nextRunAt
+                        ? `下次：${formatInTimezone(wf.nextRunAt, wf.timezone)}`
+                        : `时区：${wf.timezone}`}
+                    </Typography.Text>
+                  </Flex>
+                ),
+              },
+              {
+                title: '最近运行',
+                key: 'latestRun',
+                width: 190,
+                render: (_, wf) => (
+                  <Flex vertical gap={2}>
+                    <div>
+                      <Tag color={runStateColor(wf.latestRunState)}>
+                        {formatRunState(wf.latestRunState)}
+                      </Tag>
+                    </div>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {formatInTimezone(wf.latestRunAt, wf.timezone)}
+                    </Typography.Text>
+                  </Flex>
+                ),
+              },
+              {
+                title: '操作',
+                key: 'actions',
+                width: 150,
+                render: (_, wf) => (
+                  <Space size={4}>
+                    <Button
+                      type="link"
+                      size="small"
                       onClick={() => navigate(workflowDetailPath(wf.id))}
                     >
-                      {wf.name}
-                    </Typography.Link>
-                    {wf.archivedAt && <Tag>已归档</Tag>}
+                      工作台
+                    </Button>
+                    {wf.visible && wf.deliveryMode === 'reader_and_api' && (
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<ExportOutlined />}
+                        href={`/feeds/${wf.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        阅读页
+                      </Button>
+                    )}
                   </Space>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {wf.slug}
-                    {wf.purpose ? ` · ${wf.purpose}` : ''}
-                  </Typography.Text>
-                </Flex>
-              ),
-            },
-            {
-              title: '公开状态',
-              key: 'visibility',
-              width: 170,
-              render: (_, wf) =>
-                wf.visible ? (
-                  <Space size={4} wrap>
-                    <Tag color="green">已公开</Tag>
-                    <Tag>
-                      {wf.deliveryMode === 'api_only'
-                        ? '仅 API'
-                        : '阅读页 + API'}
-                    </Tag>
-                    {wf.activeMajor !== null && <Tag>v{wf.activeMajor}</Tag>}
-                  </Space>
-                ) : (
-                  <Tag>{wf.everPublished ? '已取消公开' : '未公开草稿'}</Tag>
                 ),
-            },
-            {
-              title: '定时调度',
-              key: 'schedule',
-              width: 200,
-              render: (_, wf) => (
-                <Flex vertical gap={2}>
-                  <Space size={4}>
-                    <Tag color={wf.scheduleEnabled ? 'blue' : 'default'}>
-                      {wf.scheduleEnabled ? '运行中' : '未开启'}
-                    </Tag>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {wf.timezone}
-                    </Typography.Text>
-                  </Space>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    下次：{formatIso(wf.nextRunAt)}
-                  </Typography.Text>
-                </Flex>
-              ),
-            },
-            {
-              title: '最近运行',
-              key: 'latestRun',
-              width: 180,
-              render: (_, wf) => (
-                <Flex vertical gap={2}>
-                  <Typography.Text style={{ fontSize: 12 }}>
-                    {wf.latestRunState ?? '尚未运行'}
-                  </Typography.Text>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {formatIso(wf.latestRunAt)}
-                  </Typography.Text>
-                </Flex>
-              ),
-            },
-            {
-              title: '操作',
-              key: 'actions',
-              width: 110,
-              render: (_, wf) => (
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => navigate(workflowDetailPath(wf.id))}
-                >
-                  管理
-                </Button>
-              ),
-            },
-          ]}
-        />
+              },
+            ]}
+          />
+        )}
       </Card>
     </Flex>
   );

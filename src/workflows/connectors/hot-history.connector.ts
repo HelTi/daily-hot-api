@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { HotItemRepository } from '../../database/repositories/hot-item.repository';
+import { HotListsService } from '../../host-lists/hot-lists.service';
 import type { FetchResult } from '../../scheduler/tasks/fetch-hot-data.task';
 import { FetchHotDataTask } from '../../scheduler/tasks/fetch-hot-data.task';
 import type { WorkflowEvidenceItem } from '../workflow.types';
@@ -26,7 +27,12 @@ export class HotHistoryConnector {
   constructor(
     private readonly fetchHotDataTask: FetchHotDataTask,
     private readonly hotItemRepository: HotItemRepository,
+    @Optional() private readonly hotListsService?: HotListsService,
   ) {}
+
+  private resolveSourceTitle(source: string): string {
+    return this.hotListsService?.getSourceTitle(source) ?? source;
+  }
 
   /**
    * `hot.list` 节点：复用 FetchHotDataTask（尊重来源启停配置与历史写入规则），
@@ -80,7 +86,7 @@ export class HotHistoryConnector {
         items.push({
           ref: `H${items.length + 1}`,
           source,
-          sourceName: source,
+          sourceName: this.resolveSourceTitle(source),
           url: row.url,
           canonicalUrl: canonical,
           title: row.title.trim(),
@@ -166,7 +172,7 @@ export class HotHistoryConnector {
           items.push({
             ref: `HIST${items.length + 1}`,
             source,
-            sourceName: source,
+            sourceName: this.resolveSourceTitle(source),
             url: doc.url,
             canonicalUrl: canonical,
             title: doc.title.trim(),

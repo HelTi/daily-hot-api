@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   OnApplicationBootstrap,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -14,17 +15,21 @@ import type {
   Workflow,
   WorkflowPublicationBatch,
 } from '../database/schemas/workflow.schema';
+import { HotListsService } from '../host-lists/hot-lists.service';
 import { isValidWorkflowSlug, renderReaderView } from './definition';
 import {
   PublicFeedStatusDto,
   ReaderStatusPresentation,
   computeFeedStatus,
+  formatCardPublishedAt,
+  formatScheduleSummary,
   formatTimeInTimezone,
   formatTimezoneLabel,
   presentReaderStatus,
 } from './feed-presentation';
 import type {
   WorkflowJsonSchema,
+  WorkflowReaderCardItem,
   WorkflowReaderViewModel,
 } from './workflow.types';
 import { WorkflowsConfigService } from './workflows.config';
@@ -38,6 +43,8 @@ export interface PublicDirectoryItem {
   name: string;
   purpose: string;
   timezoneLabel: string;
+  scheduleSummary: string;
+  itemCount: number | null;
   latestHeadline: string;
   href: string;
 }
@@ -80,6 +87,7 @@ export class FeedsPublicService implements OnApplicationBootstrap {
     private readonly workflows: WorkflowRepository,
     private readonly versions: WorkflowVersionRepository,
     private readonly results: WorkflowResultRepository,
+    @Optional() private readonly hotListsService?: HotListsService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -219,6 +227,11 @@ export class FeedsPublicService implements OnApplicationBootstrap {
           name: wf.name,
           purpose: wf.purpose || '定时生成的结构化资讯简报',
           timezoneLabel: tzLabel,
+          scheduleSummary: formatScheduleSummary(
+            wf.schedulePlan,
+            wf.scheduleEnabled,
+          ),
+          itemCount: latest ? latest.validItemCount : null,
           latestHeadline,
           href: `/feeds/${wf.slug}`,
         };
@@ -294,15 +307,45 @@ export class FeedsPublicService implements OnApplicationBootstrap {
     });
     const presentation = presentReaderStatus(status, { isFixedIssue });
 
+    const timezone = workflow.timezone || 'Asia/Shanghai';
     let cards: WorkflowReaderViewModel | null = null;
     if (targetEdition && editionVersion?.spec.output.readerView) {
-      cards = renderReaderView(
+      const rawCards = renderReaderView(
         editionVersion.spec.output.readerView,
         targetEdition.payload,
       );
-    }
+      const formatCardItem = (
+        item: WorkflowReaderCardItem,
+      ): WorkflowReaderCardItem => ({
+        ...item,
+        ...(item.sourceName
+          ? {
+              sourceName:
+                this.hotListsService?.getSourceTitle(item.sourceName) ??
+                item.sourceName,
+            }
+          : {}),
+        ...(item.publishedAt
+          ? { publishedAt: formatCardPublishedAt(item.publishedAt, timezone) }
+          : {}),
+      });
 
-    const timezone = workflow.timezone || 'Asia/Shanghai';
+      cards =
+        rawCards.layout === 'list'
+          ? {
+              layout: 'list',
+              items: rawCards.items.map(formatCardItem),
+            }
+          : {
+              layout: 'grouped',
+              groups: rawCards.groups.map((group) => ({
+                title:
+                  this.hotListsService?.getSourceTitle(group.title) ??
+                  group.title,
+                items: group.items.map(formatCardItem),
+              })),
+            };
+    }
     const recentIssues = recentRaw.map((item) => ({
       issueId: item._id,
       label: formatTimeInTimezone(item.asOf, timezone),

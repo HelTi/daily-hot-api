@@ -355,11 +355,13 @@ export class AiWorkflowClient {
     };
   }
 
-  /** 自然语言编译草稿建议：所有返回定义原样通过阶段 1 编译器检验。 */
+  /** 自然语言编译草稿建议：所有返回定义原样通过阶段 1 编译器检验，支持在预算允许时携带静态错误自动修复 1 次。 */
   async compileDraft(input: {
     instruction: string;
     sampleJson?: unknown;
     allowedPolicies: string[];
+    hotSources?: string[];
+    reserveRepairCall?: () => Promise<boolean>;
     signal?: AbortSignal;
     modelSnapshot?: WorkflowRuntimeModelSnapshot;
   }): Promise<CompileDraftResult> {
@@ -381,75 +383,129 @@ export class AiWorkflowClient {
     }));
 
     const systemPrompt = [
-      '你是自定义简报工作流编译器，只能从给定节点目录选择节点并输出合法 JSON：',
-      '{"summary":"一句中文说明理解结果","spec":{WorkflowSpecV1},"scheduleSuggestion":{"plan":{...},"timezone":"Asia/Shanghai"}|null}',
-      '所有 object Schema 必须显式设置 additionalProperties: false；禁止生成未登记节点。',
+      '你是自定义简报工作流编译器，必须从给定节点目录选择节点并输出合法 JSON：',
+      '{"summary":"一句中文说明理解结果","spec":{...},"scheduleSuggestion":{"plan":{"frequency":"daily","time":"09:00"},"timezone":"Asia/Shanghai"}|null}',
+      'WorkflowSpecV1 硬性约束：',
+      '1. spec.formatVersion 固定为 1；',
+      '2. spec.window 为 {"hours":24,"basis":"observedAt"|"publishedAt"} 或 {"mode":"previous_slot","basis":"observedAt"|"publishedAt","initialHours":24,"maxHours":168}（maxHours <= 336）；',
+      '3. spec.limits: searchCalls(0..6)、articleReads(0..12)、modelCalls(0..3，使用 ai.extract 时至少 2)、maxEvidence(1..40)、deadlineMs(5000..180000)；',
+      '4. spec.nodes 每项含 id、kind、version:1、inputs:string[]、params:{}。若无已授权官网策略，优先使用 hot.list + history.read + evidence.select + ai.extract + rows.select；',
+      '5. spec.coverage 含 requiredInputs:string[]、onIncomplete:"publish_verified"|"retain_previous"、onEmpty:"retain_previous"|"publish_empty"；',
+      '6. spec.output 含 deliveryMode("reader_and_api"|"api_only")、shape、schema、fieldSemantics、readerView（当 deliveryMode 为 reader_and_api 时必填，且 card.sourceUrl 必须绑定到来自 evidence.canonicalUrl 或 evidence.url 的输出字段）；',
+      '7. 所有 JSON Schema 的 object 层级必须显式设置 additionalProperties: false，严禁输出未登记节点或模型直出 URL。',
     ].join('\n');
 
-    const userPrompt = [
+    const baseUserParts = [
       `管理员需求：\n${input.instruction}`,
-      `已授权官网策略：${input.allowedPolicies.join(', ') || '无'}`,
+      `已授权官网策略：${input.allowedPolicies.join(', ') || '无（请使用热榜或历史节点，不要使用 official.read）'}`,
+      input.hotSources?.length
+        ? `可用热榜来源代码（示例）：${input.hotSources.slice(0, 30).join(', ')}`
+        : '',
       `可用节点目录：\n${JSON.stringify(capabilities)}`,
       input.sampleJson !== undefined
         ? `管理员提供的期望输出样例：\n${JSON.stringify(input.sampleJson)}`
         : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    ].filter(Boolean);
 
-    const completion = await this.adapter.completeJson({
-      snapshot,
-      systemPrompt,
-      userPrompt,
-      signal: input.signal,
-    });
+    let totalPromptTokens = 0;
+    let totalCompletionTokens = 0;
+    let repairFeedback = '';
 
-    const cleaned = stripMarkdownFences(completion.content);
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(cleaned) as Record<string, unknown>;
-    } catch (err) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (attempt === 1) {
+        if (!input.reserveRepairCall || !(await input.reserveRepairCall())) {
+          break;
+        }
+      }
+
+      const userPrompt = repairFeedback
+        ? `${baseUserParts.join('\n\n')}\n\n上一次生成的 spec 未通过静态编译器校验，请逐条修复以下错误并重新输出完整 JSON：\n${repairFeedback}`
+        : baseUserParts.join('\n\n');
+
+      const completion = await this.adapter.completeJson({
+        snapshot,
+        systemPrompt,
+        userPrompt,
+        signal: input.signal,
+      });
+      if (completion.promptTokens) totalPromptTokens += completion.promptTokens;
+      if (completion.completionTokens) {
+        totalCompletionTokens += completion.completionTokens;
+      }
+
+      const cleaned = stripMarkdownFences(completion.content);
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(cleaned) as Record<string, unknown>;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (attempt === 0 && input.reserveRepairCall) {
+          repairFeedback = `/: JSON 解析失败 (${errMsg})`;
+          continue;
+        }
+        return {
+          spec: null,
+          summary: '模型编译输出无法解析为 JSON',
+          issues: [
+            {
+              path: '/',
+              code: 'compile_invalid_json',
+              message: errMsg,
+            },
+          ],
+          model: snapshot.model,
+          promptTokens: totalPromptTokens || undefined,
+          completionTokens: totalCompletionTokens || undefined,
+        };
+      }
+
+      const compiled = compileWorkflowSpec(parsed.spec);
+      if (!compiled.ok) {
+        if (attempt === 0 && input.reserveRepairCall) {
+          repairFeedback = compiled.issues
+            .map((i) => `${i.path} [${i.code}]: ${i.message}`)
+            .join('\n');
+          continue;
+        }
+        return {
+          spec: null,
+          summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+          scheduleSuggestion:
+            (parsed.scheduleSuggestion as CompileDraftResult['scheduleSuggestion']) ??
+            null,
+          issues: compiled.issues,
+          model: snapshot.model,
+          promptTokens: totalPromptTokens || undefined,
+          completionTokens: totalCompletionTokens || undefined,
+        };
+      }
+
       return {
-        spec: null,
-        summary: '模型编译输出无法解析为 JSON',
-        issues: [
-          {
-            path: '/',
-            code: 'compile_invalid_json',
-            message: err instanceof Error ? err.message : String(err),
-          },
-        ],
-        model: snapshot.model,
-        promptTokens: completion.promptTokens,
-        completionTokens: completion.completionTokens,
-      };
-    }
-
-    const compiled = compileWorkflowSpec(parsed.spec);
-    if (!compiled.ok) {
-      return {
-        spec: null,
+        spec: compiled.compiled.spec,
         summary: typeof parsed.summary === 'string' ? parsed.summary : '',
         scheduleSuggestion:
           (parsed.scheduleSuggestion as CompileDraftResult['scheduleSuggestion']) ??
           null,
-        issues: compiled.issues,
+        issues: [],
         model: snapshot.model,
-        promptTokens: completion.promptTokens,
-        completionTokens: completion.completionTokens,
+        promptTokens: totalPromptTokens || undefined,
+        completionTokens: totalCompletionTokens || undefined,
       };
     }
 
     return {
-      spec: compiled.compiled.spec,
-      summary: typeof parsed.summary === 'string' ? parsed.summary : '',
-      scheduleSuggestion:
-        (parsed.scheduleSuggestion as CompileDraftResult['scheduleSuggestion']) ??
-        null,
-      issues: [],
+      spec: null,
+      summary: '模型编译未通过静态校验',
+      issues: [
+        {
+          path: '/',
+          code: 'compile_repair_exhausted',
+          message: repairFeedback || '编译失败',
+        },
+      ],
       model: snapshot.model,
-      promptTokens: completion.promptTokens,
-      completionTokens: completion.completionTokens,
+      promptTokens: totalPromptTokens || undefined,
+      completionTokens: totalCompletionTokens || undefined,
     };
   }
 }

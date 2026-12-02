@@ -312,6 +312,7 @@ export class AdminWorkflowsController {
       releaseId?: string;
       correctsIssueId?: string;
       snapshotId?: string;
+      fromPreviewId?: string;
     },
     @Headers('idempotency-key') idempotencyKey = '',
   ) {

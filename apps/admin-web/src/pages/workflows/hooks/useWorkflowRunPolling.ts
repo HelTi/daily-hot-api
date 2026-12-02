@@ -12,12 +12,18 @@ import {
 } from '../../../api/admin';
 import { createIdempotencyKey } from '../navigation';
 
-export function useWorkflowPreviewPolling(workflowId: string) {
-  const [preview, setPreview] = useState<AdminWorkflowPreviewItem | null>(null);
+export function useWorkflowPreviewPolling(
+  workflowId: string,
+  initialPreview?: AdminWorkflowPreviewItem | null,
+) {
+  const [preview, setPreview] = useState<AdminWorkflowPreviewItem | null>(
+    initialPreview ?? null,
+  );
   const [polling, setPolling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hydratedPreviewIdRef = useRef<string | null>(null);
 
   const stop = useCallback(() => {
     if (timerRef.current) {
@@ -33,6 +39,63 @@ export function useWorkflowPreviewPolling(workflowId: string) {
 
   useEffect(() => stop, [stop]);
 
+  const pollExistingPreview = useCallback(
+    (previewId: string) => {
+      stop();
+      setError(null);
+      setPolling(true);
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const deadline = Date.now() + 180_000;
+
+      const poll = async () => {
+        if (controller.signal.aborted) return;
+        try {
+          const detail = await getWorkflowPreview(
+            workflowId,
+            previewId,
+            controller.signal,
+          );
+          if (controller.signal.aborted) return;
+          setPreview(detail);
+          if (detail.state === 'success' || detail.state === 'failed') {
+            setPolling(false);
+            return;
+          }
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          setError(describeAdminError(err));
+          setPolling(false);
+          return;
+        }
+
+        if (Date.now() >= deadline) {
+          setError('试跑等待超时，请稍后刷新查看结果');
+          setPolling(false);
+          return;
+        }
+        timerRef.current = setTimeout(() => void poll(), 1200);
+      };
+
+      timerRef.current = setTimeout(() => void poll(), 400);
+    },
+    [stop, workflowId],
+  );
+
+  // 页面首次加载或切换栏目时自动回填服务端保存的最近一次试跑结果
+  useEffect(() => {
+    if (!initialPreview) return;
+    if (hydratedPreviewIdRef.current === initialPreview.previewId) return;
+    hydratedPreviewIdRef.current = initialPreview.previewId;
+    setPreview((prev) => prev ?? initialPreview);
+    if (
+      initialPreview.state === 'queued' ||
+      initialPreview.state === 'running'
+    ) {
+      pollExistingPreview(initialPreview.previewId);
+    }
+  }, [initialPreview, pollExistingPreview]);
+
   const start = useCallback(
     async (input: {
       draftHash: string;
@@ -42,52 +105,19 @@ export function useWorkflowPreviewPolling(workflowId: string) {
       stop();
       setError(null);
       setPolling(true);
-      const controller = new AbortController();
-      abortRef.current = controller;
-
       try {
         const key = createIdempotencyKey();
         const accepted = await triggerWorkflowPreview(workflowId, input, key);
-        const deadline = Date.now() + 180_000;
-
-        const poll = async () => {
-          if (controller.signal.aborted) return;
-          try {
-            const detail = await getWorkflowPreview(
-              workflowId,
-              accepted.previewId,
-              controller.signal,
-            );
-            if (controller.signal.aborted) return;
-            setPreview(detail);
-            if (detail.state === 'success' || detail.state === 'failed') {
-              setPolling(false);
-              return;
-            }
-          } catch (err) {
-            if (controller.signal.aborted) return;
-            setError(describeAdminError(err));
-            setPolling(false);
-            return;
-          }
-
-          if (Date.now() >= deadline) {
-            setError('试跑等待超时，请稍后刷新查看结果');
-            setPolling(false);
-            return;
-          }
-          timerRef.current = setTimeout(() => void poll(), 1500);
-        };
-
-        timerRef.current = setTimeout(() => void poll(), 500);
+        hydratedPreviewIdRef.current = accepted.previewId;
+        pollExistingPreview(accepted.previewId);
+        return accepted.previewId;
       } catch (err) {
-        if (!controller.signal.aborted) {
-          setError(describeAdminError(err));
-          setPolling(false);
-        }
+        setError(describeAdminError(err));
+        setPolling(false);
+        return null;
       }
     },
-    [stop, workflowId],
+    [pollExistingPreview, stop, workflowId],
   );
 
   return { preview, polling, error, start, stop };
@@ -167,6 +197,7 @@ export function useWorkflowRunPolling(
       releaseId?: string;
       correctsIssueId?: string;
       snapshotId?: string;
+      fromPreviewId?: string;
     }) => {
       stop();
       setError(null);

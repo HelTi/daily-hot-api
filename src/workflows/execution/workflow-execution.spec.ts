@@ -1004,5 +1004,102 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
         'ssrf_private_ip',
       );
     });
+
+    it('resumes directly from snapshot when resumeSnapshotId is provided (zero search and article reads)', async () => {
+      const asOf = new Date('2026-12-01T08:30:00+08:00');
+      const windowStart = new Date('2026-11-30T08:30:00+08:00');
+      const tavilySearch = jest.fn();
+      const deepseekSearch = jest.fn().mockResolvedValue([
+        {
+          title: '版本 2.1',
+          url: 'https://releases.example.org/notes/2-1',
+          content: '10:00 发布',
+        },
+      ]);
+      const fetchOfficialPage = jest.fn((url: string) =>
+        Promise.resolve({
+          finalUrl: url,
+          contentType: 'text/html',
+          bodyText:
+            '<html><head><script type="application/ld+json">{"datePublished":"2026-11-30T10:00:00+08:00"}</script></head><body><h1>示例工具</h1><p>新增批量导出功能</p></body></html>',
+          byteLength: 160,
+        }),
+      );
+      let call = 0;
+      const aiComplete = jest.fn(() => {
+        call += 1;
+        return Promise.resolve({
+          content: JSON.stringify({
+            rows: [
+              {
+                primaryRef: 'E1',
+                refs: ['E1'],
+                fields: {
+                  product: '示例工具',
+                  change:
+                    call === 1 ? '初版表述存在笔误' : '更正后的准确功能说明',
+                },
+              },
+            ],
+          }),
+          promptTokens: 120,
+          completionTokens: 50,
+        });
+      });
+
+      const harness = buildHarness({
+        tavilySearch,
+        deepseekSearch,
+        fetchOfficialPage,
+        aiComplete,
+      });
+
+      const wfId = randomUUID();
+      const first = await harness.executor.execute({
+        workflowId: wfId,
+        runId: randomUUID(),
+        attemptSeq: 1,
+        spec: OFFICIAL_ANNOUNCEMENTS_SPEC,
+        windowStart,
+        asOf,
+        dailyLimits: { searchCalls: 10, articleReads: 20, modelCalls: 10 },
+        now: () => asOf,
+      });
+      expect(first.state).toBe('success');
+      expect(first.snapshotId).toBeTruthy();
+
+      deepseekSearch.mockClear();
+      fetchOfficialPage.mockClear();
+
+      const resumed = await harness.executor.execute({
+        workflowId: wfId,
+        runId: randomUUID(),
+        attemptSeq: 1,
+        spec: OFFICIAL_ANNOUNCEMENTS_SPEC,
+        windowStart,
+        asOf,
+        dailyLimits: { searchCalls: 10, articleReads: 20, modelCalls: 10 },
+        resumeSnapshotId: first.snapshotId,
+        now: () => asOf,
+      });
+
+      expect(resumed.state).toBe('success');
+      expect(resumed.snapshotId).toBe(first.snapshotId);
+      expect(resumed.usage.searchCalls).toBe(0);
+      expect(resumed.usage.articleReads).toBe(0);
+      expect(resumed.usage.modelCalls).toBe(1);
+      expect(deepseekSearch).not.toHaveBeenCalled();
+      expect(fetchOfficialPage).not.toHaveBeenCalled();
+      expect(resumed.payload).toEqual({
+        updates: [
+          {
+            product: '示例工具',
+            change: '更正后的准确功能说明',
+            publishedAt: '2026-11-30T02:00:00.000Z',
+            sourceUrl: 'https://releases.example.org/notes/2-1',
+          },
+        ],
+      });
+    });
   });
 });

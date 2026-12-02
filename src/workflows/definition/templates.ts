@@ -362,13 +362,230 @@ export const HOT_SAMPLE_ARRAY_PAYLOAD = HOT_SAMPLE_EVIDENCE.map((item) => ({
   source: item.source,
 }));
 
+/**
+ * 模板三：热榜 AI 精选简报（开箱即用推荐：直接聚合站内热榜 + AI 提炼中文要点并生成阅读页与 API，无需配置外部搜索密钥或官网白名单）。
+ */
+export const HOT_AI_BRIEF_SPEC: WorkflowSpecV1 = {
+  formatVersion: 1,
+  window: { hours: 24, basis: 'observedAt' },
+  coverage: {
+    requiredInputs: ['hot'],
+    onEmpty: 'publish',
+    onIncomplete: 'publish_verified',
+  },
+  limits: {
+    searchCalls: 0,
+    articleReads: 0,
+    modelCalls: 2,
+    maxEvidence: 30,
+    deadlineMs: 120_000,
+  },
+  nodes: [
+    {
+      id: 'hot',
+      kind: 'hot.list',
+      inputs: [],
+      params: {
+        sources: ['cls', '36kr', 'ithome', 'zhihu'],
+        topPerSource: 8,
+        sampling: 'window',
+      },
+    },
+    {
+      id: 'selected',
+      kind: 'evidence.select',
+      inputs: ['hot'],
+      params: {
+        dedupeBy: 'canonicalUrl',
+        maxItems: 24,
+      },
+    },
+    {
+      id: 'rows',
+      kind: 'ai.extract',
+      inputs: ['selected'],
+      params: {
+        fields: { headline: 'string', summary: 'string' },
+        instruction:
+          '从候选热点中筛选最有信息价值的重要动态，生成简明中文标题（headline）并用一两句话概括核心看点（summary），去除纯标题党与重复事件。',
+      },
+    },
+    {
+      id: 'final',
+      kind: 'rows.select',
+      inputs: ['rows'],
+      params: {
+        orderBy: 'evidence.observedAt',
+        descending: true,
+        distinctBy: 'row.headline',
+        take: 8,
+      },
+    },
+  ],
+  output: {
+    rows: 'final',
+    deliveryMode: 'reader_and_api',
+    readerView: {
+      layout: 'list',
+      items: '/items',
+      title: 'headline',
+      summary: 'summary',
+      publishedAt: 'observedAt',
+      sourceUrl: 'sourceUrl',
+      sourceName: 'sourceName',
+    },
+    shape: {
+      object: {
+        items: {
+          each: {
+            object: {
+              headline: { field: 'row.headline' },
+              summary: { field: 'row.summary' },
+              sourceName: { field: 'evidence.sourceName' },
+              observedAt: { field: 'evidence.observedAt' },
+              sourceUrl: { field: 'evidence.canonicalUrl' },
+            },
+          },
+        },
+      },
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['items'],
+      properties: {
+        items: {
+          type: 'array',
+          maxItems: 8,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'headline',
+              'summary',
+              'sourceName',
+              'observedAt',
+              'sourceUrl',
+            ],
+            properties: {
+              headline: { type: 'string', minLength: 1, maxLength: 120 },
+              summary: { type: 'string', minLength: 1, maxLength: 300 },
+              sourceName: { type: 'string', minLength: 1 },
+              observedAt: { type: 'string', format: 'date-time' },
+              sourceUrl: { type: 'string', format: 'uri' },
+            },
+          },
+        },
+      },
+    },
+    fieldSemantics: {
+      '/items/*/headline': { label: '精选标题' },
+      '/items/*/summary': { label: '核心看点' },
+      '/items/*/sourceName': { label: '来源平台' },
+      '/items/*/observedAt': {
+        label: '收录时间',
+        timeMeaning: 'observed_at',
+      },
+      '/items/*/sourceUrl': { label: '原文链接' },
+    },
+  },
+};
+
+const HOT_AI_SAMPLE_EVIDENCE: WorkflowEvidenceItem[] = [
+  {
+    ref: 'E1',
+    source: '36kr',
+    sourceName: '36氪',
+    url: 'https://36kr.com/p/example-1',
+    canonicalUrl: 'https://36kr.com/p/example-1',
+    title: '多家云厂商下调推理模型 API 调用价格，最高降幅达 50%',
+    excerpt: '伴随推理算力优化，主流大模型服务商宣布新一轮长上下文价格调整。',
+    observedAt: '2026-12-02T01:00:00Z',
+    publishedAt: '2026-12-02T00:45:00Z',
+  },
+  {
+    ref: 'E2',
+    source: 'cls',
+    sourceName: '财联社',
+    url: 'https://www.cls.cn/detail/example-2',
+    canonicalUrl: 'https://www.cls.cn/detail/example-2',
+    title: '端侧 AI 芯片出货量四季度环比显著增长',
+    excerpt: 'PC 与穿戴设备换机需求带动新一代低功耗 NPU 订单回升。',
+    observedAt: '2026-12-02T00:30:00Z',
+    publishedAt: '2026-12-02T00:20:00Z',
+  },
+];
+
+const HOT_AI_SAMPLE_ROWS: WorkflowExtractedRow[] = [
+  {
+    primaryRef: 'E1',
+    refs: ['E1'],
+    fields: {
+      headline: '主流云厂商集中下调大模型推理 API 价格',
+      summary:
+        '受推理效率提升带动，多家厂商下调长文本与高并发模型单价，企业接入成本进一步下降。',
+    },
+  },
+  {
+    primaryRef: 'E2',
+    refs: ['E2'],
+    fields: {
+      headline: '四季度端侧 AI 芯片订单与出货环比走高',
+      summary: 'AI PC 与智能终端新品密集上市，拉动低功耗端侧算力芯片备货。',
+    },
+  },
+];
+
+export const HOT_AI_SAMPLE_PAYLOAD = {
+  items: [
+    {
+      headline: '主流云厂商集中下调大模型推理 API 价格',
+      summary:
+        '受推理效率提升带动，多家厂商下调长文本与高并发模型单价，企业接入成本进一步下降。',
+      sourceName: '36氪',
+      observedAt: '2026-12-02T01:00:00Z',
+      sourceUrl: 'https://36kr.com/p/example-1',
+    },
+    {
+      headline: '四季度端侧 AI 芯片订单与出货环比走高',
+      summary: 'AI PC 与智能终端新品密集上市，拉动低功耗端侧算力芯片备货。',
+      sourceName: '财联社',
+      observedAt: '2026-12-02T00:30:00Z',
+      sourceUrl: 'https://www.cls.cn/detail/example-2',
+    },
+  ],
+};
+
+export const HOT_AI_EMPTY_PAYLOAD = {
+  items: [],
+};
+
 export const BUILTIN_WORKFLOW_TEMPLATES: readonly WorkflowTemplateDefinition[] =
   [
     {
-      id: 'official-announcements',
-      name: '官方公告',
+      id: 'hot-ai-brief',
+      name: '热榜 AI 精选简报（推荐）',
       description:
-        '主动搜索并在许可官网核验发布时间与原文链接，按产品归并输出最新更新列表（默认开放阅读页与 API）。',
+        '直接从站内 60+ 热榜筛选高价值动态并由 AI 提炼中文要点，无需配置官网白名单或外部搜索即可开箱生成公开阅读页与 API。',
+      defaultDeliveryMode: 'reader_and_api',
+      spec: HOT_AI_BRIEF_SPEC,
+      fieldLabels: {
+        headline: '精选标题',
+        summary: '核心看点',
+        sourceName: '来源平台',
+        observedAt: '收录时间',
+        sourceUrl: '原文链接',
+      },
+      sampleEvidence: HOT_AI_SAMPLE_EVIDENCE,
+      sampleRows: HOT_AI_SAMPLE_ROWS,
+      samplePayload: HOT_AI_SAMPLE_PAYLOAD,
+      emptyPayload: HOT_AI_EMPTY_PAYLOAD,
+    },
+    {
+      id: 'official-announcements',
+      name: '官方公告核验追踪',
+      description:
+        '主动搜索并在已授权官网白名单内核验发布时间与原文链接，按产品归并输出最新更新列表（需配置搜索密钥与官网白名单）。',
       defaultDeliveryMode: 'reader_and_api',
       spec: OFFICIAL_ANNOUNCEMENTS_SPEC,
       fieldLabels: {
@@ -384,9 +601,9 @@ export const BUILTIN_WORKFLOW_TEMPLATES: readonly WorkflowTemplateDefinition[] =
     },
     {
       id: 'hot-list-digest',
-      name: '热榜摘要',
+      name: '多源热榜纯数据聚合',
       description:
-        '聚合指定热榜与历史库条目，默认以裸数组或按来源分组计数形式交付 API，可按需开启公开阅读页。',
+        '零模型消耗！直接合并指定热榜与历史库去重输出固定 JSON API（也可开启公开阅读页），适合下游程序直接消费。',
       defaultDeliveryMode: 'api_only',
       spec: HOT_LIST_DIGEST_ARRAY_SPEC,
       fieldLabels: {

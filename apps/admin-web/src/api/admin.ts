@@ -593,6 +593,10 @@ export function compileWorkflowDraft(
   draftHash: string;
   spec: WorkflowSpecV1 | null;
   summary: string;
+  scheduleSuggestion?: {
+    plan: Record<string, unknown>;
+    timezone: string;
+  } | null;
   issues: Array<{ path: string; code: string; message: string }>;
 }> {
   return request(`${workflowPath(id)}/compile`, { method: 'POST', body });
@@ -705,7 +709,12 @@ export function updateWorkflowLifecycle(
 
 export function triggerWorkflowRun(
   id: string,
-  body: { releaseId?: string; correctsIssueId?: string; snapshotId?: string },
+  body: {
+    releaseId?: string;
+    correctsIssueId?: string;
+    snapshotId?: string;
+    fromPreviewId?: string;
+  },
   idempotencyKey: string,
 ): Promise<{ runId: string; state: string }> {
   return request(`${workflowPath(id)}/runs`, {

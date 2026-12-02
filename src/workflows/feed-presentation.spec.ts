@@ -6,6 +6,8 @@ import type {
 import {
   computeFeedStatus,
   FEED_GRACE_PERIOD_MS,
+  formatCardPublishedAt,
+  formatScheduleSummary,
   formatTimezoneLabel,
   presentReaderStatus,
 } from './feed-presentation';
@@ -266,5 +268,17 @@ describe('feed-presentation', () => {
     expect(fixedPresentation.primaryBadges).toEqual([
       { tone: 'neutral', text: '固定历史期次' },
     ]);
+
+    expect(
+      formatCardPublishedAt('2026-11-30T10:00:00+08:00', 'Asia/Shanghai'),
+    ).toBe('11 月 30 日 10:00');
+    expect(formatCardPublishedAt('刚刚', 'Asia/Shanghai')).toBe('刚刚');
+    expect(
+      formatScheduleSummary(
+        { frequency: 'weekly', daysOfWeek: [1, 2, 3, 4, 5], time: '09:00' },
+        true,
+      ),
+    ).toBe('工作日 09:00 更新');
+    expect(formatScheduleSummary(null, false)).toBe('按需更新');
   });
 });
