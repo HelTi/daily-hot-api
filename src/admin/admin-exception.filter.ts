@@ -31,10 +31,15 @@ const DEFAULT_MESSAGES: Record<
   403: { code: 'forbidden', message: '请求被拒绝' },
   404: { code: 'not_found', message: 'Not Found' },
   409: { code: 'revision_conflict', message: '配置已被其他修改更新' },
+  410: { code: 'workflow_snapshot_expired', message: '关联的证据快照已过期' },
   413: { code: 'invalid_request', message: '请求体过大' },
   415: {
     code: 'unsupported_media_type',
     message: '请求体必须是 application/json',
+  },
+  422: {
+    code: 'workflow_spec_invalid',
+    message: '提交的工作流定义或参数不满足语义要求',
   },
   429: { code: 'rate_limited', message: '请求过于频繁，请稍后再试' },
   503: { code: 'unavailable', message: '服务暂不可用，请稍后重试' },

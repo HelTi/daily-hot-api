@@ -14,6 +14,13 @@ import { AiWorkflowClient } from './execution/ai-workflow.client';
 import { QuotaLedgerService } from './execution/quota-ledger.service';
 import { WorkflowExecutorService } from './execution/workflow-executor.service';
 import { WorkflowRunnerService } from './execution/workflow-runner.service';
+import {
+  FeedNoStoreInterceptor,
+  WorkflowsActiveGuard,
+} from './feed-no-store.interceptor';
+import { FeedReaderController } from './feed-reader.controller';
+import { FeedsPublicService } from './feeds-public.service';
+import { FeedsController } from './feeds.controller';
 import { WorkflowPersistenceService } from './persistence/workflow-persistence.service';
 import { WorkflowDispatchScheduler } from './workflow-dispatch.scheduler';
 import { WorkflowsConfigService } from './workflows.config';
@@ -28,6 +35,7 @@ import { WorkflowsConfigService } from './workflows.config';
     DailyBriefModule,
     SchedulerModule,
   ],
+  controllers: [FeedsController, FeedReaderController],
   providers: [
     WorkflowsConfigService,
     WorkflowPersistenceService,
@@ -40,6 +48,9 @@ import { WorkflowsConfigService } from './workflows.config';
     WorkflowExecutorService,
     WorkflowRunnerService,
     WorkflowDispatchScheduler,
+    FeedsPublicService,
+    WorkflowsActiveGuard,
+    FeedNoStoreInterceptor,
   ],
   exports: [
     WorkflowsConfigService,
@@ -49,6 +60,7 @@ import { WorkflowsConfigService } from './workflows.config';
     WorkflowExecutorService,
     WorkflowRunnerService,
     WorkflowDispatchScheduler,
+    FeedsPublicService,
   ],
 })
 export class WorkflowsModule {}

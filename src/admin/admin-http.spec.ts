@@ -1,8 +1,10 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
   adminWebMountCandidates,
+  installPathScopedCors,
   pickExistingAdminWebDirs,
 } from './admin-http';
 
@@ -62,5 +64,83 @@ describe('admin web asset resolution', () => {
     expect(pickExistingAdminWebDirs([packaged, empty, workspaceBuild])).toEqual(
       [packaged, workspaceBuild],
     );
+  });
+});
+
+describe('installPathScopedCors', () => {
+  type Middleware = (
+    req: { path: string; method: string; headers: Record<string, string> },
+    res: {
+      setHeader: (name: string, value: string) => void;
+      status: (code: number) => { end: () => void };
+    },
+    next: () => void,
+  ) => void;
+
+  function buildMiddleware(allowedDomain = '*'): Middleware {
+    let captured: Middleware | undefined;
+    const fakeApp = {
+      use: (fn: Middleware) => {
+        captured = fn;
+      },
+    } as unknown as NestExpressApplication;
+    installPathScopedCors(fakeApp, allowedDomain);
+    if (!captured) throw new Error('Middleware was not registered');
+    return captured;
+  }
+
+  function invoke(middleware: Middleware, path: string, method = 'GET') {
+    const headers: Record<string, string> = {};
+    let statusCode: number | undefined;
+    let nextCalled = false;
+    middleware(
+      { path, method, headers: {} },
+      {
+        setHeader: (name, value) => {
+          headers[name] = value;
+        },
+        status: (code) => {
+          statusCode = code;
+          return { end: () => undefined };
+        },
+      },
+      () => {
+        nextCalled = true;
+      },
+    );
+    return { headers, statusCode, nextCalled };
+  }
+
+  it('exposes X-Feed-* metadata headers on /api/feeds/* routes', () => {
+    const mw = buildMiddleware('https://reader.example.com');
+    const res = invoke(mw, '/api/feeds/ai-tool-updates/v1/latest');
+    expect(res.nextCalled).toBe(true);
+    expect(res.headers['Access-Control-Allow-Origin']).toBe(
+      'https://reader.example.com',
+    );
+    expect(res.headers['Access-Control-Expose-Headers']).toBe(
+      'X-Feed-Issue, X-Feed-As-Of, X-Feed-Release, X-Feed-Coverage, X-Feed-Observed-Through',
+    );
+  });
+
+  it('does not attach Expose-Headers on unrelated public APIs', () => {
+    const mw = buildMiddleware('*');
+    const res = invoke(mw, '/api/briefs/latest');
+    expect(res.nextCalled).toBe(true);
+    expect(res.headers['Access-Control-Allow-Origin']).toBe('*');
+    expect(res.headers['Access-Control-Expose-Headers']).toBeUndefined();
+  });
+
+  it('omits all CORS headers on /api/admin/* routes', () => {
+    const mw = buildMiddleware('*');
+    const getRes = invoke(mw, '/api/admin/workflows');
+    expect(getRes.nextCalled).toBe(true);
+    expect(getRes.headers['Access-Control-Allow-Origin']).toBeUndefined();
+    expect(getRes.headers['Access-Control-Expose-Headers']).toBeUndefined();
+
+    const optRes = invoke(mw, '/api/admin/workflows', 'OPTIONS');
+    expect(optRes.nextCalled).toBe(false);
+    expect(optRes.statusCode).toBe(204);
+    expect(optRes.headers['Access-Control-Allow-Origin']).toBeUndefined();
   });
 });

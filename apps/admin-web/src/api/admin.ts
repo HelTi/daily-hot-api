@@ -28,6 +28,17 @@ import type {
   AdminXPostFeedPage,
   AdminXPostFilters,
   AdminXPostPreview,
+  AdminWorkflowCapabilitiesResponse,
+  AdminWorkflowDetail,
+  AdminWorkflowPreviewItem,
+  AdminWorkflowRunDetail,
+  AdminWorkflowRunItem,
+  AdminWorkflowSchedulePreviewResponse,
+  AdminWorkflowSummary,
+  AdminWorkflowVersionItem,
+  WorkflowDeliveryMode,
+  WorkflowSpecV1,
+  WorkflowWindowSpec,
   XPostsPage,
 } from '@contracts';
 
@@ -65,7 +76,9 @@ const STATUS_FALLBACKS: Record<number, string> = {
   403: '操作被拒绝，可能是只读模式或安全校验未通过',
   404: '管理接口不存在或管理后台未启用',
   409: '配置已被其他管理员修改，请核对最新值后重试',
+  410: '所选证据快照已过期，请重新触发实时试跑',
   415: '请求格式不被接受，请刷新页面后重试',
+  422: '提交的定义或参数不满足语义要求，请检查后重试',
   429: '操作过于频繁，请稍后再试',
   500: '服务器内部错误，请稍后重试',
   503: '管理存储不可用（需要 MongoDB），请检查服务端数据库连接',
@@ -150,6 +163,10 @@ function parseRetryAfter(value: string | null): number | undefined {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
+  /** 可选幂等键（用于工作流试跑、手动出刊、重试）。 */
+  idempotencyKey?: string;
+  /** 可选 AbortSignal（用于轮询中断）。 */
+  signal?: AbortSignal;
   /** 登录接口的 401 表示凭据错误，不能触发全局「回登录页」通知。 */
   redirectOnUnauthorized?: boolean;
 }
@@ -166,10 +183,14 @@ async function request<T>(
     method,
     headers,
     credentials: 'same-origin',
+    signal: options.signal,
   };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(options.body);
+  }
+  if (options.idempotencyKey) {
+    headers['Idempotency-Key'] = options.idempotencyKey;
   }
   // 写请求统一带 CSRF 头；登录响应和会话恢复都会刷新内存中的令牌。
   if (method !== 'GET' && csrfToken) {
@@ -226,15 +247,19 @@ export function describeAdminError(error: unknown): string {
       return '管理入口不存在或已关闭（ADMIN_MODE 不是 manage 时不可用）。';
     }
     if (error.status === 409) {
-      return '配置版本冲突：其他管理员已提交修改，请核对最新值后重试';
+      return (
+        error.message ||
+        '配置版本冲突：其他管理员已提交修改，请核对最新值后重试'
+      );
+    }
+    if (error.status === 410) {
+      return error.message || '所选证据快照已过期，请改用实时试跑';
     }
     if (error.status === 415) {
       return '请求格式不被接受（415），请刷新页面后重试。';
     }
-    if (error.status === 429) {
-      return error.retryAfterSeconds
-        ? `操作过于频繁，请在 ${error.retryAfterSeconds} 秒后重试`
-        : '操作过于频繁，请稍后重试';
+    if (error.status === 422) {
+      return error.message || '提交的定义或参数不满足语义要求，请修正后重试';
     }
     return error.message || `请求失败（HTTP ${error.status}）`;
   }
@@ -469,4 +494,284 @@ export function revalidateXPostAccount(id: string): Promise<AdminXPostAccount> {
 
 function xPostAccountPath(id: string): string {
   return '/x-posts/accounts/' + encodeURIComponent(id);
+}
+
+/* ==================== 自定义简报工作流 ==================== */
+
+function workflowPath(id: string): string {
+  return '/workflows/' + encodeURIComponent(id);
+}
+
+export function getWorkflowCapabilities(): Promise<AdminWorkflowCapabilitiesResponse> {
+  return request<AdminWorkflowCapabilitiesResponse>('/workflows/capabilities');
+}
+
+export function previewWorkflowSchedule(body: {
+  plan: TaskSchedulePlan;
+  timezone: string;
+  window: WorkflowWindowSpec;
+}): Promise<AdminWorkflowSchedulePreviewResponse> {
+  return request<AdminWorkflowSchedulePreviewResponse>(
+    '/workflows/schedule-preview',
+    { method: 'POST', body },
+  );
+}
+
+export function listWorkflows(
+  filters: { includeArchived?: boolean; sourceDependency?: string } = {},
+): Promise<{ items: AdminWorkflowSummary[] }> {
+  const query = new URLSearchParams();
+  if (filters.includeArchived) query.set('includeArchived', 'true');
+  if (filters.sourceDependency) {
+    query.set('sourceDependency', filters.sourceDependency);
+  }
+  const qs = query.toString();
+  return request<{ items: AdminWorkflowSummary[] }>(
+    '/workflows' + (qs ? `?${qs}` : ''),
+  );
+}
+
+export function createWorkflow(body: {
+  slug: string;
+  name: string;
+  purpose?: string;
+  maintenanceNote?: string;
+  templateId?: string;
+  copyFromReleaseId?: string;
+  timezone?: string;
+}): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>('/workflows', { method: 'POST', body });
+}
+
+export function getWorkflowDetail(id: string): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(workflowPath(id));
+}
+
+export function deleteWorkflowDraft(
+  id: string,
+  baseRevision: number,
+): Promise<void> {
+  return request<void>(`${workflowPath(id)}?baseRevision=${baseRevision}`, {
+    method: 'DELETE',
+  });
+}
+
+export function updateWorkflowSettings(
+  id: string,
+  body: {
+    baseRevision: number;
+    name?: string;
+    purpose?: string;
+    maintenanceNote?: string;
+    dailyLimits?: {
+      searchCalls: number;
+      articleReads: number;
+      modelCalls: number;
+    };
+  },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/settings`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function saveWorkflowDraft(
+  id: string,
+  body: { baseRevision: number; spec: WorkflowSpecV1 },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/draft`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function compileWorkflowDraft(
+  id: string,
+  body: { instruction: string; baseRevision: number; sampleJson?: unknown },
+): Promise<{
+  draftHash: string;
+  spec: WorkflowSpecV1 | null;
+  summary: string;
+  issues: Array<{ path: string; code: string; message: string }>;
+}> {
+  return request(`${workflowPath(id)}/compile`, { method: 'POST', body });
+}
+
+export function triggerWorkflowPreview(
+  id: string,
+  body: {
+    draftHash: string;
+    inputMode: 'live' | 'replay';
+    snapshotId?: string;
+  },
+  idempotencyKey: string,
+): Promise<{ previewId: string; state: string }> {
+  return request(`${workflowPath(id)}/previews`, {
+    method: 'POST',
+    body,
+    idempotencyKey,
+  });
+}
+
+export function getWorkflowPreview(
+  id: string,
+  previewId: string,
+  signal?: AbortSignal,
+): Promise<AdminWorkflowPreviewItem> {
+  return request<AdminWorkflowPreviewItem>(
+    `${workflowPath(id)}/previews/${encodeURIComponent(previewId)}`,
+    { signal },
+  );
+}
+
+export function publishWorkflowVersion(
+  id: string,
+  body: { baseRevision: number; draftHash: string; contractMajor: number },
+): Promise<{
+  releaseId: string;
+  releaseNo: number;
+  contractMajor: number;
+  activation: string;
+  editRevision: number;
+}> {
+  return request(`${workflowPath(id)}/publish`, { method: 'POST', body });
+}
+
+export function listWorkflowVersions(
+  id: string,
+): Promise<{ items: AdminWorkflowVersionItem[] }> {
+  return request(`${workflowPath(id)}/versions`);
+}
+
+export function rollbackWorkflowVersion(
+  id: string,
+  body: { baseRevision: number; targetReleaseId: string },
+): Promise<{
+  releaseId: string;
+  releaseNo: number;
+  contractMajor: number;
+  activation: string;
+  editRevision: number;
+}> {
+  return request(`${workflowPath(id)}/rollback`, { method: 'POST', body });
+}
+
+export function updateWorkflowVisibility(
+  id: string,
+  body: {
+    baseRevision: number;
+    visible: boolean;
+    releaseId?: string;
+    issueId?: string;
+    deliveryMode?: WorkflowDeliveryMode;
+    schedule?: {
+      enabled: boolean;
+      plan: TaskSchedulePlan | null;
+      timezone: string;
+    };
+  },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/visibility`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function updateWorkflowSchedule(
+  id: string,
+  body: {
+    baseRevision: number;
+    enabled: boolean;
+    plan: TaskSchedulePlan | null;
+    timezone: string;
+  },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/schedule`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function updateWorkflowLifecycle(
+  id: string,
+  body: { baseRevision: number; action: 'archive' | 'restore' },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/lifecycle`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function triggerWorkflowRun(
+  id: string,
+  body: { releaseId?: string; correctsIssueId?: string; snapshotId?: string },
+  idempotencyKey: string,
+): Promise<{ runId: string; state: string }> {
+  return request(`${workflowPath(id)}/runs`, {
+    method: 'POST',
+    body,
+    idempotencyKey,
+  });
+}
+
+export function listWorkflowRuns(
+  id: string,
+  query: { page?: number; limit?: number } = {},
+): Promise<{
+  items: AdminWorkflowRunItem[];
+  total: number;
+  page: number;
+  limit: number;
+}> {
+  const params = new URLSearchParams();
+  if (query.page !== undefined) params.set('page', String(query.page));
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const qs = params.toString();
+  return request(`${workflowPath(id)}/runs${qs ? `?${qs}` : ''}`);
+}
+
+export function getWorkflowRunDetail(
+  id: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<AdminWorkflowRunDetail> {
+  return request<AdminWorkflowRunDetail>(
+    `${workflowPath(id)}/runs/${encodeURIComponent(runId)}`,
+    { signal },
+  );
+}
+
+export function retryWorkflowRun(
+  id: string,
+  runId: string,
+  body: { expectedAttempt: number; reason?: string },
+  idempotencyKey: string,
+): Promise<{ runId: string; attemptSeq: number; state: string }> {
+  return request(
+    `${workflowPath(id)}/runs/${encodeURIComponent(runId)}/retry`,
+    { method: 'POST', body, idempotencyKey },
+  );
+}
+
+export function withdrawWorkflowRun(
+  id: string,
+  runId: string,
+  body: { reason: string },
+): Promise<AdminWorkflowRunItem> {
+  return request(
+    `${workflowPath(id)}/runs/${encodeURIComponent(runId)}/withdraw`,
+    { method: 'POST', body },
+  );
+}
+
+export function confirmWorkflowCorrection(
+  id: string,
+  runId: string,
+  body: { payloadHash: string },
+): Promise<AdminWorkflowRunItem> {
+  return request(
+    `${workflowPath(id)}/runs/${encodeURIComponent(runId)}/confirm-correction`,
+    { method: 'POST', body },
+  );
 }

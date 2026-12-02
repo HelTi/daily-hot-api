@@ -5,6 +5,7 @@ import { TaskRunsModule } from '../task-runs/task-runs.module';
 import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { DailyBriefModule } from '../daily-brief/daily-brief.module';
+import { HotListsModule } from '../host-lists/hot-lists.module';
 import { NewsBriefModule } from '../news-brief/news-brief.module';
 import { AdminAuthController } from './auth/admin-auth.controller';
 import { AdminCredentialsService } from './auth/admin-credentials.service';
@@ -22,6 +23,8 @@ import { AdminTasksService } from './tasks/admin-tasks.service';
 import { XPostsModule } from '../x-posts/x-posts.module';
 import { WorkflowsModule } from '../workflows/workflows.module';
 import { AdminXPostsController } from './x-posts/admin-x-posts.controller';
+import { AdminWorkflowsController } from './workflows/admin-workflows.controller';
+import { AdminWorkflowsService } from './workflows/admin-workflows.service';
 import { AdminDeploymentSettingsController } from './deployment-settings/admin-deployment-settings.controller';
 import { AdminDeploymentSettingsService } from './deployment-settings/admin-deployment-settings.service';
 import { DeploymentConnectionTester } from './deployment-settings/deployment-connection.tester';
@@ -39,6 +42,7 @@ import { DeploymentConnectionTester } from './deployment-settings/deployment-con
     TaskSchedulesModule,
     // 任务中心需要调度器的实时状态与手动执行入口
     SchedulerModule,
+    HotListsModule,
     DailyBriefModule,
     NewsBriefModule,
     XPostsModule,
@@ -49,6 +53,7 @@ import { DeploymentConnectionTester } from './deployment-settings/deployment-con
     AdminSettingsController,
     AdminTasksController,
     AdminXPostsController,
+    AdminWorkflowsController,
     AdminDeploymentSettingsController,
   ],
   providers: [
@@ -58,6 +63,7 @@ import { DeploymentConnectionTester } from './deployment-settings/deployment-con
     AdminDeploymentSettingsService,
     DeploymentConnectionTester,
     AdminTasksService,
+    AdminWorkflowsService,
     AdminModeGuard,
     AdminOriginGuard,
     AdminSessionGuard,

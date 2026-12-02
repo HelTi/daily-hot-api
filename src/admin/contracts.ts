@@ -16,6 +16,13 @@ export type {
   XPostQuoteAuthor,
   XPostsPage,
 } from '../x-posts/x-posts.types';
+import type {
+  WorkflowDeliveryMode,
+  WorkflowNodeCapabilityInfo,
+  WorkflowReaderViewModel,
+  WorkflowSpecV1,
+  WorkflowTemplateDefinition,
+} from '../workflows/workflow.types';
 export type {
   WorkflowCompiledHashes,
   WorkflowCoverageSpec,
@@ -144,6 +151,7 @@ export interface AdminSessionInfo {
   expiresAt: string;
   csrfToken: string;
   xPostsEnabled?: true;
+  workflowsEnabled?: true;
 }
 
 /** 提交一组变更。省略的键保留原有覆盖状态。 */
@@ -188,7 +196,8 @@ export type AdminErrorCode =
   | 'task_running'
   | 'unavailable'
   | 'internal_error'
-  | `x_${string}`;
+  | `x_${string}`
+  | `workflow_${string}`;
 
 /** 字段级错误，客户端据此定位表单行。 */
 export interface AdminFieldError {
@@ -488,4 +497,167 @@ export interface AdminDeploymentTestResult {
 export interface AdminDeploymentTestResponse {
   mongodb: AdminDeploymentTestResult;
   redis: AdminDeploymentTestResult;
+}
+
+/** 管理端自定义简报工作流契约（纯类型，供前后端共用）。 */
+
+export type AdminWorkflowAttentionLevel = 'blocking' | 'notice' | 'none';
+
+export interface AdminWorkflowDailyUsage {
+  dateUtc: string;
+  resetsAt: string;
+  searchUsed: number;
+  searchLimit: number;
+  articleReadUsed: number;
+  articleReadLimit: number;
+  modelUsed: number;
+  modelLimit: number;
+}
+
+export interface AdminWorkflowSummary {
+  id: string;
+  slug: string;
+  name: string;
+  purpose: string;
+  maintenanceNote: string;
+  editRevision: number;
+  scheduleRevision: number;
+  draftHash: string;
+  latestReleaseId: string | null;
+  activeReleaseId: string | null;
+  everPublished: boolean;
+  archivedAt: string | null;
+  scheduleEnabled: boolean;
+  schedulePlan: TaskSchedulePlan | null;
+  cronExpression: string | null;
+  timezone: string;
+  nextRunAt: string | null;
+  visible: boolean;
+  deliveryMode: WorkflowDeliveryMode | null;
+  activeMajor: number | null;
+  attentionLevel: AdminWorkflowAttentionLevel;
+  attentionReason: string | null;
+  latestIssueId: string | null;
+  latestIssueAsOf: string | null;
+  latestRunState: string | null;
+  latestRunAt: string | null;
+  updatedBy: string;
+  updatedAt: string | null;
+}
+
+export interface AdminWorkflowVersionItem {
+  releaseId: string;
+  releaseNo: number;
+  parentReleaseId: string | null;
+  restoredFromReleaseId: string | null;
+  contractMajor: number;
+  draftHash: string;
+  schemaHash: string;
+  semanticsHash: string;
+  acquisitionHash: string;
+  nodeDependencies: string[];
+  sourceDependencies: string[];
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface AdminWorkflowDetail extends AdminWorkflowSummary {
+  draftSpec: WorkflowSpecV1;
+  dailyUsage: AdminWorkflowDailyUsage;
+  versions: AdminWorkflowVersionItem[];
+  hasRunningTask: boolean;
+  publicEndpoints: {
+    readerUrl: string | null;
+    schemaUrl: string | null;
+    latestUrl: string | null;
+    statusUrl: string | null;
+  };
+}
+
+export interface AdminWorkflowRunItem {
+  runId: string;
+  workflowId: string;
+  releaseId: string;
+  contractMajor: number;
+  occurrenceKey: string;
+  trigger: 'cron' | 'manual';
+  runKind: string;
+  actor: string;
+  state: string;
+  outcome: string | null;
+  attemptSeq: number;
+  windowStart: string;
+  asOf: string;
+  issuedAt: string | null;
+  lastCheckedAt: string | null;
+  coverage: string | null;
+  partialReasons: string[];
+  validItemCount: number;
+  snapshotId: string | null;
+  payloadHash: string | null;
+  withdrawnAt: string | null;
+  withdrawReason: string | null;
+  correctsIssueId: string | null;
+  correctionConfirmedAt: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  usage: {
+    searchCalls: number;
+    articleReads: number;
+    modelCalls: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    durationMs?: number;
+  } | null;
+  createdAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface AdminWorkflowRunDetail extends AdminWorkflowRunItem {
+  payload: unknown;
+  provenance: Record<string, string[]> | null;
+  readerPreview: WorkflowReaderViewModel | null;
+}
+
+export interface AdminWorkflowPreviewItem {
+  previewId: string;
+  workflowId: string;
+  draftHash: string;
+  inputMode: 'live' | 'replay';
+  sourceSnapshotId: string | null;
+  state: 'queued' | 'running' | 'success' | 'failed';
+  payload: unknown;
+  provenance: Record<string, string[]> | null;
+  diff: unknown;
+  snapshotId: string | null;
+  readerPreview: WorkflowReaderViewModel | null;
+  usage: AdminWorkflowRunItem['usage'];
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface AdminWorkflowCapabilitiesResponse {
+  nodes: WorkflowNodeCapabilityInfo[];
+  templates: WorkflowTemplateDefinition[];
+  officialPolicies: Array<{ policy: string; prefixes: string[] }>;
+  hotSources: string[];
+  providers: {
+    openaiConfigured: boolean;
+    tavilyConfigured: boolean;
+    deepseekSearchConfigured: boolean;
+  };
+}
+
+export interface AdminWorkflowSchedulePreviewResponse {
+  cronExpression: string;
+  timezone: string;
+  slots: Array<{
+    scheduledFor: string;
+    windowStart: string;
+    asOf: string;
+    truncatedByMaxHours: boolean;
+  }>;
+  runsInNext7Days: number;
 }

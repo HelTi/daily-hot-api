@@ -1,0 +1,1420 @@
+import {
+  BadRequestException,
+  ConflictException,
+  GoneException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { DeepseekSearchClient } from '../../daily-brief/clients/deepseek-search.client';
+import { TavilySearchClient } from '../../daily-brief/clients/tavily-search.client';
+import { WorkflowEvidenceRepository } from '../../database/repositories/workflow-evidence.repository';
+import { WorkflowPreviewRepository } from '../../database/repositories/workflow-preview.repository';
+import {
+  WorkflowQuotaUsageRepository,
+  workflowQuotaUtcWindow,
+} from '../../database/repositories/workflow-quota-usage.repository';
+import { WorkflowResultRepository } from '../../database/repositories/workflow-result.repository';
+import { WorkflowVersionRepository } from '../../database/repositories/workflow-version.repository';
+import {
+  WorkflowRepository,
+  WorkflowSlugConflictError,
+} from '../../database/repositories/workflow.repository';
+import type { Workflow } from '../../database/schemas/workflow.schema';
+import type { WorkflowResult } from '../../database/schemas/workflow-result.schema';
+import type { WorkflowVersion } from '../../database/schemas/workflow-version.schema';
+import { HotListsService } from '../../host-lists/hot-lists.service';
+import { computeNextRunAt } from '../../task-schedules/cron-next-run';
+import {
+  BUILTIN_WORKFLOW_TEMPLATES,
+  compileWorkflowSpec,
+  computeWorkflowHashes,
+  getWorkflowTemplate,
+  isValidWorkflowSlug,
+  listNodeCapabilities,
+  renderReaderView,
+  sha256Canonical,
+} from '../../workflows/definition';
+import { AiWorkflowClient } from '../../workflows/execution/ai-workflow.client';
+import { QuotaLedgerService } from '../../workflows/execution/quota-ledger.service';
+import {
+  compileWorkflowSchedulePlan,
+  computeWorkflowWindow,
+  isValidIanaTimeZone,
+  previewScheduleWindows,
+} from '../../workflows/execution/window';
+import { WorkflowRunnerService } from '../../workflows/execution/workflow-runner.service';
+import { FeedsPublicService } from '../../workflows/feeds-public.service';
+import { WorkflowPersistenceService } from '../../workflows/persistence/workflow-persistence.service';
+import type {
+  WorkflowDeliveryMode,
+  WorkflowReaderViewModel,
+  WorkflowSpecV1,
+  WorkflowWindowSpec,
+} from '../../workflows/workflow.types';
+import { WorkflowsConfigService } from '../../workflows/workflows.config';
+import type {
+  AdminFieldError,
+  AdminWorkflowAttentionLevel,
+  AdminWorkflowCapabilitiesResponse,
+  AdminWorkflowDailyUsage,
+  AdminWorkflowDetail,
+  AdminWorkflowPreviewItem,
+  AdminWorkflowRunDetail,
+  AdminWorkflowRunItem,
+  AdminWorkflowSchedulePreviewResponse,
+  AdminWorkflowSummary,
+  AdminWorkflowVersionItem,
+  TaskSchedulePlan,
+} from '../contracts';
+
+function toVersionDto(version: WorkflowVersion): AdminWorkflowVersionItem {
+  return {
+    releaseId: version._id,
+    releaseNo: version.releaseNo,
+    parentReleaseId: version.parentReleaseId,
+    restoredFromReleaseId: version.restoredFromReleaseId,
+    contractMajor: version.contractMajor,
+    draftHash: version.draftHash,
+    schemaHash: version.schemaHash,
+    semanticsHash: version.semanticsHash,
+    acquisitionHash: version.acquisitionHash,
+    nodeDependencies: version.nodeDependencies,
+    sourceDependencies: version.sourceDependencies,
+    createdBy: version.createdBy,
+    createdAt: version.createdAt.toISOString(),
+  };
+}
+
+function toRunDto(run: WorkflowResult): AdminWorkflowRunItem {
+  return {
+    runId: run._id,
+    workflowId: run.workflowId,
+    releaseId: run.releaseId,
+    contractMajor: run.contractMajor,
+    occurrenceKey: run.occurrenceKey,
+    trigger: run.trigger,
+    runKind: run.runKind,
+    actor: run.actor,
+    state: run.state,
+    outcome: run.outcome,
+    attemptSeq: run.attemptSeq,
+    windowStart: run.windowStart.toISOString(),
+    asOf: run.asOf.toISOString(),
+    issuedAt: run.issuedAt?.toISOString() ?? null,
+    lastCheckedAt: run.lastCheckedAt?.toISOString() ?? null,
+    coverage: run.coverage,
+    partialReasons: run.partialReasons ?? [],
+    validItemCount: run.validItemCount ?? 0,
+    snapshotId: run.snapshotId,
+    payloadHash: run.payloadHash,
+    withdrawnAt: run.withdrawnAt?.toISOString() ?? null,
+    withdrawReason: run.withdrawReason,
+    correctsIssueId: run.correctsIssueId,
+    correctionConfirmedAt: run.correctionConfirmedAt?.toISOString() ?? null,
+    errorCode: run.errorCode,
+    errorMessage: run.errorMessage,
+    usage: run.usage,
+    createdAt: run.createdAt?.toISOString() ?? null,
+    finishedAt: run.finishedAt?.toISOString() ?? null,
+  };
+}
+
+@Injectable()
+export class AdminWorkflowsService {
+  constructor(
+    private readonly config: WorkflowsConfigService,
+    private readonly workflows: WorkflowRepository,
+    private readonly versions: WorkflowVersionRepository,
+    private readonly results: WorkflowResultRepository,
+    private readonly evidence: WorkflowEvidenceRepository,
+    private readonly previews: WorkflowPreviewRepository,
+    private readonly quotaUsage: WorkflowQuotaUsageRepository,
+    private readonly persistence: WorkflowPersistenceService,
+    private readonly runner: WorkflowRunnerService,
+    private readonly feedsPublic: FeedsPublicService,
+    private readonly aiClient: AiWorkflowClient,
+    private readonly quotaLedger: QuotaLedgerService,
+    private readonly hotListsService: HotListsService,
+    private readonly tavilyClient: TavilySearchClient,
+    private readonly deepseekClient: DeepseekSearchClient,
+  ) {}
+
+  assertManageEnabled(): void {
+    if (!this.config.manageEnabled) {
+      throw new NotFoundException({
+        code: 'not_found',
+        message: '自定义简报工作流未启用',
+      });
+    }
+  }
+
+  getCapabilities(): AdminWorkflowCapabilitiesResponse {
+    this.assertManageEnabled();
+    const officialPolicies = Object.entries(this.config.officialSources).map(
+      ([policy, prefixes]) => ({ policy, prefixes }),
+    );
+    return {
+      nodes: listNodeCapabilities(),
+      templates: [...BUILTIN_WORKFLOW_TEMPLATES],
+      officialPolicies,
+      hotSources: this.hotListsService.getAllSources(),
+      providers: {
+        openaiConfigured: this.config.openaiConfigured,
+        tavilyConfigured: this.tavilyClient.isConfigured(),
+        deepseekSearchConfigured: this.deepseekClient.isConfigured(),
+      },
+    };
+  }
+
+  previewSchedule(input: {
+    plan: TaskSchedulePlan;
+    timezone: string;
+    window: WorkflowWindowSpec;
+  }): AdminWorkflowSchedulePreviewResponse {
+    this.assertManageEnabled();
+    if (!input?.plan || !input?.timezone || !input?.window) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '请提供 plan、timezone 与 window',
+      });
+    }
+    const preview = previewScheduleWindows({
+      plan: input.plan,
+      timezone: input.timezone,
+      window: input.window,
+    });
+    if (!preview) {
+      throw new UnprocessableEntityException({
+        code: 'workflow_invalid_schedule',
+        message:
+          '计划参数或时区不合法（工作流仅支持按小时/按天/按周/按月，禁用分钟级高频）',
+      });
+    }
+    return preview;
+  }
+
+  async createWorkflow(
+    input: {
+      slug: string;
+      name: string;
+      purpose?: string;
+      maintenanceNote?: string;
+      templateId?: string;
+      copyFromReleaseId?: string;
+      timezone?: string;
+    },
+    actor: string,
+  ): Promise<AdminWorkflowDetail> {
+    this.assertManageEnabled();
+    await this.runner.ensureIndexesReady();
+
+    const slug = String(input.slug ?? '').trim();
+    const name = String(input.name ?? '').trim();
+    if (!isValidWorkflowSlug(slug)) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'slug 不符合规范或命中系统保留字',
+        fieldErrors: [
+          {
+            field: 'slug',
+            message: '仅限 2–48 位小写字母、数字与连字符，且不能使用保留词',
+          },
+        ],
+      });
+    }
+    if (!name || name.length > 64) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '栏目名称不能为空且不超过 64 字',
+        fieldErrors: [{ field: 'name', message: '请输入 1–64 字的栏目名称' }],
+      });
+    }
+
+    const timezone = input.timezone?.trim() || 'Asia/Shanghai';
+    if (!isValidIanaTimeZone(timezone)) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '不支持的 IANA 时区',
+        fieldErrors: [{ field: 'timezone', message: '请选择有效的时区' }],
+      });
+    }
+
+    let draftSpec: WorkflowSpecV1;
+    if (input.copyFromReleaseId) {
+      const sourceVersion = await this.withStorage(() =>
+        this.versions.findById(input.copyFromReleaseId!),
+      );
+      if (!sourceVersion) {
+        throw new NotFoundException({
+          code: 'not_found',
+          message: '要复制的已保存版本不存在',
+        });
+      }
+      draftSpec = sourceVersion.spec;
+    } else {
+      const tpl = getWorkflowTemplate(
+        input.templateId || 'official-announcements',
+      );
+      if (!tpl) {
+        throw new BadRequestException({
+          code: 'invalid_request',
+          message: `未知的工作流模板: ${String(input.templateId)}`,
+        });
+      }
+      draftSpec = tpl.spec;
+    }
+
+    const hashes = computeWorkflowHashes(draftSpec);
+
+    let created: Workflow;
+    try {
+      created = await this.withStorage(() =>
+        this.workflows.create({
+          id: randomUUID(),
+          slug,
+          name,
+          purpose: input.purpose?.trim() ?? '',
+          maintenanceNote: input.maintenanceNote?.trim() ?? '',
+          draftSpec,
+          draftHash: hashes.draftHash,
+          timezone,
+          updatedBy: actor,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof WorkflowSlugConflictError) {
+        throw new ConflictException({
+          code: 'workflow_slug_conflict',
+          message: error.message,
+          fieldErrors: [{ field: 'slug', message: error.message }],
+        });
+      }
+      throw error;
+    }
+
+    return this.buildWorkflowDetail(created);
+  }
+
+  async listWorkflows(query?: {
+    includeArchived?: boolean;
+    sourceDependency?: string;
+  }): Promise<{ items: AdminWorkflowSummary[] }> {
+    this.assertManageEnabled();
+
+    let workflowIds: string[] | undefined;
+    if (query?.sourceDependency) {
+      const matched = await this.withStorage(() =>
+        this.versions.findBySourceDependency(query.sourceDependency!),
+      );
+      workflowIds = [...new Set(matched.map((v) => v.workflowId))];
+      if (workflowIds.length === 0) return { items: [] };
+    }
+
+    const list = await this.withStorage(() =>
+      this.workflows.listAdmin({
+        includeArchived: query?.includeArchived,
+        workflowIds,
+      }),
+    );
+
+    const summaries = await Promise.all(
+      list.map((wf) => this.buildWorkflowSummary(wf)),
+    );
+
+    // “需要处理”分级排序：blocking > notice > none
+    const rank: Record<AdminWorkflowAttentionLevel, number> = {
+      blocking: 0,
+      notice: 1,
+      none: 2,
+    };
+    summaries.sort((a, b) => rank[a.attentionLevel] - rank[b.attentionLevel]);
+    return { items: summaries };
+  }
+
+  async getWorkflowDetail(id: string): Promise<AdminWorkflowDetail> {
+    this.assertManageEnabled();
+    const wf = await this.requireWorkflow(id);
+    return this.buildWorkflowDetail(wf);
+  }
+
+  async deleteDraft(id: string, baseRevision: number): Promise<void> {
+    this.assertManageEnabled();
+    const res = await this.withStorage(() =>
+      this.workflows.deleteUnpublishedDraft(id, baseRevision),
+    );
+    if (res.ok) return;
+    if (res.reason === 'not_found') {
+      throw new NotFoundException({ code: 'not_found', message: '栏目不存在' });
+    }
+    if (res.reason === 'already_published') {
+      throw new ConflictException({
+        code: 'workflow_already_published',
+        message: '已曾公开上线的栏目不支持物理删除，请改用下架或归档',
+        currentRevision: res.currentRevision,
+      });
+    }
+    throw new ConflictException({
+      code: 'revision_conflict',
+      message: '栏目配置已被其他修改更新',
+      currentRevision: res.currentRevision,
+    });
+  }
+
+  async updateSettings(
+    id: string,
+    input: {
+      baseRevision: number;
+      name?: string;
+      purpose?: string;
+      maintenanceNote?: string;
+      dailyLimits?: {
+        searchCalls: number;
+        articleReads: number;
+        modelCalls: number;
+      };
+    },
+    actor: string,
+  ): Promise<AdminWorkflowDetail> {
+    this.assertManageEnabled();
+    const updated = await this.withStorage(() =>
+      this.workflows.updateSettings({
+        workflowId: id,
+        baseRevision: input.baseRevision,
+        name: input.name?.trim(),
+        purpose: input.purpose?.trim(),
+        maintenanceNote: input.maintenanceNote?.trim(),
+        dailyLimits: input.dailyLimits,
+        updatedBy: actor,
+      }),
+    );
+    return this.buildWorkflowDetail(this.unwrapCas(updated));
+  }
+
+  async saveDraft(
+    id: string,
+    input: { baseRevision: number; spec: unknown },
+    actor: string,
+  ): Promise<AdminWorkflowDetail> {
+    this.assertManageEnabled();
+    const current = await this.requireWorkflow(id);
+    const compiled = compileWorkflowSpec(input.spec, {
+      deliveryMode:
+        (input.spec as { output?: { deliveryMode?: WorkflowDeliveryMode } })
+          ?.output?.deliveryMode ??
+        current.publication.deliveryMode ??
+        'api_only',
+    });
+    if (!compiled.ok) {
+      throw new UnprocessableEntityException({
+        code: 'workflow_spec_invalid',
+        message: '工作流定义未通过静态校验',
+        fieldErrors: compiled.issues.map((i): AdminFieldError => ({
+          field: i.path,
+          message: i.message,
+        })),
+      });
+    }
+
+    const updated = await this.withStorage(() =>
+      this.workflows.updateDraft({
+        workflowId: id,
+        baseRevision: input.baseRevision,
+        draftSpec: compiled.compiled.spec,
+        draftHash: compiled.compiled.hashes.draftHash,
+        updatedBy: actor,
+      }),
+    );
+    return this.buildWorkflowDetail(this.unwrapCas(updated));
+  }
+
+  async compileNaturalLanguage(
+    id: string,
+    input: { instruction: string; baseRevision: number; sampleJson?: unknown },
+  ) {
+    this.assertManageEnabled();
+    const wf = await this.requireWorkflow(id);
+    if (wf.editRevision !== input.baseRevision) {
+      throw new ConflictException({
+        code: 'revision_conflict',
+        message: '草稿已被其他修改更新',
+        currentRevision: wf.editRevision,
+      });
+    }
+
+    const budget = this.quotaLedger.createRunBudget({
+      workflowId: wf._id,
+      runId: `compile-${randomUUID()}`,
+      attemptSeq: 1,
+      runLimits: {
+        searchCalls: 0,
+        articleReads: 0,
+        modelCalls: 1,
+        deadlineMs: 60_000,
+      },
+      dailyLimits: wf.dailyLimits,
+      now: () => new Date(),
+    });
+    const reservation = await budget.reserve('model', 1);
+    if (!reservation.allowed) {
+      throw new HttpException(
+        {
+          code: 'workflow_quota_exceeded',
+          message: '栏目当日模型调用额度已耗尽',
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const result = await this.aiClient.compileDraft({
+      instruction: input.instruction,
+      sampleJson: input.sampleJson,
+      allowedPolicies: Object.keys(this.config.officialSources),
+    });
+
+    return {
+      draftHash: wf.draftHash,
+      ...result,
+    };
+  }
+
+  async triggerPreview(
+    id: string,
+    input: {
+      draftHash: string;
+      inputMode: 'live' | 'replay';
+      snapshotId?: string;
+    },
+    idempotencyKey: string,
+    actor: string,
+  ): Promise<{ previewId: string; state: string }> {
+    this.assertManageEnabled();
+    await this.runner.ensureIndexesReady();
+    const wf = await this.requireWorkflow(id);
+    if (!idempotencyKey.trim()) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '缺少 Idempotency-Key 请求头',
+      });
+    }
+    if (wf.draftHash !== input.draftHash) {
+      throw new ConflictException({
+        code: 'workflow_draft_hash_mismatch',
+        message: '草稿已变更，请先保存最新草稿后再试跑',
+        currentRevision: wf.editRevision,
+      });
+    }
+
+    if (input.inputMode === 'replay') {
+      if (!input.snapshotId) {
+        throw new BadRequestException({
+          code: 'invalid_request',
+          message: '回放模式必须提供 snapshotId',
+        });
+      }
+      const rawSnap = await this.withStorage(() =>
+        this.evidence.findRawByWorkflowAndId(wf._id, input.snapshotId!),
+      );
+      if (!rawSnap) {
+        throw new NotFoundException({
+          code: 'not_found',
+          message: '证据快照不存在或不属于当前栏目',
+        });
+      }
+      if (rawSnap.expiresAt <= new Date()) {
+        throw new GoneException({
+          code: 'workflow_snapshot_expired',
+          message: '证据快照已过期，请改用实时试跑',
+        });
+      }
+      const draftHashes = computeWorkflowHashes(wf.draftSpec);
+      if (rawSnap.acquisitionHash !== draftHashes.acquisitionHash) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_replay_incompatible',
+          message: '采集来源或时间窗口已变化，无法回放该快照，请使用实时试跑',
+        });
+      }
+    }
+
+    const requestHash = sha256Canonical({
+      draftHash: input.draftHash,
+      inputMode: input.inputMode,
+      snapshotId: input.snapshotId ?? null,
+    });
+    const enqueued = await this.withStorage(() =>
+      this.previews.enqueueIdempotent({
+        previewId: randomUUID(),
+        workflowId: wf._id,
+        requestKey: idempotencyKey.trim(),
+        requestHash,
+        draftHash: input.draftHash,
+        inputMode: input.inputMode,
+        sourceSnapshotId: input.snapshotId ?? null,
+        createdBy: actor,
+      }),
+    );
+
+    if (!enqueued.ok) {
+      throw new ConflictException({
+        code: 'workflow_idempotency_conflict',
+        message: '同一 Idempotency-Key 被复用于不同参数的试跑请求',
+      });
+    }
+
+    if (enqueued.created) {
+      this.runner.notifyWorkAvailable();
+    }
+    return {
+      previewId: enqueued.preview._id,
+      state: enqueued.preview.state,
+    };
+  }
+
+  async getPreview(
+    id: string,
+    previewId: string,
+  ): Promise<AdminWorkflowPreviewItem> {
+    this.assertManageEnabled();
+    const wf = await this.requireWorkflow(id);
+    const preview = await this.withStorage(() =>
+      this.previews.findByWorkflowAndId(wf._id, previewId),
+    );
+    if (!preview) {
+      throw new NotFoundException({
+        code: 'not_found',
+        message: '试跑记录不存在',
+      });
+    }
+
+    let readerPreview: WorkflowReaderViewModel | null = null;
+    if (preview.state === 'success' && wf.draftSpec.output.readerView) {
+      readerPreview = renderReaderView(
+        wf.draftSpec.output.readerView,
+        preview.payload,
+      );
+    }
+
+    return {
+      previewId: preview._id,
+      workflowId: preview.workflowId,
+      draftHash: preview.draftHash,
+      inputMode: preview.inputMode,
+      sourceSnapshotId: preview.sourceSnapshotId,
+      state: preview.state,
+      payload: preview.payload,
+      provenance: preview.provenance,
+      diff: preview.diff,
+      snapshotId: preview.snapshotId,
+      readerPreview,
+      usage: preview.usage,
+      errorCode: preview.errorCode,
+      errorMessage: preview.errorMessage,
+      createdAt: preview.createdAt.toISOString(),
+      finishedAt: preview.finishedAt?.toISOString() ?? null,
+    };
+  }
+
+  async publishVersion(
+    id: string,
+    input: {
+      baseRevision: number;
+      draftHash: string;
+      contractMajor: number;
+    },
+    actor: string,
+  ) {
+    this.assertManageEnabled();
+    const res = await this.withStorage(() =>
+      this.persistence.saveReleaseVersion({
+        workflowId: id,
+        baseRevision: input.baseRevision,
+        draftHash: input.draftHash,
+        contractMajor: input.contractMajor,
+        actor,
+      }),
+    );
+
+    if (!res.ok) {
+      this.throwReleaseError(res);
+    }
+
+    return {
+      releaseId: res.version._id,
+      releaseNo: res.version.releaseNo,
+      contractMajor: res.version.contractMajor,
+      activation: res.activation,
+      editRevision: res.editRevision,
+    };
+  }
+
+  async listVersions(
+    id: string,
+  ): Promise<{ items: AdminWorkflowVersionItem[] }> {
+    this.assertManageEnabled();
+    await this.requireWorkflow(id);
+    const list = await this.withStorage(() => this.versions.listByWorkflow(id));
+    return { items: list.map(toVersionDto) };
+  }
+
+  async rollbackVersion(
+    id: string,
+    input: { baseRevision: number; targetReleaseId: string },
+    actor: string,
+  ) {
+    this.assertManageEnabled();
+    const res = await this.withStorage(() =>
+      this.persistence.rollbackVersion({
+        workflowId: id,
+        baseRevision: input.baseRevision,
+        targetReleaseId: input.targetReleaseId,
+        actor,
+      }),
+    );
+    if (!res.ok) {
+      this.throwReleaseError(res);
+    }
+    return {
+      releaseId: res.version._id,
+      releaseNo: res.version.releaseNo,
+      contractMajor: res.version.contractMajor,
+      activation: res.activation,
+      editRevision: res.editRevision,
+    };
+  }
+
+  async updateVisibility(
+    id: string,
+    input: {
+      baseRevision: number;
+      visible: boolean;
+      releaseId?: string;
+      issueId?: string;
+      deliveryMode?: WorkflowDeliveryMode;
+      schedule?: {
+        enabled: boolean;
+        plan: TaskSchedulePlan | null;
+        timezone: string;
+      };
+    },
+    actor: string,
+  ): Promise<AdminWorkflowDetail> {
+    this.assertManageEnabled();
+    if (!input.visible) {
+      const unpub = await this.withStorage(() =>
+        this.workflows.unpublish(id, input.baseRevision, actor),
+      );
+      const wf = this.unwrapCas(unpub);
+      this.feedsPublic.invalidateHomeDirectoryCache();
+      return this.buildWorkflowDetail(wf);
+    }
+
+    if (!input.releaseId || !input.issueId || !input.deliveryMode) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '上线栏目必须明确指定 releaseId、issueId 与 deliveryMode',
+      });
+    }
+
+    let schedulePayload:
+      | {
+          scheduleEnabled: boolean;
+          schedulePlan: TaskSchedulePlan | null;
+          cronExpression: string | null;
+          timezone: string;
+          nextRunAt: Date | null;
+        }
+      | undefined;
+
+    if (input.schedule) {
+      schedulePayload = this.buildScheduleFields(input.schedule);
+    }
+
+    const res = await this.withStorage(() =>
+      this.persistence.publishOrSwitchMajor({
+        workflowId: id,
+        baseRevision: input.baseRevision,
+        releaseId: input.releaseId!,
+        issueId: input.issueId!,
+        deliveryMode: input.deliveryMode!,
+        actor,
+        schedule: schedulePayload,
+      }),
+    );
+
+    if (!res.ok) {
+      if (res.code === 'not_found' || res.code === 'release_not_found') {
+        throw new NotFoundException({
+          code: 'not_found',
+          message: res.message,
+        });
+      }
+      if (res.code === 'revision_conflict') {
+        throw new ConflictException({
+          code: 'revision_conflict',
+          message: res.message,
+          currentRevision: res.currentRevision,
+        });
+      }
+      throw new UnprocessableEntityException({
+        code: `workflow_${res.code}`,
+        message: res.message,
+        ...(res.issues
+          ? {
+              fieldErrors: res.issues.map((i) => ({
+                field: i.path,
+                message: i.message,
+              })),
+            }
+          : {}),
+      });
+    }
+
+    this.feedsPublic.invalidateHomeDirectoryCache();
+    return this.buildWorkflowDetail(res.workflow);
+  }
+
+  async updateSchedule(
+    id: string,
+    input: {
+      baseRevision: number;
+      enabled: boolean;
+      plan: TaskSchedulePlan | null;
+      timezone: string;
+    },
+    actor: string,
+  ): Promise<AdminWorkflowDetail> {
+    this.assertManageEnabled();
+    const fields = this.buildScheduleFields(input);
+    const updated = await this.withStorage(() =>
+      this.workflows.updateSchedule({
+        workflowId: id,
+        baseRevision: input.baseRevision,
+        ...fields,
+        updatedBy: actor,
+      }),
+    );
+    return this.buildWorkflowDetail(this.unwrapCas(updated));
+  }
+
+  async updateLifecycle(
+    id: string,
+    input: { baseRevision: number; action: 'archive' | 'restore' },
+    actor: string,
+  ): Promise<AdminWorkflowDetail> {
+    this.assertManageEnabled();
+    const res =
+      input.action === 'archive'
+        ? await this.withStorage(() =>
+            this.workflows.archive(id, input.baseRevision, actor),
+          )
+        : await this.withStorage(() =>
+            this.workflows.restoreFromArchive(id, input.baseRevision, actor),
+          );
+    const wf = this.unwrapCas(res);
+    this.feedsPublic.invalidateHomeDirectoryCache();
+    return this.buildWorkflowDetail(wf);
+  }
+
+  async triggerFormalRun(
+    id: string,
+    input: {
+      releaseId?: string;
+      correctsIssueId?: string;
+      snapshotId?: string;
+    },
+    idempotencyKey: string,
+    actor: string,
+  ): Promise<{ runId: string; state: string }> {
+    this.assertManageEnabled();
+    await this.runner.ensureIndexesReady();
+    const wf = await this.requireWorkflow(id);
+    if (wf.archivedAt) {
+      throw new ConflictException({
+        code: 'workflow_archived',
+        message: '已归档栏目停止受理新运行',
+      });
+    }
+    if (!idempotencyKey.trim()) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '缺少 Idempotency-Key 请求头',
+      });
+    }
+
+    const targetReleaseId = input.releaseId ?? wf.activeReleaseId;
+    if (!targetReleaseId) {
+      throw new UnprocessableEntityException({
+        code: 'workflow_no_release',
+        message: '请先保存可执行版本再触发正式运行',
+      });
+    }
+    const version = await this.withStorage(() =>
+      this.versions.findByWorkflowAndId(wf._id, targetReleaseId),
+    );
+    if (!version) {
+      throw new NotFoundException({
+        code: 'not_found',
+        message: '指定的执行版本不存在',
+      });
+    }
+
+    const now = new Date();
+    const isCorrection = Boolean(input.correctsIssueId);
+    const isCandidate = Boolean(
+      input.releaseId && input.releaseId !== wf.activeReleaseId,
+    );
+
+    let windowStart: Date;
+    let asOf: Date;
+    let cycleId: string | null = null;
+    let batchId: string | null = null;
+
+    if (isCorrection) {
+      if (!input.snapshotId) {
+        throw new BadRequestException({
+          code: 'invalid_request',
+          message: '生成更正稿必须指定原期 snapshotId',
+        });
+      }
+      const orig = await this.withStorage(() =>
+        this.results.findByWorkflowAndId(wf._id, input.correctsIssueId!),
+      );
+      if (!orig || !orig.withdrawnAt) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_invalid_correction_target',
+          message: '只能为已撤回的正式期次生成更正稿',
+        });
+      }
+      windowStart = orig.windowStart;
+      asOf = orig.asOf;
+    } else {
+      const computed = computeWorkflowWindow(version.spec.window, now, {
+        cronExpression: wf.cronExpression,
+        timezone: wf.timezone,
+      });
+      windowStart = computed.windowStart;
+      asOf = computed.asOf;
+
+      if (
+        !isCandidate &&
+        wf.publication.visible &&
+        wf.publication.cycleId &&
+        wf.publication.activeMajor === version.contractMajor
+      ) {
+        const activeBatch = wf.publication.batches.find(
+          (b) => b.major === version.contractMajor && b.closedAt === null,
+        );
+        if (activeBatch) {
+          cycleId = wf.publication.cycleId;
+          batchId = activeBatch.batchId;
+        }
+      }
+    }
+
+    const occurrenceKey = isCorrection
+      ? `correction/${idempotencyKey.trim()}`
+      : `manual/${idempotencyKey.trim()}`;
+    const requestHash = sha256Canonical({
+      releaseId: version._id,
+      correctsIssueId: input.correctsIssueId ?? null,
+      snapshotId: input.snapshotId ?? null,
+    });
+
+    const enqueued = await this.withStorage(() =>
+      this.results.enqueueIdempotent({
+        runId: randomUUID(),
+        workflowId: wf._id,
+        releaseId: version._id,
+        contractMajor: version.contractMajor,
+        occurrenceKey,
+        requestHash,
+        trigger: 'manual',
+        runKind: isCorrection
+          ? 'correction'
+          : isCandidate
+            ? 'candidate'
+            : 'manual',
+        actor,
+        cycleId,
+        batchId,
+        windowStart,
+        asOf,
+        availableAt: now,
+        correctsIssueId: input.correctsIssueId ?? null,
+        snapshotId: input.snapshotId ?? null,
+      }),
+    );
+
+    if (!enqueued.ok) {
+      throw new ConflictException({
+        code: 'workflow_idempotency_conflict',
+        message: '同一 Idempotency-Key 被复用于不同参数的运行请求',
+      });
+    }
+
+    if (enqueued.created) {
+      this.runner.notifyWorkAvailable();
+    }
+    return { runId: enqueued.result._id, state: enqueued.result.state };
+  }
+
+  async listRuns(
+    id: string,
+    query: { page?: number; limit?: number },
+  ): Promise<{
+    items: AdminWorkflowRunItem[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
+    this.assertManageEnabled();
+    await this.requireWorkflow(id);
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(query.limit) || 20));
+    const res = await this.withStorage(() =>
+      this.results.listByWorkflow({ workflowId: id, page, limit }),
+    );
+    return {
+      items: res.items.map(toRunDto),
+      total: res.total,
+      page,
+      limit,
+    };
+  }
+
+  async getRunDetail(
+    id: string,
+    runId: string,
+  ): Promise<AdminWorkflowRunDetail> {
+    this.assertManageEnabled();
+    await this.requireWorkflow(id);
+    const run = await this.withStorage(() =>
+      this.results.findByWorkflowAndId(id, runId),
+    );
+    if (!run) {
+      throw new NotFoundException({
+        code: 'not_found',
+        message: '运行记录不存在',
+      });
+    }
+    const version = await this.withStorage(() =>
+      this.versions.findById(run.releaseId),
+    );
+    let readerPreview: WorkflowReaderViewModel | null = null;
+    if (
+      run.state === 'success' &&
+      run.outcome === 'edition' &&
+      version?.spec.output.readerView
+    ) {
+      readerPreview = renderReaderView(
+        version.spec.output.readerView,
+        run.payload,
+      );
+    }
+
+    return {
+      ...toRunDto(run),
+      payload: run.payload,
+      provenance: run.provenance,
+      readerPreview,
+    };
+  }
+
+  async retryRun(
+    id: string,
+    runId: string,
+    input: { expectedAttempt: number; reason?: string },
+    idempotencyKey: string,
+    actor: string,
+  ): Promise<AdminWorkflowRunItem> {
+    this.assertManageEnabled();
+    if (!idempotencyKey.trim()) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '缺少 Idempotency-Key 请求头',
+      });
+    }
+    const res = await this.withStorage(() =>
+      this.results.retryFailedRun({
+        workflowId: id,
+        runId,
+        expectedAttempt: input.expectedAttempt,
+        retryKey: idempotencyKey.trim(),
+        actor,
+        reason: input.reason,
+      }),
+    );
+    if (!res.ok) {
+      if (res.reason === 'not_found') {
+        throw new NotFoundException({
+          code: 'not_found',
+          message: '运行记录不存在',
+        });
+      }
+      throw new ConflictException({
+        code: 'workflow_retry_conflict',
+        message: '仅可对匹配尝试序号的失败期次重试',
+      });
+    }
+    if (!res.idempotentReplay) {
+      this.runner.notifyWorkAvailable();
+    }
+    return toRunDto(res.result);
+  }
+
+  async withdrawRun(
+    id: string,
+    runId: string,
+    input: { reason: string },
+    actor: string,
+  ): Promise<AdminWorkflowRunItem> {
+    this.assertManageEnabled();
+    const reason = String(input.reason ?? '').trim();
+    if (!reason) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '撤回期次必须填写内部原因',
+        fieldErrors: [{ field: 'reason', message: '请填写内部撤回原因' }],
+      });
+    }
+    const res = await this.withStorage(() =>
+      this.results.withdrawIssue({
+        workflowId: id,
+        issueId: runId,
+        reason,
+        actor,
+      }),
+    );
+    if (!res.ok) {
+      if (res.reason === 'not_found') {
+        throw new NotFoundException({
+          code: 'not_found',
+          message: '期次不存在',
+        });
+      }
+      throw new ConflictException({
+        code: 'workflow_not_withdrawable',
+        message: '仅可撤回已成功发行的期次',
+      });
+    }
+    return toRunDto(res.result);
+  }
+
+  async confirmCorrection(
+    id: string,
+    runId: string,
+    input: { payloadHash: string },
+    actor: string,
+  ): Promise<AdminWorkflowRunItem> {
+    this.assertManageEnabled();
+    const wf = await this.requireWorkflow(id);
+    if (
+      !wf.publication.visible ||
+      !wf.publication.cycleId ||
+      wf.publication.activeMajor === null
+    ) {
+      throw new ConflictException({
+        code: 'workflow_not_public',
+        message: '栏目当前未处于公开状态，无法确认发行更正稿',
+      });
+    }
+    const run = await this.withStorage(() =>
+      this.results.findByWorkflowAndId(id, runId),
+    );
+    if (!run || !run.correctsIssueId) {
+      throw new NotFoundException({
+        code: 'not_found',
+        message: '更正稿记录不存在',
+      });
+    }
+    const activeBatch = wf.publication.batches.find(
+      (b) => b.major === wf.publication.activeMajor && b.closedAt === null,
+    );
+    if (!activeBatch || run.contractMajor !== activeBatch.major) {
+      throw new ConflictException({
+        code: 'workflow_major_changed',
+        message: '栏目已切换主版本，无法确认旧主版的更正稿',
+      });
+    }
+
+    const confirmed = await this.withStorage(() =>
+      this.results.confirmCorrection({
+        workflowId: id,
+        runId,
+        correctsIssueId: run.correctsIssueId!,
+        payloadHash: input.payloadHash,
+        cycleId: wf.publication.cycleId!,
+        batchId: activeBatch.batchId,
+        actor,
+      }),
+    );
+    if (!confirmed.ok) {
+      if (confirmed.reason === 'not_found') {
+        throw new NotFoundException({
+          code: 'not_found',
+          message: '更正稿不存在',
+        });
+      }
+      throw new ConflictException({
+        code: `workflow_${confirmed.reason}`,
+        message:
+          confirmed.reason === 'payload_mismatch'
+            ? '待确认内容摘要与审阅版本不一致'
+            : '该原期已确认过直接更正或当前状态不可确认',
+      });
+    }
+    return toRunDto(confirmed.result);
+  }
+
+  private buildScheduleFields(input: {
+    enabled: boolean;
+    plan: TaskSchedulePlan | null;
+    timezone: string;
+  }) {
+    const timezone = input.timezone?.trim() || 'Asia/Shanghai';
+    if (!isValidIanaTimeZone(timezone)) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '不支持的 IANA 时区',
+        fieldErrors: [{ field: 'timezone', message: '请选择有效的时区' }],
+      });
+    }
+    let cronExpression: string | null = null;
+    let nextRunAt: Date | null = null;
+    if (input.plan) {
+      cronExpression = compileWorkflowSchedulePlan(input.plan);
+      if (!cronExpression) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_invalid_schedule',
+          message: '工作流禁用分钟级高频计划，请选择按小时/天/周/月',
+        });
+      }
+      if (input.enabled) {
+        const nextIso = computeNextRunAt(cronExpression, timezone, new Date());
+        nextRunAt = nextIso ? new Date(nextIso) : null;
+      }
+    } else if (input.enabled) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '开启自动计划必须提供有效的执行计划',
+      });
+    }
+    return {
+      scheduleEnabled: input.enabled,
+      schedulePlan: input.plan,
+      cronExpression,
+      timezone,
+      nextRunAt,
+    };
+  }
+
+  private async buildWorkflowSummary(
+    wf: Workflow,
+  ): Promise<AdminWorkflowSummary> {
+    const now = new Date();
+    const major = wf.publication.activeMajor;
+    const [latestEdition, runsPage, usageDoc] = await Promise.all([
+      wf.publication.visible && major !== null
+        ? this.results.findLatestPublicEdition(wf, major)
+        : Promise.resolve(null),
+      this.results.listByWorkflow({ workflowId: wf._id, page: 1, limit: 1 }),
+      this.quotaUsage.getUsageForDate(wf._id, now),
+    ]);
+
+    const latestRun = runsPage.items[0] ?? null;
+
+    // 分级“需要处理”判定：阻塞异常 vs 可折叠一般提醒
+    let attentionLevel: AdminWorkflowAttentionLevel = 'none';
+    let attentionReason: string | null = null;
+
+    const quotaExhausted =
+      usageDoc !== null &&
+      ((wf.dailyLimits.modelCalls > 0 &&
+        usageDoc.modelUsed >= wf.dailyLimits.modelCalls) ||
+        (wf.dailyLimits.searchCalls > 0 &&
+          usageDoc.searchUsed >= wf.dailyLimits.searchCalls) ||
+        (wf.dailyLimits.articleReads > 0 &&
+          usageDoc.articleReadUsed >= wf.dailyLimits.articleReads));
+
+    if (!wf.archivedAt) {
+      if (wf.publication.visible && !latestEdition) {
+        attentionLevel = 'blocking';
+        attentionReason = '已公开但暂无可读期次（全部期次可能已被撤回）';
+      } else if (latestRun?.state === 'failed') {
+        attentionLevel = 'blocking';
+        attentionReason = latestRun.errorMessage || '最近一次执行失败';
+      } else if (quotaExhausted) {
+        attentionLevel = 'blocking';
+        attentionReason = '当日调用额度已耗尽';
+      } else if (latestEdition?.coverage === 'partial') {
+        attentionLevel = 'notice';
+        attentionReason = '最近一期存在部分覆盖缺口（策略允许已核实出刊）';
+      }
+    }
+
+    return {
+      id: wf._id,
+      slug: wf.slug,
+      name: wf.name,
+      purpose: wf.purpose,
+      maintenanceNote: wf.maintenanceNote,
+      editRevision: wf.editRevision,
+      scheduleRevision: wf.scheduleRevision,
+      draftHash: wf.draftHash,
+      latestReleaseId: wf.latestReleaseId,
+      activeReleaseId: wf.activeReleaseId,
+      everPublished: wf.everPublished,
+      archivedAt: wf.archivedAt?.toISOString() ?? null,
+      scheduleEnabled: wf.scheduleEnabled,
+      schedulePlan: wf.schedulePlan,
+      cronExpression: wf.cronExpression,
+      timezone: wf.timezone,
+      nextRunAt: wf.nextRunAt?.toISOString() ?? null,
+      visible: wf.publication.visible,
+      deliveryMode: wf.publication.deliveryMode,
+      activeMajor: wf.publication.activeMajor,
+      attentionLevel,
+      attentionReason,
+      latestIssueId: latestEdition?._id ?? null,
+      latestIssueAsOf: latestEdition?.asOf?.toISOString() ?? null,
+      latestRunState: latestRun?.state ?? null,
+      latestRunAt:
+        latestRun?.finishedAt?.toISOString() ??
+        latestRun?.createdAt?.toISOString() ??
+        null,
+      updatedBy: wf.updatedBy,
+      updatedAt: wf.updatedAt?.toISOString() ?? null,
+    };
+  }
+
+  private async buildWorkflowDetail(
+    wf: Workflow,
+  ): Promise<AdminWorkflowDetail> {
+    const now = new Date();
+    const [summary, versionList, usageDoc, runningRuns] = await Promise.all([
+      this.buildWorkflowSummary(wf),
+      this.versions.listByWorkflow(wf._id, 20),
+      this.quotaUsage.getUsageForDate(wf._id, now),
+      this.results.listByWorkflow({
+        workflowId: wf._id,
+        page: 1,
+        limit: 1,
+        state: 'running',
+      }),
+    ]);
+
+    const { dateUtc, resetsAt } = workflowQuotaUtcWindow(now);
+    const dailyUsage: AdminWorkflowDailyUsage = {
+      dateUtc,
+      resetsAt: resetsAt.toISOString(),
+      searchUsed: usageDoc?.searchUsed ?? 0,
+      searchLimit: wf.dailyLimits.searchCalls,
+      articleReadUsed: usageDoc?.articleReadUsed ?? 0,
+      articleReadLimit: wf.dailyLimits.articleReads,
+      modelUsed: usageDoc?.modelUsed ?? 0,
+      modelLimit: wf.dailyLimits.modelCalls,
+    };
+
+    const major = wf.publication.activeMajor;
+    const isVisible = wf.publication.visible && major !== null;
+
+    return {
+      ...summary,
+      draftSpec: wf.draftSpec,
+      dailyUsage,
+      versions: versionList.map(toVersionDto),
+      hasRunningTask: runningRuns.total > 0,
+      publicEndpoints: {
+        readerUrl:
+          isVisible && wf.publication.deliveryMode === 'reader_and_api'
+            ? `/feeds/${wf.slug}`
+            : null,
+        schemaUrl: isVisible ? `/api/feeds/${wf.slug}/v${major}/schema` : null,
+        latestUrl: isVisible ? `/api/feeds/${wf.slug}/v${major}/latest` : null,
+        statusUrl: isVisible ? `/api/feeds/${wf.slug}/v${major}/status` : null,
+      },
+    };
+  }
+
+  private async requireWorkflow(id: string): Promise<Workflow> {
+    const wf = await this.withStorage(() => this.workflows.findById(id));
+    if (!wf) {
+      throw new NotFoundException({ code: 'not_found', message: '栏目不存在' });
+    }
+    return wf;
+  }
+
+  private unwrapCas(res: {
+    ok: boolean;
+    workflow?: Workflow;
+    reason?: 'not_found' | 'revision_conflict';
+    currentRevision?: number;
+  }): Workflow {
+    if (res.ok && res.workflow) return res.workflow;
+    if (res.reason === 'not_found') {
+      throw new NotFoundException({ code: 'not_found', message: '栏目不存在' });
+    }
+    throw new ConflictException({
+      code: 'revision_conflict',
+      message: '配置已被其他修改更新，请刷新后重试',
+      currentRevision: res.currentRevision,
+    });
+  }
+
+  private throwReleaseError(res: {
+    code: string;
+    message: string;
+    currentRevision?: number;
+    issues?: Array<{ path: string; message: string }>;
+  }): never {
+    if (res.code === 'not_found') {
+      throw new NotFoundException({ code: 'not_found', message: res.message });
+    }
+    if (
+      res.code === 'revision_conflict' ||
+      res.code === 'draft_hash_mismatch'
+    ) {
+      throw new ConflictException({
+        code:
+          res.code === 'revision_conflict'
+            ? 'revision_conflict'
+            : 'workflow_draft_hash_mismatch',
+        message: res.message,
+        currentRevision: res.currentRevision,
+      });
+    }
+    throw new UnprocessableEntityException({
+      code: `workflow_${res.code}`,
+      message: res.message,
+      ...(res.issues
+        ? {
+            fieldErrors: res.issues.map((i) => ({
+              field: i.path,
+              message: i.message,
+            })),
+          }
+        : {}),
+    });
+  }
+
+  private async withStorage<T>(op: () => Promise<T>): Promise<T> {
+    try {
+      return await op();
+    } catch (error) {
+      if (
+        error instanceof HttpException ||
+        error instanceof WorkflowSlugConflictError
+      ) {
+        throw error;
+      }
+      throw new ServiceUnavailableException({
+        code: 'unavailable',
+        message: '工作流存储暂不可用，请稍后重试',
+      });
+    }
+  }
+}

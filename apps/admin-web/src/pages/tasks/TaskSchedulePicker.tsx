@@ -84,14 +84,20 @@ export function describeSchedulePlan(plan: TaskSchedulePlan): string {
 export function TaskSchedulePicker({
   plan,
   disabled,
+  allowedFrequencies,
   onFrequencyChange,
   onChange,
 }: {
   plan: TaskSchedulePlan;
   disabled: boolean;
+  allowedFrequencies?: ScheduleFrequency[];
   onFrequencyChange: (frequency: ScheduleFrequency) => void;
   onChange: (plan: TaskSchedulePlan) => void;
 }) {
+  const frequencyOptions = allowedFrequencies
+    ? FREQUENCIES.filter((item) => allowedFrequencies.includes(item.value))
+    : FREQUENCIES;
+
   return (
     <Flex vertical gap={14}>
       <Flex vertical gap={8}>
@@ -101,7 +107,7 @@ export function TaskSchedulePicker({
           aria-label="执行频率"
           styles={{ label: { paddingInline: 3 } }}
           value={plan.frequency}
-          options={FREQUENCIES}
+          options={frequencyOptions}
           onChange={onFrequencyChange}
           disabled={disabled}
         />

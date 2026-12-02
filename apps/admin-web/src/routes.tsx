@@ -14,6 +14,7 @@ import {
   type MenuProps,
 } from 'antd';
 import {
+  BranchesOutlined,
   DatabaseOutlined,
   GithubOutlined,
   HistoryOutlined,
@@ -39,11 +40,22 @@ import {
   isXPostsPath,
   POSTS_PATH,
 } from './pages/x-posts/navigation';
+import {
+  isWorkflowsPath,
+  workflowRouteMatch,
+  WORKFLOWS_PATH,
+} from './pages/workflows/navigation';
 import { navigate, routeQuery, useRoute, useRouteLocation } from './router';
 
 const XPostsPage = lazy(() =>
   import('./pages/XPostsPage').then(({ XPostsPage }) => ({
     default: XPostsPage,
+  })),
+);
+
+const WorkflowsPage = lazy(() =>
+  import('./pages/workflows/WorkflowsPage').then(({ WorkflowsPage }) => ({
+    default: WorkflowsPage,
   })),
 );
 
@@ -58,9 +70,11 @@ const PAGE_TITLES: Record<string, string> = {
   '/tasks': '定时任务',
   '/x-posts': 'X 帖子',
   '/x-posts/config': '监控配置',
+  '/workflows': '简报工作流',
+  '/workflows/new': '新建栏目',
 };
 
-const MENU_ITEMS: NonNullable<MenuProps['items']> = [
+const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
   { key: '/settings', icon: <SettingOutlined />, label: '运行时配置' },
   { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
@@ -76,7 +90,7 @@ function Redirect({ to }: { to: string }) {
 }
 
 function canResumeAfterLogin(path: string) {
-  return path === '/tasks' || isXPostsPath(path);
+  return path === '/tasks' || isXPostsPath(path) || isWorkflowsPath(path);
 }
 
 /** 登录后的应用外壳：固定 Sider + Header + 内容区。 */
@@ -87,15 +101,38 @@ function AppLayout({ children }: { children: ReactNode }) {
   const { isDirty } = useLeaveGuard();
   const path = useRoute();
   const xPosts = isXPostsPath(path);
+  const workflows = isWorkflowsPath(path);
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
+  const menuItems: NonNullable<MenuProps['items']> =
+    session?.workflowsEnabled === true
+      ? [
+          ...BASE_MENU_ITEMS,
+          {
+            key: WORKFLOWS_PATH,
+            icon: <BranchesOutlined />,
+            label: '简报工作流',
+          },
+        ]
+      : BASE_MENU_ITEMS;
+
   const siderWidth = collapsed ? 64 : 220;
+  const wfMatch = workflowRouteMatch(path);
   const pageTitle =
-    PAGE_TITLES[path] ?? (accountIdFromPath(path) ? '账号详情' : '管理后台');
+    PAGE_TITLES[path] ??
+    (accountIdFromPath(path)
+      ? '账号详情'
+      : wfMatch?.view === 'detail'
+        ? '栏目详情'
+        : wfMatch?.view === 'run'
+          ? '运行详情'
+          : '管理后台');
   const breadcrumb = [{ title: '管理后台' }, { title: pageTitle }];
   if (xPosts && path !== POSTS_PATH)
     breadcrumb.splice(1, 0, { title: 'X 帖子' });
+  if (workflows && path !== WORKFLOWS_PATH)
+    breadcrumb.splice(1, 0, { title: '简报工作流' });
   const username = session?.username ?? '管理员';
 
   /**
@@ -217,8 +254,10 @@ function AppLayout({ children }: { children: ReactNode }) {
           <div className="sider-menu">
             <Menu
               mode="inline"
-              selectedKeys={[xPosts ? POSTS_PATH : path]}
-              items={MENU_ITEMS}
+              selectedKeys={[
+                xPosts ? POSTS_PATH : workflows ? WORKFLOWS_PATH : path,
+              ]}
+              items={menuItems}
               onClick={({ key }) => handleMenuClick(key)}
               style={{ borderInlineEnd: 0 }}
             />
@@ -385,6 +424,15 @@ export function AdminApp() {
       <AppLayout>
         <Suspense fallback={<LoadingState text="正在加载 X 帖子…" />}>
           <XPostsPage enabled={session?.xPostsEnabled === true} />
+        </Suspense>
+      </AppLayout>
+    );
+  }
+  if (isWorkflowsPath(path)) {
+    return (
+      <AppLayout>
+        <Suspense fallback={<LoadingState text="正在加载简报工作流…" />}>
+          <WorkflowsPage enabled={session?.workflowsEnabled === true} />
         </Suspense>
       </AppLayout>
     );

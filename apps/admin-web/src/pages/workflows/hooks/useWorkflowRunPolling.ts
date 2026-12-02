@@ -1,0 +1,189 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  AdminWorkflowPreviewItem,
+  AdminWorkflowRunDetail,
+} from '@contracts';
+import {
+  describeAdminError,
+  getWorkflowPreview,
+  getWorkflowRunDetail,
+  triggerWorkflowPreview,
+  triggerWorkflowRun,
+} from '../../../api/admin';
+import { createIdempotencyKey } from '../navigation';
+
+export function useWorkflowPreviewPolling(workflowId: string) {
+  const [preview, setPreview] = useState<AdminWorkflowPreviewItem | null>(null);
+  const [polling, setPolling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stop = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setPolling(false);
+  }, []);
+
+  useEffect(() => stop, [stop]);
+
+  const start = useCallback(
+    async (input: {
+      draftHash: string;
+      inputMode: 'live' | 'replay';
+      snapshotId?: string;
+    }) => {
+      stop();
+      setError(null);
+      setPolling(true);
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const key = createIdempotencyKey();
+        const accepted = await triggerWorkflowPreview(workflowId, input, key);
+        const deadline = Date.now() + 180_000;
+
+        const poll = async () => {
+          if (controller.signal.aborted) return;
+          try {
+            const detail = await getWorkflowPreview(
+              workflowId,
+              accepted.previewId,
+              controller.signal,
+            );
+            if (controller.signal.aborted) return;
+            setPreview(detail);
+            if (detail.state === 'success' || detail.state === 'failed') {
+              setPolling(false);
+              return;
+            }
+          } catch (err) {
+            if (controller.signal.aborted) return;
+            setError(describeAdminError(err));
+            setPolling(false);
+            return;
+          }
+
+          if (Date.now() >= deadline) {
+            setError('试跑等待超时，请稍后刷新查看结果');
+            setPolling(false);
+            return;
+          }
+          timerRef.current = setTimeout(() => void poll(), 1500);
+        };
+
+        timerRef.current = setTimeout(() => void poll(), 500);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(describeAdminError(err));
+          setPolling(false);
+        }
+      }
+    },
+    [stop, workflowId],
+  );
+
+  return { preview, polling, error, start, stop };
+}
+
+export function useWorkflowRunPolling(
+  workflowId: string,
+  onTerminal?: (run: AdminWorkflowRunDetail) => void,
+) {
+  const [activeRun, setActiveRun] = useState<AdminWorkflowRunDetail | null>(
+    null,
+  );
+  const [polling, setPolling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stop = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setPolling(false);
+  }, []);
+
+  useEffect(() => stop, [stop]);
+
+  const pollExisting = useCallback(
+    (runId: string) => {
+      stop();
+      setError(null);
+      setPolling(true);
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const deadline = Date.now() + 240_000;
+
+      const poll = async () => {
+        if (controller.signal.aborted) return;
+        try {
+          const detail = await getWorkflowRunDetail(
+            workflowId,
+            runId,
+            controller.signal,
+          );
+          if (controller.signal.aborted) return;
+          setActiveRun(detail);
+          if (detail.state === 'success' || detail.state === 'failed') {
+            setPolling(false);
+            onTerminal?.(detail);
+            return;
+          }
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          setError(describeAdminError(err));
+          setPolling(false);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          setError('等待正式执行超时，请稍后刷新运行记录');
+          setPolling(false);
+          return;
+        }
+        timerRef.current = setTimeout(() => void poll(), 1800);
+      };
+
+      timerRef.current = setTimeout(() => void poll(), 600);
+    },
+    [onTerminal, stop, workflowId],
+  );
+
+  const triggerAndPoll = useCallback(
+    async (input: {
+      releaseId?: string;
+      correctsIssueId?: string;
+      snapshotId?: string;
+    }) => {
+      stop();
+      setError(null);
+      setPolling(true);
+      try {
+        const key = createIdempotencyKey();
+        const accepted = await triggerWorkflowRun(workflowId, input, key);
+        pollExisting(accepted.runId);
+        return accepted.runId;
+      } catch (err) {
+        setError(describeAdminError(err));
+        setPolling(false);
+        return null;
+      }
+    },
+    [pollExisting, stop, workflowId],
+  );
+
+  return { activeRun, polling, error, triggerAndPoll, pollExisting, stop };
+}

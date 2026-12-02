@@ -10,6 +10,11 @@ const ADMIN_API_PREFIX = '/api/admin';
 /** 管理页面的挂载前缀。 */
 const ADMIN_WEB_PREFIX = '/admin/';
 
+/** 公开工作流数据接口前缀（需要向跨域浏览器暴露期次元数据头）。 */
+const PUBLIC_FEEDS_API_PREFIX = '/api/feeds/';
+const PUBLIC_FEEDS_EXPOSE_HEADERS =
+  'X-Feed-Issue, X-Feed-As-Of, X-Feed-Release, X-Feed-Coverage, X-Feed-Observed-Through';
+
 const CORS_METHODS = 'GET,POST,PUT,DELETE,OPTIONS';
 const CORS_DEFAULT_HEADERS = 'Content-Type,Authorization,X-Requested-With';
 
@@ -43,6 +48,12 @@ export function installPathScopedCors(
     }
 
     res.setHeader('Access-Control-Allow-Origin', allowedDomain);
+    if (path.startsWith(PUBLIC_FEEDS_API_PREFIX)) {
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        PUBLIC_FEEDS_EXPOSE_HEADERS,
+      );
+    }
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', CORS_METHODS);
       const requestedHeaders = req.headers['access-control-request-headers'];
