@@ -1,13 +1,17 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type DragEvent,
   type ReactNode,
 } from 'react';
-import { App as AntdApp, Drawer, Empty, Typography } from 'antd';
+import { CloseOutlined, SlidersOutlined } from '@ant-design/icons';
+import { App as AntdApp, Button, Drawer } from 'antd';
 import {
   Background,
   BackgroundVariant,
@@ -92,6 +96,7 @@ export interface WorkflowCanvasProps {
   hotSourceTitleMap: ReadonlyMap<string, string>;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  inspectorDocked?: boolean;
   focusTarget?: WorkflowCanvasFocusTarget | null;
   onSelectNode: (nodeId: string | null) => void;
   onSelectEdge: (edgeId: string | null) => void;
@@ -149,6 +154,7 @@ function WorkflowCanvasInner({
   hotSourceTitleMap,
   selectedNodeId,
   selectedEdgeId,
+  inspectorDocked,
   focusTarget,
   onSelectNode,
   onSelectEdge,
@@ -315,6 +321,41 @@ function WorkflowCanvasInner({
     openQuickAppendPicker(quickAppendRequest.sourceNodeId, null);
   }, [openQuickAppendPicker, quickAppendRequest]);
 
+  const keepNodeVisible = useEffectEvent(
+    (nodeId: string, stageWidth: number) => {
+      const node = reactFlow.getNodesBounds([nodeId]);
+      if (!node.width || !stageWidth) return;
+
+      const viewport = reactFlow.getViewport();
+      const left = node.x * viewport.zoom + viewport.x;
+      const minLeft = 16;
+      const maxLeft = Math.max(
+        minLeft,
+        stageWidth - node.width * viewport.zoom - minLeft,
+      );
+      const nextLeft = Math.min(maxLeft, Math.max(minLeft, left));
+      if (nextLeft !== left) {
+        void reactFlow.setViewport({
+          ...viewport,
+          x: viewport.x + nextLeft - left,
+        });
+      }
+    },
+  );
+
+  // 右侧面板缩窄画布时，平移出界的选中节点。
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!inspectorDocked || !selectedNodeId || !stage) return;
+
+    const keepSelectedNodeVisible = () =>
+      keepNodeVisible(selectedNodeId, stage.clientWidth);
+    keepSelectedNodeVisible();
+    const observer = new ResizeObserver(keepSelectedNodeVisible);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [inspectorDocked, selectedNodeId]);
+
   // 聚焦校验错误或选定节点/连线（每个 nonce 只聚焦一次，避免后续编辑重复触发视角跳转）
   useEffect(() => {
     if (!focusTarget) return;
@@ -423,6 +464,12 @@ function WorkflowCanvasInner({
           };
         } else if (change.type === 'select' && change.selected) {
           nextSelection = change.id;
+        } else if (
+          change.type === 'select' &&
+          change.id === selectedNodeId &&
+          nextSelection === undefined
+        ) {
+          nextSelection = null;
         }
       }
 
@@ -433,7 +480,7 @@ function WorkflowCanvasInner({
         onSelectNode(nextSelection);
       }
     },
-    [onSelectNode],
+    [onSelectNode, selectedNodeId],
   );
 
   const handleNodeDragStart = useCallback(() => {
@@ -696,6 +743,7 @@ function WorkflowCanvasInner({
           minZoom={0.25}
           maxZoom={2}
           deleteKeyCode={null}
+          selectNodesOnDrag={false}
           isValidConnection={checkValidConnection}
           onNodesChange={handleNodesChange}
           onNodeDragStart={handleNodeDragStart}
@@ -800,7 +848,8 @@ export interface WorkflowCanvasWorkspaceProps {
   onBack?: () => void;
   previewRunning?: boolean;
   publishing?: boolean;
-  /** T5 右侧属性面板内容插槽 */
+  inspectorOpen: boolean;
+  onInspectorOpenChange: (open: boolean) => void;
   inspectorPanel?: ReactNode;
   /** T5 底部校验与试跑面板插槽 */
   bottomPanel?: ReactNode;
@@ -843,6 +892,8 @@ export function WorkflowCanvasWorkspace({
   onBack,
   previewRunning,
   publishing,
+  inspectorOpen,
+  onInspectorOpenChange,
   inspectorPanel,
   bottomPanel,
 }: WorkflowCanvasWorkspaceProps) {
@@ -850,10 +901,15 @@ export function WorkflowCanvasWorkspace({
   const [viewMode, setViewMode] = useState<WorkflowEditorViewMode>('canvas');
   const [paletteCollapsed, setPaletteCollapsed] = useState(false);
   const [paletteDrawerOpen, setPaletteDrawerOpen] = useState(false);
-  const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
   const [isCompactViewport, setIsCompactViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false,
   );
+  const inspectorId = useId();
+  const inspectorButtonRef = useRef<HTMLButtonElement>(null);
+  const hasInspector = Boolean(selectedNodeId && inspectorPanel);
+  const inspectorVisible = hasInspector && inspectorOpen;
+  const inspectorTitle =
+    selectedNodeId === WORKFLOW_OUTPUT_NODE_ID ? '输出属性' : '节点属性';
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -967,23 +1023,6 @@ export function WorkflowCanvasWorkspace({
     ],
   );
 
-  const defaultInspectorPlaceholder = (
-    <div style={{ padding: 20 }}>
-      {selectedNodeId ? (
-        <Typography.Text type="secondary">
-          已选中「{selectedNodeId}」，详细参数属性表单将在下一步接入。
-        </Typography.Text>
-      ) : (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="点击画布中的节点或输出终点查看与配置属性"
-        />
-      )}
-    </div>
-  );
-
-  const inspectorContent = inspectorPanel ?? defaultInspectorPlaceholder;
-
   return (
     <section className="wf-workspace" aria-label="工作流可视化编排工作台">
       <WorkflowCanvasToolbar
@@ -1003,7 +1042,20 @@ export function WorkflowCanvasWorkspace({
         onBack={onBack}
         onChangeViewMode={setViewMode}
         onOpenPaletteDrawer={() => setPaletteDrawerOpen(true)}
-        onOpenInspectorDrawer={() => setInspectorDrawerOpen(true)}
+        inspectorToggle={
+          hasInspector && (
+            <Button
+              ref={inspectorButtonRef}
+              size="small"
+              icon={<SlidersOutlined />}
+              aria-expanded={inspectorVisible}
+              aria-controls={inspectorId}
+              onClick={() => onInspectorOpenChange(!inspectorVisible)}
+            >
+              {inspectorVisible ? '收起属性' : '展开属性'}
+            </Button>
+          )
+        }
         onOpenSettings={onOpenSettings}
         onUndo={onUndo}
         onRedo={onRedo}
@@ -1037,6 +1089,7 @@ export function WorkflowCanvasWorkspace({
             hotSourceTitleMap={hotSourceTitleMap}
             selectedNodeId={selectedNodeId}
             selectedEdgeId={selectedEdgeId}
+            inspectorDocked={inspectorVisible && !isCompactViewport}
             focusTarget={focusTarget}
             onSelectNode={onSelectNode}
             onSelectEdge={onSelectEdge}
@@ -1055,12 +1108,7 @@ export function WorkflowCanvasWorkspace({
             issues={issues}
             hotSourceTitleMap={hotSourceTitleMap}
             selectedNodeId={selectedNodeId}
-            onSelectNode={(id) => {
-              onSelectNode(id);
-              if (isCompactViewport) {
-                setInspectorDrawerOpen(true);
-              }
-            }}
+            onSelectNode={onSelectNode}
             onAddNode={handleAddNode}
             onConnectEdge={handleListConnectEdge}
             onDisconnectEdge={handleListDisconnectEdge}
@@ -1069,11 +1117,32 @@ export function WorkflowCanvasWorkspace({
           />
         )}
 
-        {inspectorPanel !== null ? (
-          <aside className="wf-inspector-slot" aria-label="节点属性面板">
-            {inspectorContent}
+        {hasInspector && !isCompactViewport && (
+          <aside
+            id={inspectorId}
+            className="wf-inspector-slot"
+            aria-label={inspectorTitle}
+            hidden={!inspectorVisible}
+          >
+            <header className="wf-inspector-bar">
+              <strong>{inspectorTitle}</strong>
+              <Button
+                type="text"
+                size="small"
+                icon={<CloseOutlined />}
+                aria-label="收起属性面板"
+                title="收起属性面板"
+                onClick={() => {
+                  onInspectorOpenChange(false);
+                  inspectorButtonRef.current?.focus();
+                }}
+              />
+            </header>
+            <div className="wf-inspector-scroll" key={selectedNodeId}>
+              {inspectorPanel}
+            </div>
           </aside>
-        ) : null}
+        )}
       </div>
 
       {bottomPanel ? <div className="wf-bottom-slot">{bottomPanel}</div> : null}
@@ -1094,15 +1163,21 @@ export function WorkflowCanvasWorkspace({
         />
       </Drawer>
 
-      <Drawer
-        title="节点属性"
-        placement="right"
-        width={360}
-        open={inspectorDrawerOpen}
-        onClose={() => setInspectorDrawerOpen(false)}
-      >
-        {inspectorContent}
-      </Drawer>
+      {hasInspector && isCompactViewport && (
+        <Drawer
+          title={inspectorTitle}
+          placement="right"
+          size="min(384px, 100vw)"
+          open={inspectorVisible}
+          closable={{ placement: 'end', 'aria-label': '收起属性面板' }}
+          onClose={() => onInspectorOpenChange(false)}
+          styles={{ body: { padding: 0 } }}
+        >
+          <div id={inspectorId} key={selectedNodeId}>
+            {inspectorPanel}
+          </div>
+        </Drawer>
+      )}
     </section>
   );
 }

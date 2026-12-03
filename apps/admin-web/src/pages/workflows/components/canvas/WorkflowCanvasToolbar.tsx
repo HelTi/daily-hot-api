@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   ApartmentOutlined,
   AppstoreOutlined,
@@ -14,7 +15,6 @@ import {
   SafetyCertificateOutlined,
   SaveOutlined,
   SettingOutlined,
-  SlidersOutlined,
   SyncOutlined,
   UndoOutlined,
   UnorderedListOutlined,
@@ -50,7 +50,7 @@ export interface WorkflowCanvasToolbarProps {
   onBack?: () => void;
   onChangeViewMode: (mode: WorkflowEditorViewMode) => void;
   onOpenPaletteDrawer?: () => void;
-  onOpenInspectorDrawer?: () => void;
+  inspectorToggle?: ReactNode;
   onOpenSettings?: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -81,7 +81,7 @@ export function WorkflowCanvasToolbar({
   onBack,
   onChangeViewMode,
   onOpenPaletteDrawer,
-  onOpenInspectorDrawer,
+  inspectorToggle,
   onOpenSettings,
   onUndo,
   onRedo,
@@ -175,16 +175,6 @@ export function WorkflowCanvasToolbar({
               节点库
             </Button>
           ) : null}
-          {isCompactViewport && onOpenInspectorDrawer ? (
-            <Button
-              size="small"
-              icon={<SlidersOutlined />}
-              onClick={onOpenInspectorDrawer}
-            >
-              属性
-            </Button>
-          ) : null}
-
           <Segmented
             size="small"
             value={viewMode}
@@ -204,6 +194,7 @@ export function WorkflowCanvasToolbar({
               },
             ]}
           />
+          {inspectorToggle}
 
           <Tooltip title="撤销（Ctrl/Cmd + Z）">
             <Button

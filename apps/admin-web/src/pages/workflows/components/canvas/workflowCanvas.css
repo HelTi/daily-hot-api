@@ -210,14 +210,37 @@
   height: 100%;
 }
 
-/* 右侧属性面板插槽（T5 填充） */
+/* 右侧属性面板 */
 .wf-inspector-slot {
-  width: 340px;
-  flex: 0 0 340px;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(280px, 30%, 384px);
   min-width: 0;
-  border-left: 1px solid #e2e8f0;
+  border-inline-start: 1px solid #e2e8f0;
   background: #ffffff;
+}
+
+.wf-inspector-slot[hidden] {
+  display: none;
+}
+
+.wf-inspector-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 8px 12px 8px 16px;
+  border-block-end: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #1e293b;
+}
+
+.wf-inspector-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 /* 底部面板插槽（T5 校验与调试填充） */
@@ -694,14 +717,52 @@
 }
 
 .wf-inspector-panel {
-  padding: 14px 16px 24px;
+  padding: 16px 16px 24px;
+  overflow-wrap: anywhere;
 }
 
 .wf-inspector-head {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+}
+
+.wf-inspector-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 16px;
+}
+
+.wf-inspector-icon.is-output {
+  background: #f0fdfa;
+  color: #0f766e;
+}
+
+.wf-inspector-identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.wf-inspector-name {
+  margin: 0;
+  color: #0f172a;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.wf-inspector-head > .ant-btn {
+  flex: none;
+}
+
+.wf-inspector-description {
+  display: block;
+  margin-top: 10px;
+  font-size: 12px;
 }
 
 .wf-inspector-submeta {
@@ -710,6 +771,11 @@
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 2px;
+}
+
+.wf-inspector-submeta .ant-tag {
+  margin-inline-end: 0;
+  white-space: normal;
 }
 
 .wf-inspector-ports {
@@ -726,6 +792,7 @@
 
 .wf-inspector-label {
   font-size: 12px;
+  font-weight: 600;
   color: #1e293b;
 }
 

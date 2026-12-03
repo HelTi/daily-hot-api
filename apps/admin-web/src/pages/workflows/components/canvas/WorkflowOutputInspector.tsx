@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import {
   DeleteOutlined,
   ExclamationCircleOutlined,
@@ -63,6 +63,7 @@ export function WorkflowOutputInspector({
   issues,
   onApplyDraftAndLayout,
 }: WorkflowOutputInspectorProps) {
+  const displayNameId = useId();
   const [newOutputKey, setNewOutputKey] = useState('');
   const [rawShapeText, setRawShapeText] = useState('');
   const [rawSchemaText, setRawSchemaText] = useState('');
@@ -224,24 +225,19 @@ export function WorkflowOutputInspector({
   };
 
   return (
-    <div className="wf-inspector-panel" aria-label="简报输出属性面板">
+    <div className="wf-inspector-panel">
       <div className="wf-inspector-head">
-        <Space size={8} align="center">
-          <ExportOutlined style={{ color: '#0f766e' }} />
-          <div>
-            <Typography.Text strong>
-              {displayName || '简报输出终点'}
+        <span className="wf-inspector-icon is-output">
+          <ExportOutlined />
+        </span>
+        <div className="wf-inspector-identity">
+          <h3 className="wf-inspector-name">{displayName || '简报输出终点'}</h3>
+          <div className="wf-inspector-submeta">
+            <Typography.Text code style={{ fontSize: 11 }}>
+              {WORKFLOW_OUTPUT_NODE_ID}
             </Typography.Text>
-            <div className="wf-inspector-submeta">
-              <Tag color="cyan" bordered={false}>
-                {WORKFLOW_OUTPUT_NODE_ID}
-              </Tag>
-              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                最终公开 JSON 与阅读页
-              </Typography.Text>
-            </div>
           </div>
-        </Space>
+        </div>
       </div>
 
       {outputIssues.length > 0 ? (
@@ -278,10 +274,11 @@ export function WorkflowOutputInspector({
 
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
         <div>
-          <Typography.Text strong className="wf-inspector-label">
+          <label htmlFor={displayNameId} className="wf-inspector-label">
             画布显示名称
-          </Typography.Text>
+          </label>
           <Input
+            id={displayNameId}
             size="small"
             style={{ marginTop: 4 }}
             maxLength={64}

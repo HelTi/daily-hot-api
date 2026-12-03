@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -84,6 +84,7 @@ export function WorkflowNodeInspector({
   onApplyDraftAndLayout,
   onDeleteNode,
 }: WorkflowNodeInspectorProps) {
+  const displayNameId = useId();
   const [newAiFieldKey, setNewAiFieldKey] = useState('');
   const [newAiFieldType, setNewAiFieldType] =
     useState<WorkflowExtractFieldType>('string');
@@ -1036,22 +1037,22 @@ export function WorkflowNodeInspector({
   };
 
   return (
-    <div className="wf-inspector-panel" aria-label="节点属性面板">
+    <div className="wf-inspector-panel">
       <div className="wf-inspector-head">
-        <Space size={8} align="center">
+        <span className="wf-inspector-icon">
           <WorkflowKindIcon kind={node.kind} />
-          <div>
-            <Typography.Text strong>
-              {displayName || capability?.label || node.kind}
+        </span>
+        <div className="wf-inspector-identity">
+          <h3 className="wf-inspector-name">
+            {displayName || capability?.label || node.kind}
+          </h3>
+          <div className="wf-inspector-submeta">
+            <Tag bordered={false}>{node.kind}</Tag>
+            <Typography.Text code style={{ fontSize: 11 }}>
+              #{node.id}
             </Typography.Text>
-            <div className="wf-inspector-submeta">
-              <Tag bordered={false}>{node.kind}</Tag>
-              <Typography.Text code style={{ fontSize: 11 }}>
-                #{node.id}
-              </Typography.Text>
-            </div>
           </div>
-        </Space>
+        </div>
         <Button
           size="small"
           danger
@@ -1064,10 +1065,7 @@ export function WorkflowNodeInspector({
       </div>
 
       {capability?.description ? (
-        <Typography.Text
-          type="secondary"
-          style={{ display: 'block', fontSize: 12, marginTop: 6 }}
-        >
+        <Typography.Text type="secondary" className="wf-inspector-description">
           {capability.description}
         </Typography.Text>
       ) : null}
@@ -1104,10 +1102,11 @@ export function WorkflowNodeInspector({
       <Divider style={{ margin: '12px 0' }} />
 
       <div style={{ marginBottom: 12 }}>
-        <Typography.Text strong className="wf-inspector-label">
-          画布显示名称（仅用于视图展示，不改变节点 ID）
-        </Typography.Text>
+        <label htmlFor={displayNameId} className="wf-inspector-label">
+          画布显示名称
+        </label>
         <Input
+          id={displayNameId}
           size="small"
           style={{ marginTop: 4 }}
           maxLength={64}

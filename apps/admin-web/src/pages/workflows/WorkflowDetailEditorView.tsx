@@ -135,9 +135,16 @@ export function WorkflowDetailEditorView({
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [focusTarget, setFocusTarget] =
     useState<WorkflowCanvasFocusTarget | null>(null);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
+
+  const handleSelectNode = useCallback((nodeId: string | null) => {
+    setSelectedNodeId(nodeId);
+    setInspectorOpen(nodeId !== null);
+    if (nodeId) setSelectedEdgeId(null);
+  }, []);
 
   const [actionBusy, setActionBusy] = useState(false);
   const [publishWizardOpen, setPublishWizardOpen] = useState(false);
@@ -184,6 +191,9 @@ export function WorkflowDetailEditorView({
   });
 
   useEffect(() => {
+    handleSelectNode(null);
+    setSelectedEdgeId(null);
+    setFocusTarget(null);
     void (async () => {
       try {
         const cap = await getWorkflowCapabilities();
@@ -193,7 +203,7 @@ export function WorkflowDetailEditorView({
       }
     })();
     void loadRuns();
-  }, [loadRuns]);
+  }, [handleSelectNode, loadRuns]);
 
   useEffect(() => {
     if (!server) return;
@@ -247,6 +257,11 @@ export function WorkflowDetailEditorView({
 
   const archived = Boolean(server.archivedAt);
   const currentDraft = editor.draft;
+  const canvasSelectedNodeId =
+    selectedNodeId === WORKFLOW_OUTPUT_NODE_ID ||
+    currentDraft.nodes.some((node) => node.id === selectedNodeId)
+      ? selectedNodeId
+      : null;
   const currentPreview = previewPoll.preview;
   const snapshotExpired = Boolean(
     currentPreview?.snapshotExpiresAt &&
@@ -450,7 +465,7 @@ export function WorkflowDetailEditorView({
   const handleResetPendingDraft = async () => {
     const detail = await editor.resetPendingDraft();
     if (detail) {
-      setSelectedNodeId(null);
+      handleSelectNode(null);
       setSelectedEdgeId(null);
       message.success('已放弃待修复草稿并恢复最近有效定义');
     }
@@ -458,10 +473,9 @@ export function WorkflowDetailEditorView({
 
   const handleLocateIssue = (target: { nodeId?: string; edgeId?: string }) => {
     if (target.nodeId) {
-      setSelectedEdgeId(null);
-      setSelectedNodeId(target.nodeId);
+      handleSelectNode(target.nodeId);
     } else if (target.edgeId) {
-      setSelectedNodeId(null);
+      handleSelectNode(null);
       setSelectedEdgeId(target.edgeId);
     }
     setFocusTarget({
@@ -484,7 +498,7 @@ export function WorkflowDetailEditorView({
     }
     editor.applyDraftChange(res.draft, { layout: res.layout });
     if (selectedNodeId === nodeId) {
-      setSelectedNodeId(null);
+      handleSelectNode(null);
     }
   };
 
@@ -802,10 +816,10 @@ export function WorkflowDetailEditorView({
                   savingLayout={editor.savingLayout}
                   canUndo={editor.canUndo}
                   canRedo={editor.canRedo}
-                  selectedNodeId={selectedNodeId}
+                  selectedNodeId={canvasSelectedNodeId}
                   selectedEdgeId={selectedEdgeId}
                   focusTarget={focusTarget}
-                  onSelectNode={setSelectedNodeId}
+                  onSelectNode={handleSelectNode}
                   onSelectEdge={setSelectedEdgeId}
                   onApplyDraftAndLayout={(nextDraft, nextLayout, opts) =>
                     editor.applyDraftChange(nextDraft, {
@@ -825,8 +839,10 @@ export function WorkflowDetailEditorView({
                   onResetPendingDraft={() => void handleResetPendingDraft()}
                   previewRunning={previewPoll.polling}
                   publishing={actionBusy}
+                  inspectorOpen={inspectorOpen}
+                  onInspectorOpenChange={setInspectorOpen}
                   inspectorPanel={
-                    selectedNodeId === WORKFLOW_OUTPUT_NODE_ID ? (
+                    canvasSelectedNodeId === WORKFLOW_OUTPUT_NODE_ID ? (
                       <WorkflowOutputInspector
                         draft={currentDraft}
                         layout={editor.layout}
@@ -839,9 +855,9 @@ export function WorkflowDetailEditorView({
                           })
                         }
                       />
-                    ) : selectedNodeId ? (
+                    ) : canvasSelectedNodeId ? (
                       <WorkflowNodeInspector
-                        nodeId={selectedNodeId}
+                        nodeId={canvasSelectedNodeId}
                         draft={currentDraft}
                         layout={editor.layout}
                         capabilities={capabilities?.nodes ?? []}
