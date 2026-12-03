@@ -1,0 +1,1105 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from 'react';
+import { App as AntdApp, Drawer, Empty, Typography } from 'antd';
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  type Connection,
+  type EdgeTypes,
+  type NodeChangeset,
+  type NodeTypes,
+  type OnConnectEnd,
+  useReactFlow,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import type {
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
+  WorkflowEditorStatus,
+  WorkflowNodeCapabilityInfo,
+  WorkflowNodeKind,
+  WorkflowValidationIssue,
+} from '@contracts';
+import {
+  WORKFLOW_OUTPUT_NODE_ID,
+  type WorkflowCanvasBusinessNode,
+  type WorkflowCanvasEdge,
+  type WorkflowCanvasNode,
+  clampLayoutCoord,
+  draftToGraph,
+  pruneEditorLayout,
+} from '../../utils/workflowGraphAdapter';
+import {
+  type WorkflowGraphLimits,
+  addNodeToDraft,
+  canConnectNodes,
+  connectEdgeInDraft,
+  deleteNodeFromDraft,
+  disconnectEdgeInDraft,
+  insertNodeOnEdge,
+} from '../../utils/workflowGraphOperations';
+import { WorkflowCanvasInteractionContext } from './WorkflowCanvasContext';
+import { WorkflowCanvasListAssist } from './WorkflowCanvasListAssist';
+import {
+  WorkflowCanvasToolbar,
+  type WorkflowEditorViewMode,
+} from './WorkflowCanvasToolbar';
+import { WorkflowEdge } from './WorkflowEdge';
+import {
+  WorkflowBusinessNodeCard,
+  WorkflowOutputNodeCard,
+} from './WorkflowNodeCard';
+import {
+  WORKFLOW_PALETTE_DRAG_MIME,
+  WorkflowNodePalette,
+} from './WorkflowNodePalette';
+import { WorkflowNodePicker } from './WorkflowNodePicker';
+import { shouldIgnoreCanvasShortcut } from './workflowCanvasHelpers';
+import './workflowCanvas.css';
+
+const NODE_TYPES = {
+  workflowNode: WorkflowBusinessNodeCard,
+  outputNode: WorkflowOutputNodeCard,
+} as unknown as NodeTypes;
+
+const EDGE_TYPES = {
+  workflowEdge: WorkflowEdge,
+} as unknown as EdgeTypes;
+
+export interface WorkflowCanvasFocusTarget {
+  nodeId?: string;
+  edgeId?: string;
+  nonce: number;
+}
+
+export interface WorkflowCanvasProps {
+  draft: WorkflowEditorDraft;
+  layout: WorkflowEditorLayout | null;
+  capabilities: readonly WorkflowNodeCapabilityInfo[];
+  limits?: Partial<WorkflowGraphLimits>;
+  issues: readonly WorkflowValidationIssue[];
+  hotSourceTitleMap: ReadonlyMap<string, string>;
+  selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  focusTarget?: WorkflowCanvasFocusTarget | null;
+  onSelectNode: (nodeId: string | null) => void;
+  onSelectEdge: (edgeId: string | null) => void;
+  onApplyDraftAndLayout: (
+    nextDraft: WorkflowEditorDraft,
+    nextLayout: WorkflowEditorLayout,
+    opts?: { recordHistory?: boolean; mergeKey?: string },
+  ) => void;
+  onCommitDragEnd: (
+    nextLayout: WorkflowEditorLayout,
+    snapshotBeforeDrag?: WorkflowEditorLayout,
+  ) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onSaveDraft?: () => void;
+  quickAppendRequest?: { sourceNodeId: string; nonce: number } | null;
+}
+
+interface PickerState {
+  open: boolean;
+  mode: 'append' | 'insert';
+  sourceId: string;
+  targetId?: string;
+  anchorPosition: { left: number; top: number } | null;
+  flowPosition?: { x: number; y: number };
+}
+
+const CLOSED_PICKER: PickerState = {
+  open: false,
+  mode: 'append',
+  sourceId: '',
+  anchorPosition: null,
+};
+
+function getClientPointFromEvent(event: MouseEvent | TouchEvent): {
+  x: number;
+  y: number;
+} {
+  if ('changedTouches' in event && event.changedTouches.length > 0) {
+    return {
+      x: event.changedTouches[0].clientX,
+      y: event.changedTouches[0].clientY,
+    };
+  }
+  const mouseEvent = event as MouseEvent;
+  return { x: mouseEvent.clientX, y: mouseEvent.clientY };
+}
+
+function WorkflowCanvasInner({
+  draft,
+  layout,
+  capabilities,
+  limits,
+  issues,
+  hotSourceTitleMap,
+  selectedNodeId,
+  selectedEdgeId,
+  focusTarget,
+  onSelectNode,
+  onSelectEdge,
+  onApplyDraftAndLayout,
+  onCommitDragEnd,
+  onUndo,
+  onRedo,
+  onSaveDraft,
+  quickAppendRequest,
+}: WorkflowCanvasProps) {
+  const { message } = AntdApp.useApp();
+  const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  const [dragPositions, setDragPositions] = useState<Record<
+    string,
+    { x: number; y: number }
+  > | null>(null);
+  const dragStartLayoutRef = useRef<WorkflowEditorLayout | null>(null);
+  const lastFocusedNonceRef = useRef<number | null>(null);
+  const [picker, setPicker] = useState<PickerState>(CLOSED_PICKER);
+
+  const derived = useMemo(
+    () => draftToGraph(draft, layout, capabilities, { issues }),
+    [capabilities, draft, issues, layout],
+  );
+
+  const displayNodes = useMemo(
+    () =>
+      derived.nodes.map((node) => {
+        const overridden = dragPositions?.[node.id];
+        return {
+          ...node,
+          position: overridden ?? node.position,
+          selected: node.id === selectedNodeId,
+        };
+      }),
+    [derived.nodes, dragPositions, selectedNodeId],
+  );
+
+  const displayEdges = useMemo(
+    () =>
+      derived.edges.map((edge) => ({
+        ...edge,
+        selected:
+          edge.id === selectedEdgeId ||
+          edge.data?.canonicalEdgeId === selectedEdgeId,
+      })),
+    [derived.edges, selectedEdgeId],
+  );
+
+  const nodeDisplayNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const node of derived.nodes) {
+      map.set(node.id, node.data.displayName);
+    }
+    return map;
+  }, [derived.nodes]);
+
+  const handleDeleteNode = useCallback(
+    (nodeId: string) => {
+      const result = deleteNodeFromDraft(draft, derived.layout, nodeId, limits);
+      if (!result.ok) {
+        message.warning(result.message);
+        return;
+      }
+      onApplyDraftAndLayout(result.draft, result.layout);
+      if (selectedNodeId === nodeId) {
+        onSelectNode(null);
+      }
+      const notes: string[] = [];
+      if (result.impact.clearedOutputRows) {
+        notes.push('输出终点连线已断开');
+      }
+      if (result.impact.brokenRequiredInputs.length > 0) {
+        notes.push(
+          `必查来源「${result.impact.brokenRequiredInputs.join('、')}」保留在待修复问题中`,
+        );
+      }
+      if (result.impact.brokenOutputFieldBindings.length > 0) {
+        notes.push(
+          `${result.impact.brokenOutputFieldBindings.length} 处输出字段绑定待重新连接`,
+        );
+      }
+      if (notes.length > 0) {
+        message.info(`已删除节点：${notes.join('；')}`);
+      }
+    },
+    [
+      derived.layout,
+      draft,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+      onSelectNode,
+      selectedNodeId,
+    ],
+  );
+
+  const handleDisconnectEdge = useCallback(
+    (sourceId: string, targetId: string) => {
+      const result = disconnectEdgeInDraft(
+        draft,
+        derived.layout,
+        sourceId,
+        targetId,
+        limits,
+      );
+      if (!result.ok) {
+        message.warning(result.message);
+        return;
+      }
+      onApplyDraftAndLayout(result.draft, result.layout);
+      onSelectEdge(null);
+    },
+    [
+      derived.layout,
+      draft,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+      onSelectEdge,
+    ],
+  );
+
+  const openQuickAppendPicker = useCallback(
+    (sourceNodeId: string, anchorElement?: HTMLElement | null) => {
+      const rect = anchorElement?.getBoundingClientRect();
+      const sourceLayoutPos = derived.layout.nodes[sourceNodeId];
+      setPicker({
+        open: true,
+        mode: 'append',
+        sourceId: sourceNodeId,
+        anchorPosition: rect ? { left: rect.right + 8, top: rect.top } : null,
+        flowPosition: sourceLayoutPos
+          ? { x: sourceLayoutPos.x + 320, y: sourceLayoutPos.y }
+          : undefined,
+      });
+    },
+    [derived.layout.nodes],
+  );
+
+  const openInsertEdgePicker = useCallback(
+    (
+      edge: { id: string; source: string; target: string },
+      anchorElement?: HTMLElement | null,
+    ) => {
+      const rect = anchorElement?.getBoundingClientRect();
+      setPicker({
+        open: true,
+        mode: 'insert',
+        sourceId: edge.source,
+        targetId: edge.target,
+        anchorPosition: rect
+          ? { left: rect.left + 12, top: rect.bottom + 8 }
+          : null,
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!quickAppendRequest) return;
+    openQuickAppendPicker(quickAppendRequest.sourceNodeId, null);
+  }, [openQuickAppendPicker, quickAppendRequest]);
+
+  // 聚焦校验错误或选定节点/连线（每个 nonce 只聚焦一次，避免后续编辑重复触发视角跳转）
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (lastFocusedNonceRef.current === focusTarget.nonce) return;
+    lastFocusedNonceRef.current = focusTarget.nonce;
+
+    let targetNodeId = focusTarget.nodeId;
+    if (!targetNodeId && focusTarget.edgeId) {
+      const edge = derived.edges.find(
+        (e) =>
+          e.id === focusTarget.edgeId ||
+          e.data?.canonicalEdgeId === focusTarget.edgeId,
+      );
+      if (edge) {
+        targetNodeId = edge.target;
+      }
+    }
+    if (!targetNodeId) return;
+    const node = derived.nodes.find((n) => n.id === targetNodeId);
+    if (!node) return;
+    const currentZoom = reactFlow.getZoom();
+    void reactFlow.setCenter(node.position.x + 120, node.position.y + 48, {
+      zoom: Math.max(currentZoom, 0.9),
+      duration: 280,
+    });
+  }, [derived.edges, derived.nodes, focusTarget, reactFlow]);
+
+  // 画布键盘快捷键（输入框聚焦时自动退让）
+  useEffect(() => {
+    const container = stageRef.current;
+    if (!container) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (shouldIgnoreCanvasShortcut(event.target)) {
+        return;
+      }
+      const mod = event.metaKey || event.ctrlKey;
+      const lower = event.key.toLowerCase();
+
+      if (mod && lower === 's') {
+        if (onSaveDraft) {
+          event.preventDefault();
+          onSaveDraft();
+        }
+        return;
+      }
+      if (mod && lower === 'z' && !event.shiftKey) {
+        if (onUndo) {
+          event.preventDefault();
+          onUndo();
+        }
+        return;
+      }
+      if ((mod && lower === 'z' && event.shiftKey) || (mod && lower === 'y')) {
+        if (onRedo) {
+          event.preventDefault();
+          onRedo();
+        }
+        return;
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        if (selectedNodeId && selectedNodeId !== WORKFLOW_OUTPUT_NODE_ID) {
+          event.preventDefault();
+          handleDeleteNode(selectedNodeId);
+          return;
+        }
+        if (selectedEdgeId) {
+          const edge = derived.edges.find(
+            (e) =>
+              e.id === selectedEdgeId ||
+              e.data?.canonicalEdgeId === selectedEdgeId,
+          );
+          if (edge) {
+            event.preventDefault();
+            handleDisconnectEdge(edge.source, edge.target);
+          }
+        }
+      }
+    };
+
+    container.addEventListener('keydown', handleKeyDown);
+    return () => container.removeEventListener('keydown', handleKeyDown);
+  }, [
+    derived.edges,
+    handleDeleteNode,
+    handleDisconnectEdge,
+    onRedo,
+    onSaveDraft,
+    onUndo,
+    selectedEdgeId,
+    selectedNodeId,
+  ]);
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChangeset<WorkflowCanvasNode>) => {
+      let nextSelection: string | null | undefined;
+      const nextPositions: Record<string, { x: number; y: number }> = {};
+      let hasDragPosition = false;
+
+      for (const change of changes) {
+        if (change.type === 'position' && change.position) {
+          hasDragPosition = true;
+          nextPositions[change.id] = {
+            x: clampLayoutCoord(change.position.x),
+            y: clampLayoutCoord(change.position.y),
+          };
+        } else if (change.type === 'select' && change.selected) {
+          nextSelection = change.id;
+        }
+      }
+
+      if (hasDragPosition) {
+        setDragPositions((prev) => ({ ...(prev ?? {}), ...nextPositions }));
+      }
+      if (nextSelection !== undefined) {
+        onSelectNode(nextSelection);
+      }
+    },
+    [onSelectNode],
+  );
+
+  const handleNodeDragStart = useCallback(() => {
+    dragStartLayoutRef.current = derived.layout;
+  }, [derived.layout]);
+
+  const handleNodeDragStop = useCallback(
+    (
+      _event: unknown,
+      draggedNode: WorkflowCanvasNode,
+      allNodes: WorkflowCanvasNode[],
+    ) => {
+      const mergedNodes = { ...derived.layout.nodes };
+      for (const node of allNodes) {
+        const pos =
+          node.id === draggedNode.id ? draggedNode.position : node.position;
+        mergedNodes[node.id] = {
+          ...(mergedNodes[node.id] ?? { x: 0, y: 0 }),
+          x: clampLayoutCoord(pos.x),
+          y: clampLayoutCoord(pos.y),
+        };
+      }
+      const nextLayout = pruneEditorLayout(draft, {
+        ...derived.layout,
+        nodes: mergedNodes,
+      });
+      const snapshotBeforeDrag = dragStartLayoutRef.current ?? derived.layout;
+      dragStartLayoutRef.current = null;
+      setDragPositions(null);
+      onCommitDragEnd(nextLayout, snapshotBeforeDrag);
+    },
+    [derived.layout, draft, onCommitDragEnd],
+  );
+
+  const checkValidConnection = useCallback(
+    (connection: Connection | WorkflowCanvasEdge): boolean => {
+      if (!connection.source || !connection.target) return false;
+      return canConnectNodes(
+        draft,
+        connection.source,
+        connection.target,
+        capabilities,
+        { limits },
+      ).ok;
+    },
+    [capabilities, draft, limits],
+  );
+
+  const handleConnect = useCallback(
+    (connection: Connection) => {
+      if (!connection.source || !connection.target) return;
+      const res = connectEdgeInDraft(
+        draft,
+        derived.layout,
+        connection.source,
+        connection.target,
+        capabilities,
+        { limits },
+      );
+      if (!res.ok) {
+        message.warning(res.message);
+        return;
+      }
+      onApplyDraftAndLayout(res.draft, res.layout);
+    },
+    [
+      capabilities,
+      derived.layout,
+      draft,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+    ],
+  );
+
+  const handleConnectEnd: OnConnectEnd = useCallback(
+    (event, connectionState) => {
+      if (connectionState.isValid) return;
+      if (connectionState.toNode) return;
+      if (connectionState.fromHandle?.type !== 'source') return;
+      const fromNodeId = connectionState.fromNode?.id;
+      if (!fromNodeId || fromNodeId === WORKFLOW_OUTPUT_NODE_ID) return;
+
+      const clientPoint = getClientPointFromEvent(event);
+      const flowPosition = reactFlow.screenToFlowPosition(clientPoint);
+
+      setPicker({
+        open: true,
+        mode: 'append',
+        sourceId: fromNodeId,
+        anchorPosition: { left: clientPoint.x + 8, top: clientPoint.y + 8 },
+        flowPosition,
+      });
+    },
+    [reactFlow],
+  );
+
+  const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (event.dataTransfer.types.includes(WORKFLOW_PALETTE_DRAG_MIME)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+    }
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      const kind = event.dataTransfer.getData(WORKFLOW_PALETTE_DRAG_MIME);
+      if (!kind) return;
+      event.preventDefault();
+
+      const position = reactFlow.screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
+      });
+      const res = addNodeToDraft(draft, derived.layout, kind, capabilities, {
+        position,
+        limits,
+      });
+      if (!res.ok) {
+        message.warning(res.message);
+        return;
+      }
+      onApplyDraftAndLayout(res.draft, res.layout);
+      onSelectNode(res.addedNodeId);
+    },
+    [
+      capabilities,
+      derived.layout,
+      draft,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+      onSelectNode,
+      reactFlow,
+    ],
+  );
+
+  const handlePickerSelectKind = useCallback(
+    (kind: WorkflowNodeKind) => {
+      if (picker.mode === 'insert' && picker.targetId) {
+        const res = insertNodeOnEdge(
+          draft,
+          derived.layout,
+          { source: picker.sourceId, target: picker.targetId },
+          kind,
+          capabilities,
+          { limits },
+        );
+        setPicker(CLOSED_PICKER);
+        if (!res.ok) {
+          message.warning(res.message);
+          return;
+        }
+        onApplyDraftAndLayout(res.draft, res.layout);
+        onSelectNode(res.insertedNodeId);
+        return;
+      }
+
+      // 从端口追加下游：在同一编辑事务里原子创建节点 + 连线，保证一次撤销全部回退
+      const addRes = addNodeToDraft(draft, derived.layout, kind, capabilities, {
+        position: picker.flowPosition,
+        limits,
+      });
+      if (!addRes.ok) {
+        setPicker(CLOSED_PICKER);
+        message.warning(addRes.message);
+        return;
+      }
+      const connectRes = connectEdgeInDraft(
+        addRes.draft,
+        addRes.layout,
+        picker.sourceId,
+        addRes.addedNodeId,
+        capabilities,
+        { limits },
+      );
+      setPicker(CLOSED_PICKER);
+      if (!connectRes.ok) {
+        message.warning(connectRes.message);
+        return;
+      }
+      onApplyDraftAndLayout(connectRes.draft, connectRes.layout);
+      onSelectNode(addRes.addedNodeId);
+    },
+    [
+      capabilities,
+      derived.layout,
+      draft,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+      onSelectNode,
+      picker,
+    ],
+  );
+
+  const handlePickerConnectOutput = useCallback(() => {
+    if (!picker.sourceId) return;
+    const connectRes = connectEdgeInDraft(
+      draft,
+      derived.layout,
+      picker.sourceId,
+      WORKFLOW_OUTPUT_NODE_ID,
+      capabilities,
+      { limits },
+    );
+    setPicker(CLOSED_PICKER);
+    if (!connectRes.ok) {
+      message.warning(connectRes.message);
+      return;
+    }
+    onApplyDraftAndLayout(connectRes.draft, connectRes.layout);
+    onSelectNode(WORKFLOW_OUTPUT_NODE_ID);
+  }, [
+    capabilities,
+    derived.layout,
+    draft,
+    limits,
+    message,
+    onApplyDraftAndLayout,
+    onSelectNode,
+    picker.sourceId,
+  ]);
+
+  const interactionValue = useMemo(
+    () => ({
+      hotSourceTitleMap,
+      nodeDisplayNameMap,
+      onQuickAppendFromNode: openQuickAppendPicker,
+      onDeleteNode: handleDeleteNode,
+      onRequestInsertOnEdge: openInsertEdgePicker,
+      onDisconnectEdge: handleDisconnectEdge,
+    }),
+    [
+      handleDeleteNode,
+      handleDisconnectEdge,
+      hotSourceTitleMap,
+      nodeDisplayNameMap,
+      openInsertEdgePicker,
+      openQuickAppendPicker,
+    ],
+  );
+
+  return (
+    <WorkflowCanvasInteractionContext.Provider value={interactionValue}>
+      <div
+        ref={stageRef}
+        className="wf-canvas-stage"
+        tabIndex={0}
+        aria-label="工作流可视化画布"
+        onDragOver={handleDragOver}
+        onDrop={handleDrop}
+      >
+        <ReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>
+          nodes={displayNodes}
+          edges={displayEdges}
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
+          fitView={!layout}
+          minZoom={0.25}
+          maxZoom={2}
+          deleteKeyCode={null}
+          isValidConnection={checkValidConnection}
+          onNodesChange={handleNodesChange}
+          onNodeDragStart={handleNodeDragStart}
+          onNodeDragStop={handleNodeDragStop}
+          onNodeClick={(_event, node) => {
+            onSelectEdge(null);
+            onSelectNode(node.id);
+          }}
+          onEdgeClick={(_event, edge) => {
+            onSelectNode(null);
+            onSelectEdge(edge.data?.canonicalEdgeId ?? edge.id);
+          }}
+          onPaneClick={() => {
+            onSelectNode(null);
+            onSelectEdge(null);
+          }}
+          onConnect={handleConnect}
+          onConnectEnd={handleConnectEnd}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} />
+          <Controls showInteractive={false} />
+          <MiniMap
+            pannable
+            zoomable
+            nodeColor={(node) => {
+              if (node.id === WORKFLOW_OUTPUT_NODE_ID) return '#0f766e';
+              const data = (node as WorkflowCanvasBusinessNode).data;
+              if (data?.issues?.length) return '#dc2626';
+              if (data?.category === 'ai') return '#7c3aed';
+              return '#2563eb';
+            }}
+          />
+        </ReactFlow>
+
+        <WorkflowNodePicker
+          open={picker.open}
+          mode={picker.mode}
+          draft={draft}
+          capabilities={capabilities}
+          limits={limits}
+          sourceId={picker.sourceId}
+          targetId={picker.targetId}
+          anchorPosition={picker.anchorPosition}
+          onSelectKind={handlePickerSelectKind}
+          onConnectOutput={handlePickerConnectOutput}
+          onClose={() => setPicker(CLOSED_PICKER)}
+        />
+      </div>
+    </WorkflowCanvasInteractionContext.Provider>
+  );
+}
+
+export function WorkflowCanvas(props: WorkflowCanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <WorkflowCanvasInner {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+export interface WorkflowCanvasWorkspaceProps {
+  workflowName: string;
+  workflowSlug?: string;
+  draft: WorkflowEditorDraft;
+  layout: WorkflowEditorLayout | null;
+  capabilities: readonly WorkflowNodeCapabilityInfo[];
+  limits?: Partial<WorkflowGraphLimits>;
+  issues: readonly WorkflowValidationIssue[];
+  hotSourceTitleMap: ReadonlyMap<string, string>;
+  editorStatus: WorkflowEditorStatus;
+  hasPendingEditorDraft: boolean;
+  isDraftDirty: boolean;
+  isLayoutDirty: boolean;
+  validating: boolean;
+  savingDraft: boolean;
+  savingLayout: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  focusTarget?: WorkflowCanvasFocusTarget | null;
+  onSelectNode: (nodeId: string | null) => void;
+  onSelectEdge: (edgeId: string | null) => void;
+  onApplyDraftAndLayout: (
+    nextDraft: WorkflowEditorDraft,
+    nextLayout: WorkflowEditorLayout,
+    opts?: { recordHistory?: boolean; mergeKey?: string },
+  ) => void;
+  onCommitDragEnd: (
+    nextLayout: WorkflowEditorLayout,
+    snapshotBeforeDrag?: WorkflowEditorLayout,
+  ) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onAutoLayout: () => void;
+  onSaveDraft: () => void;
+  onValidateNow: () => void;
+  onRunPreview?: () => void;
+  onSaveVersion?: () => void;
+  onResetPendingDraft?: () => void;
+  onBack?: () => void;
+  previewRunning?: boolean;
+  publishing?: boolean;
+  /** T5 右侧属性面板内容插槽 */
+  inspectorPanel?: ReactNode;
+  /** T5 底部校验与试跑面板插槽 */
+  bottomPanel?: ReactNode;
+}
+
+export function WorkflowCanvasWorkspace({
+  workflowName,
+  workflowSlug,
+  draft,
+  layout,
+  capabilities,
+  limits,
+  issues,
+  hotSourceTitleMap,
+  editorStatus,
+  hasPendingEditorDraft,
+  isDraftDirty,
+  isLayoutDirty,
+  validating,
+  savingDraft,
+  savingLayout,
+  canUndo,
+  canRedo,
+  selectedNodeId,
+  selectedEdgeId,
+  focusTarget,
+  onSelectNode,
+  onSelectEdge,
+  onApplyDraftAndLayout,
+  onCommitDragEnd,
+  onUndo,
+  onRedo,
+  onAutoLayout,
+  onSaveDraft,
+  onValidateNow,
+  onRunPreview,
+  onSaveVersion,
+  onResetPendingDraft,
+  onBack,
+  previewRunning,
+  publishing,
+  inspectorPanel,
+  bottomPanel,
+}: WorkflowCanvasWorkspaceProps) {
+  const { message } = AntdApp.useApp();
+  const [viewMode, setViewMode] = useState<WorkflowEditorViewMode>('canvas');
+  const [paletteCollapsed, setPaletteCollapsed] = useState(false);
+  const [paletteDrawerOpen, setPaletteDrawerOpen] = useState(false);
+  const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsCompactViewport(window.innerWidth < 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const handleAddNode = useCallback(
+    (kind: WorkflowNodeKind) => {
+      const res = addNodeToDraft(draft, layout, kind, capabilities, { limits });
+      if (!res.ok) {
+        message.warning(res.message);
+        return;
+      }
+      onApplyDraftAndLayout(res.draft, res.layout);
+      onSelectNode(res.addedNodeId);
+      setPaletteDrawerOpen(false);
+    },
+    [
+      capabilities,
+      draft,
+      layout,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+      onSelectNode,
+    ],
+  );
+
+  const handleListConnectEdge = useCallback(
+    (sourceId: string, targetId: string) => {
+      const res = connectEdgeInDraft(
+        draft,
+        layout,
+        sourceId,
+        targetId,
+        capabilities,
+        { limits },
+      );
+      if (!res.ok) {
+        message.warning(res.message);
+        return;
+      }
+      onApplyDraftAndLayout(res.draft, res.layout);
+    },
+    [capabilities, draft, layout, limits, message, onApplyDraftAndLayout],
+  );
+
+  const handleListDisconnectEdge = useCallback(
+    (sourceId: string, targetId: string) => {
+      const res = disconnectEdgeInDraft(
+        draft,
+        layout,
+        sourceId,
+        targetId,
+        limits,
+      );
+      if (!res.ok) {
+        message.warning(res.message);
+        return;
+      }
+      onApplyDraftAndLayout(res.draft, res.layout);
+    },
+    [draft, layout, limits, message, onApplyDraftAndLayout],
+  );
+
+  const handleListInsertNodeOnEdge = useCallback(
+    (edge: { source: string; target: string }, kind: WorkflowNodeKind) => {
+      const res = insertNodeOnEdge(draft, layout, edge, kind, capabilities, {
+        limits,
+      });
+      if (!res.ok) {
+        message.warning(res.message);
+        return;
+      }
+      onApplyDraftAndLayout(res.draft, res.layout);
+      onSelectNode(res.insertedNodeId);
+    },
+    [
+      capabilities,
+      draft,
+      layout,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+      onSelectNode,
+    ],
+  );
+
+  const handleListDeleteNode = useCallback(
+    (nodeId: string) => {
+      const res = deleteNodeFromDraft(draft, layout, nodeId, limits);
+      if (!res.ok) {
+        message.warning(res.message);
+        return;
+      }
+      onApplyDraftAndLayout(res.draft, res.layout);
+      if (selectedNodeId === nodeId) {
+        onSelectNode(null);
+      }
+    },
+    [
+      draft,
+      layout,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+      onSelectNode,
+      selectedNodeId,
+    ],
+  );
+
+  const defaultInspectorPlaceholder = (
+    <div style={{ padding: 20 }}>
+      {selectedNodeId ? (
+        <Typography.Text type="secondary">
+          已选中「{selectedNodeId}」，详细参数属性表单将在下一步接入。
+        </Typography.Text>
+      ) : (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="点击画布中的节点或输出终点查看与配置属性"
+        />
+      )}
+    </div>
+  );
+
+  const inspectorContent = inspectorPanel ?? defaultInspectorPlaceholder;
+
+  return (
+    <section className="wf-workspace" aria-label="工作流可视化编排工作台">
+      <WorkflowCanvasToolbar
+        workflowName={workflowName}
+        workflowSlug={workflowSlug}
+        editorStatus={editorStatus}
+        hasPendingEditorDraft={hasPendingEditorDraft}
+        isDraftDirty={isDraftDirty}
+        isLayoutDirty={isLayoutDirty}
+        validating={validating}
+        savingDraft={savingDraft}
+        savingLayout={savingLayout}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        viewMode={viewMode}
+        isCompactViewport={isCompactViewport}
+        onBack={onBack}
+        onChangeViewMode={setViewMode}
+        onOpenPaletteDrawer={() => setPaletteDrawerOpen(true)}
+        onOpenInspectorDrawer={() => setInspectorDrawerOpen(true)}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        onAutoLayout={onAutoLayout}
+        onSaveDraft={onSaveDraft}
+        onValidateNow={onValidateNow}
+        onRunPreview={onRunPreview}
+        onSaveVersion={onSaveVersion}
+        onResetPendingDraft={onResetPendingDraft}
+        previewRunning={previewRunning}
+        publishing={publishing}
+      />
+
+      <div className="wf-workspace-main">
+        <WorkflowNodePalette
+          draft={draft}
+          capabilities={capabilities}
+          limits={limits}
+          collapsed={paletteCollapsed}
+          onToggleCollapse={() => setPaletteCollapsed((prev) => !prev)}
+          onAddNode={handleAddNode}
+        />
+
+        {viewMode === 'canvas' ? (
+          <WorkflowCanvas
+            draft={draft}
+            layout={layout}
+            capabilities={capabilities}
+            limits={limits}
+            issues={issues}
+            hotSourceTitleMap={hotSourceTitleMap}
+            selectedNodeId={selectedNodeId}
+            selectedEdgeId={selectedEdgeId}
+            focusTarget={focusTarget}
+            onSelectNode={onSelectNode}
+            onSelectEdge={onSelectEdge}
+            onApplyDraftAndLayout={onApplyDraftAndLayout}
+            onCommitDragEnd={onCommitDragEnd}
+            onUndo={onUndo}
+            onRedo={onRedo}
+            onSaveDraft={onSaveDraft}
+          />
+        ) : (
+          <WorkflowCanvasListAssist
+            draft={draft}
+            layout={layout}
+            capabilities={capabilities}
+            limits={limits}
+            issues={issues}
+            hotSourceTitleMap={hotSourceTitleMap}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={(id) => {
+              onSelectNode(id);
+              if (isCompactViewport) {
+                setInspectorDrawerOpen(true);
+              }
+            }}
+            onAddNode={handleAddNode}
+            onConnectEdge={handleListConnectEdge}
+            onDisconnectEdge={handleListDisconnectEdge}
+            onInsertNodeOnEdge={handleListInsertNodeOnEdge}
+            onDeleteNode={handleListDeleteNode}
+          />
+        )}
+
+        {inspectorPanel !== null ? (
+          <aside className="wf-inspector-slot" aria-label="节点属性面板">
+            {inspectorContent}
+          </aside>
+        ) : null}
+      </div>
+
+      {bottomPanel ? <div className="wf-bottom-slot">{bottomPanel}</div> : null}
+
+      <Drawer
+        title="节点库"
+        placement="left"
+        width={280}
+        open={paletteDrawerOpen}
+        onClose={() => setPaletteDrawerOpen(false)}
+        styles={{ body: { padding: 0 } }}
+      >
+        <WorkflowNodePalette
+          draft={draft}
+          capabilities={capabilities}
+          limits={limits}
+          onAddNode={handleAddNode}
+        />
+      </Drawer>
+
+      <Drawer
+        title="节点属性"
+        placement="right"
+        width={360}
+        open={inspectorDrawerOpen}
+        onClose={() => setInspectorDrawerOpen(false)}
+      >
+        {inspectorContent}
+      </Drawer>
+    </section>
+  );
+}
