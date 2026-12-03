@@ -7,8 +7,18 @@ export {
   type WorkflowCanvasWorkspaceProps,
 } from './WorkflowCanvas';
 export { WorkflowCanvasListAssist } from './WorkflowCanvasListAssist';
+export { WorkflowDebugDock } from './WorkflowDebugDock';
+export { WorkflowFieldPicker } from './WorkflowFieldPicker';
+export { WorkflowNodeInspector } from './WorkflowNodeInspector';
 export { WorkflowNodePalette } from './WorkflowNodePalette';
 export { WorkflowNodePicker } from './WorkflowNodePicker';
+export { WorkflowOutputInspector } from './WorkflowOutputInspector';
+export {
+  DRAFT_PENDING_FORMAL_RUN_WARNING,
+  WorkflowPreviewPanel,
+} from './WorkflowPreviewPanel';
+export { WorkflowSettingsDrawer } from './WorkflowSettingsDrawer';
+export { WorkflowValidationPanel } from './WorkflowValidationPanel';
 export {
   WorkflowCanvasToolbar,
   type WorkflowEditorViewMode,

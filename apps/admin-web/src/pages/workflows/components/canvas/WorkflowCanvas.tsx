@@ -796,6 +796,7 @@ export interface WorkflowCanvasWorkspaceProps {
   onRunPreview?: () => void;
   onSaveVersion?: () => void;
   onResetPendingDraft?: () => void;
+  onOpenSettings?: () => void;
   onBack?: () => void;
   previewRunning?: boolean;
   publishing?: boolean;
@@ -838,6 +839,7 @@ export function WorkflowCanvasWorkspace({
   onRunPreview,
   onSaveVersion,
   onResetPendingDraft,
+  onOpenSettings,
   onBack,
   previewRunning,
   publishing,
@@ -1002,6 +1004,7 @@ export function WorkflowCanvasWorkspace({
         onChangeViewMode={setViewMode}
         onOpenPaletteDrawer={() => setPaletteDrawerOpen(true)}
         onOpenInspectorDrawer={() => setInspectorDrawerOpen(true)}
+        onOpenSettings={onOpenSettings}
         onUndo={onUndo}
         onRedo={onRedo}
         onAutoLayout={onAutoLayout}

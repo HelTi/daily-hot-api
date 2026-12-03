@@ -13,6 +13,7 @@ import {
   RocketOutlined,
   SafetyCertificateOutlined,
   SaveOutlined,
+  SettingOutlined,
   SlidersOutlined,
   SyncOutlined,
   UndoOutlined,
@@ -50,6 +51,7 @@ export interface WorkflowCanvasToolbarProps {
   onChangeViewMode: (mode: WorkflowEditorViewMode) => void;
   onOpenPaletteDrawer?: () => void;
   onOpenInspectorDrawer?: () => void;
+  onOpenSettings?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onAutoLayout: () => void;
@@ -80,6 +82,7 @@ export function WorkflowCanvasToolbar({
   onChangeViewMode,
   onOpenPaletteDrawer,
   onOpenInspectorDrawer,
+  onOpenSettings,
   onUndo,
   onRedo,
   onAutoLayout,
@@ -238,6 +241,16 @@ export function WorkflowCanvasToolbar({
           >
             立即校验
           </Button>
+
+          {onOpenSettings ? (
+            <Button
+              size="small"
+              icon={<SettingOutlined />}
+              onClick={onOpenSettings}
+            >
+              流程设置
+            </Button>
+          ) : null}
 
           <Button
             type="primary"
