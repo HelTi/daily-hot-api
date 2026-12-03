@@ -336,6 +336,23 @@ export function PublishChannelModal({
   const needsEmptyDoubleConfirm =
     deliveryMode === 'reader_and_api' && selectedItemCount === 0;
 
+  // 底部主按钮不可用的原因：明确告诉管理员还缺哪一步，避免「按钮点不动」的困惑。
+  const stepOneIncomplete = !matchingRelease || !effectiveIssueId;
+  const okBlockedHint = issuePolling
+    ? '正在生成公开首期，请稍候…'
+    : stepOneIncomplete
+      ? '还差一步：请先在第 1 步选定一期待公开内容'
+      : needsEmptyDoubleConfirm && !confirmEmptyReader
+        ? '当前首期为 0 条内容，请先勾选确认空期'
+        : null;
+  const okText = issuePolling
+    ? '正在生成首期…'
+    : stepOneIncomplete
+      ? '请先完成第 1 步'
+      : needsEmptyDoubleConfirm && !confirmEmptyReader
+        ? '请先确认空期'
+        : '确认公开上线';
+
   const handleFinalGoLive = async () => {
     if (!matchingRelease || !effectiveIssueId) return;
     setStepBusy(true);
@@ -496,7 +513,7 @@ export function PublishChannelModal({
           ? `发布新主版契约并切换上线（${workflow.name}）`
           : `一键上线公开栏目（${workflow.name}）`
       }
-      okText="确认公开上线"
+      okText={okText}
       cancelText="稍后再说"
       confirmLoading={stepBusy && !issuePolling}
       okButtonProps={{
@@ -757,6 +774,33 @@ export function PublishChannelModal({
             )}
           </Flex>
         </Card>
+
+        {okBlockedHint && (
+          <Alert
+            type={issuePolling ? 'info' : 'warning'}
+            showIcon
+            message={okBlockedHint}
+            description={
+              stepOneIncomplete && !issuePolling
+                ? canPromotePreview
+                  ? '检测到的成功试跑可直接采纳为首期（零额外模型与搜索消耗），采纳后底部「确认公开上线」立即可用。'
+                  : '请在第 1 步生成并选定首期内容；完成后底部「确认公开上线」即可点击。'
+                : undefined
+            }
+            action={
+              canPromotePreview && stepOneIncomplete && !issuePolling ? (
+                <Button
+                  type="primary"
+                  size="small"
+                  loading={stepBusy}
+                  onClick={() => void handlePromoteFromPreview()}
+                >
+                  采纳试跑结果为首期
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
       </Flex>
     </Modal>
   );
