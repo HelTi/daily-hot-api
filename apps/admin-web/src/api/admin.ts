@@ -33,10 +33,15 @@ import type {
   AdminWorkflowPreviewItem,
   AdminWorkflowRunDetail,
   AdminWorkflowRunItem,
+  AdminWorkflowSaveEditorDraftResponse,
+  AdminWorkflowSaveEditorLayoutResponse,
   AdminWorkflowSchedulePreviewResponse,
   AdminWorkflowSummary,
+  AdminWorkflowValidateResponse,
   AdminWorkflowVersionItem,
   WorkflowDeliveryMode,
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
   WorkflowSpecV1,
   WorkflowWindowSpec,
   XPostsPage,
@@ -77,6 +82,7 @@ const STATUS_FALLBACKS: Record<number, string> = {
   404: '管理接口不存在或管理后台未启用',
   409: '配置已被其他管理员修改，请核对最新值后重试',
   410: '所选证据快照已过期，请重新触发实时试跑',
+  413: '提交的草稿或布局数据超出大小上限，请精简后重试',
   415: '请求格式不被接受，请刷新页面后重试',
   422: '提交的定义或参数不满足语义要求，请检查后重试',
   429: '操作过于频繁，请稍后再试',
@@ -90,6 +96,8 @@ export class AdminApiError extends Error {
   readonly code?: AdminErrorCode;
   readonly fieldErrors?: AdminFieldError[];
   readonly currentRevision?: number;
+  readonly currentEditorRevision?: number;
+  readonly currentLayoutRevision?: number;
   readonly retryAfterSeconds?: number;
 
   constructor(
@@ -103,6 +111,8 @@ export class AdminApiError extends Error {
     this.code = details.body?.code;
     this.fieldErrors = details.body?.fieldErrors;
     this.currentRevision = details.body?.currentRevision;
+    this.currentEditorRevision = details.body?.currentEditorRevision;
+    this.currentLayoutRevision = details.body?.currentLayoutRevision;
     this.retryAfterSeconds =
       details.retryAfterSeconds ?? details.body?.retryAfterSeconds;
   }
@@ -134,6 +144,12 @@ function toErrorBody(raw: unknown): AdminErrorBody | undefined {
   }
   if (typeof record.currentRevision === 'number') {
     body.currentRevision = record.currentRevision;
+  }
+  if (typeof record.currentEditorRevision === 'number') {
+    body.currentEditorRevision = record.currentEditorRevision;
+  }
+  if (typeof record.currentLayoutRevision === 'number') {
+    body.currentLayoutRevision = record.currentLayoutRevision;
   }
   if (typeof record.retryAfterSeconds === 'number') {
     body.retryAfterSeconds = record.retryAfterSeconds;
@@ -588,11 +604,75 @@ export function saveWorkflowDraft(
   });
 }
 
+export function saveWorkflowEditorDraft(
+  id: string,
+  body: {
+    baseRevision: number;
+    baseEditorRevision: number;
+    draft: WorkflowEditorDraft;
+    layout?: { baseLayoutRevision: number; value: WorkflowEditorLayout };
+  },
+): Promise<AdminWorkflowSaveEditorDraftResponse> {
+  return request<AdminWorkflowSaveEditorDraftResponse>(
+    `${workflowPath(id)}/editor-draft`,
+    { method: 'PATCH', body },
+  );
+}
+
+export function saveWorkflowEditorLayout(
+  id: string,
+  body: {
+    baseEditorRevision: number;
+    baseLayoutRevision: number;
+    layout: WorkflowEditorLayout;
+  },
+): Promise<AdminWorkflowSaveEditorLayoutResponse> {
+  return request<AdminWorkflowSaveEditorLayoutResponse>(
+    `${workflowPath(id)}/editor-layout`,
+    { method: 'PATCH', body },
+  );
+}
+
+export function resetWorkflowEditorDraft(
+  id: string,
+  body: { baseRevision: number; baseEditorRevision: number },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(
+    `${workflowPath(id)}/editor-draft/reset`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
+}
+
+export function validateWorkflowDraft(
+  id: string,
+  body: { draft: WorkflowEditorDraft },
+  signal?: AbortSignal,
+): Promise<AdminWorkflowValidateResponse> {
+  return request<AdminWorkflowValidateResponse>(
+    `${workflowPath(id)}/validate`,
+    {
+      method: 'POST',
+      body,
+      signal,
+    },
+  );
+}
+
 export function compileWorkflowDraft(
   id: string,
-  body: { instruction: string; baseRevision: number; sampleJson?: unknown },
+  body: {
+    instruction: string;
+    baseRevision: number;
+    baseEditorRevision?: number;
+    sampleJson?: unknown;
+  },
 ): Promise<{
   draftHash: string;
+  baseDraftHash?: string;
+  editorRevision?: number;
   spec: WorkflowSpecV1 | null;
   summary: string;
   scheduleSuggestion?: {

@@ -6,4 +6,5 @@ export * from './schema-validator';
 export * from './projector';
 export * from './reader-view';
 export * from './compiler';
+export * from './editor-draft';
 export * from './templates';

@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { SchemaTypes } from 'mongoose';
+import type { WorkflowSpecV1 } from '../../workflows/workflow.types';
 import type { WorkflowRunUsage } from './workflow-result.schema';
 
 export type WorkflowPreviewState = 'queued' | 'running' | 'success' | 'failed';
@@ -33,6 +34,21 @@ export class WorkflowPreview {
 
   @Prop({ type: String, default: null })
   sourceSnapshotId: string | null;
+
+  @Prop({ type: Number, default: null })
+  specSnapshotVersion: number | null;
+
+  @Prop({ type: SchemaTypes.Mixed, default: null })
+  specSnapshot: WorkflowSpecV1 | null;
+
+  @Prop({ type: Date, default: null })
+  windowStart: Date | null;
+
+  @Prop({ type: Date, default: null })
+  asOf: Date | null;
+
+  @Prop({ type: String, default: null })
+  usedModel: string | null;
 
   @Prop({
     type: String,

@@ -13,6 +13,7 @@ import {
   WORKFLOW_HARD_LIMITS,
   WORKFLOW_MAX_NODES,
   WORKFLOW_NODE_ID_PATTERN,
+  WORKFLOW_OUTPUT_NODE_ID,
 } from './limits';
 import { getNodeDefinition, isKnownNodeKind } from './node-registry';
 import {
@@ -197,17 +198,21 @@ function toJsonPointer(path: Array<string | number>): string {
 function zodIssuesToValidationIssues(
   zodError: z.ZodError,
   prefix: Array<string | number> = [],
+  meta?: { nodeId?: string; edgeId?: string },
 ): WorkflowValidationIssue[] {
   return zodError.issues.map((issue) => ({
     path: toJsonPointer([...prefix, ...issue.path]),
     code: `spec_${issue.code}`,
     message: issue.message,
+    ...(meta?.nodeId ? { nodeId: meta.nodeId } : {}),
+    ...(meta?.edgeId ? { edgeId: meta.edgeId } : {}),
   }));
 }
 
 function validateRowsSelectFieldRef(
   refPath: string,
   specPath: string,
+  nodeId: string,
   availableRowFields: ReadonlySet<string>,
   issues: WorkflowValidationIssue[],
 ): void {
@@ -218,6 +223,7 @@ function validateRowsSelectFieldRef(
         path: specPath,
         code: 'node_undeclared_row_field',
         message: `rows.select 引用了上游未声明的行字段 "${refPath}"`,
+        nodeId,
       });
     }
     return;
@@ -227,6 +233,7 @@ function validateRowsSelectFieldRef(
       path: specPath,
       code: 'node_unknown_evidence_field',
       message: `rows.select 引用了未知的证据元数据字段 "${refPath}"`,
+      nodeId,
     });
   }
 }
@@ -263,6 +270,8 @@ export function compileWorkflowSpec(
   const nodeIndexMap = new Map<string, number>();
   const nodeOutputPorts: Record<string, WorkflowPortType> = {};
   const normalizedNodes: WorkflowNodeSpec[] = [];
+  let firstAiExtractId: string | null = null;
+  const multipleAiExtractIssues: WorkflowValidationIssue[] = [];
 
   for (let i = 0; i < parsed.nodes.length; i += 1) {
     const rawNode = parsed.nodes[i];
@@ -271,6 +280,7 @@ export function compileWorkflowSpec(
         path: `/nodes/${i}/id`,
         code: 'dag_duplicate_node_id',
         message: `节点 ID "${rawNode.id}" 重复`,
+        nodeId: rawNode.id,
       });
       continue;
     }
@@ -280,8 +290,22 @@ export function compileWorkflowSpec(
         path: `/nodes/${i}/kind`,
         code: 'node_unknown_kind',
         message: `未登记的节点类型 "${rawNode.kind}"`,
+        nodeId: rawNode.id,
       });
       continue;
+    }
+
+    if (rawNode.kind === 'ai.extract') {
+      if (firstAiExtractId !== null) {
+        multipleAiExtractIssues.push({
+          path: `/nodes/${i}/kind`,
+          code: 'dag_multiple_ai_extract',
+          message: `一期工作流至多包含一个 ai.extract 节点（已存在 "${firstAiExtractId}"）`,
+          nodeId: rawNode.id,
+        });
+      } else {
+        firstAiExtractId = rawNode.id;
+      }
     }
 
     const def = getNodeDefinition(rawNode.kind);
@@ -290,17 +314,18 @@ export function compileWorkflowSpec(
         path: `/nodes/${i}/version`,
         code: 'node_version_mismatch',
         message: `节点 "${rawNode.kind}" 当前仅支持版本 ${def.version}，收到 ${rawNode.version}`,
+        nodeId: rawNode.id,
       });
     }
 
     const paramsResult = def.paramsSchema.safeParse(rawNode.params);
     if (!paramsResult.success) {
       issues.push(
-        ...zodIssuesToValidationIssues(paramsResult.error, [
-          'nodes',
-          i,
-          'params',
-        ]),
+        ...zodIssuesToValidationIssues(
+          paramsResult.error,
+          ['nodes', i, 'params'],
+          { nodeId: rawNode.id },
+        ),
       );
     }
 
@@ -312,23 +337,29 @@ export function compileWorkflowSpec(
         path: `/nodes/${i}/inputs`,
         code: 'node_invalid_input_count',
         message: `节点 "${rawNode.id}"（${def.kind}）需要 ${def.minInputs}..${def.maxInputs} 个输入，当前为 ${rawNode.inputs.length}`,
+        nodeId: rawNode.id,
       });
     }
 
     const seenInputs = new Set<string>();
     for (let j = 0; j < rawNode.inputs.length; j += 1) {
       const depId = rawNode.inputs[j];
+      const edgeId = `${depId}->${rawNode.id}`;
       if (depId === rawNode.id) {
         issues.push({
           path: `/nodes/${i}/inputs/${j}`,
           code: 'dag_self_cycle',
           message: `节点 "${rawNode.id}" 不能依赖自身`,
+          nodeId: rawNode.id,
+          edgeId,
         });
       } else if (seenInputs.has(depId)) {
         issues.push({
           path: `/nodes/${i}/inputs/${j}`,
           code: 'node_duplicate_input',
           message: `节点 "${rawNode.id}" 重复引用了上游节点 "${depId}"`,
+          nodeId: rawNode.id,
+          edgeId,
         });
       }
       seenInputs.add(depId);
@@ -351,6 +382,7 @@ export function compileWorkflowSpec(
   }
 
   if (issues.length > 0) {
+    issues.push(...multipleAiExtractIssues);
     return { ok: false, issues };
   }
 
@@ -367,12 +399,15 @@ export function compileWorkflowSpec(
     const def = getNodeDefinition(node.kind);
     for (let j = 0; j < node.inputs.length; j += 1) {
       const depId = node.inputs[j];
+      const edgeId = `${depId}->${node.id}`;
       const depNode = nodeMap.get(depId);
       if (!depNode) {
         issues.push({
           path: `/nodes/${idx}/inputs/${j}`,
           code: 'dag_missing_dependency',
           message: `节点 "${node.id}" 引用了不存在的上游节点 "${depId}"`,
+          nodeId: node.id,
+          edgeId,
         });
         continue;
       }
@@ -383,6 +418,8 @@ export function compileWorkflowSpec(
           path: `/nodes/${idx}/inputs/${j}`,
           code: 'dag_port_mismatch',
           message: `节点 "${node.id}"（${node.kind}）不接受来自 "${depId}" 的 ${depPort} 端口输出`,
+          nodeId: node.id,
+          edgeId,
         });
       }
 
@@ -390,6 +427,8 @@ export function compileWorkflowSpec(
       inDegree.set(node.id, (inDegree.get(node.id) ?? 0) + 1);
     }
   }
+
+  issues.push(...multipleAiExtractIssues);
 
   if (issues.length > 0) {
     return { ok: false, issues };
@@ -424,6 +463,7 @@ export function compileWorkflowSpec(
       path: '/nodes',
       code: 'dag_cycle_detected',
       message: `工作流存在环路，涉及节点: ${cycleNodes.join(', ')}`,
+      ...(cycleNodes.length > 0 ? { nodeId: cycleNodes[0] } : {}),
     });
     return { ok: false, issues };
   }
@@ -435,6 +475,7 @@ export function compileWorkflowSpec(
       path: '/output/rows',
       code: 'output_rows_missing_node',
       message: `output.rows 指向的节点 "${outputRowsId}" 不存在`,
+      nodeId: WORKFLOW_OUTPUT_NODE_ID,
     });
     return { ok: false, issues };
   }
@@ -466,6 +507,7 @@ export function compileWorkflowSpec(
         path: `/coverage/requiredInputs/${i}`,
         code: 'coverage_unreachable_node',
         message: `必查输入 "${reqId}" 无法到达最终输出节点 "${outputRowsId}"`,
+        nodeId: reqId,
       });
     }
   }
@@ -477,6 +519,7 @@ export function compileWorkflowSpec(
         path: `/nodes/${idx}/id`,
         code: 'dag_unreachable_node',
         message: `节点 "${node.id}" 未连接到最终输出 "${outputRowsId}"`,
+        nodeId: node.id,
       });
     }
   }
@@ -497,6 +540,7 @@ export function compileWorkflowSpec(
       validateRowsSelectFieldRef(
         orderBy,
         `/nodes/${idx}/params/orderBy`,
+        node.id,
         upstreamFields,
         issues,
       );
@@ -505,6 +549,7 @@ export function compileWorkflowSpec(
         validateRowsSelectFieldRef(
           distinctBy,
           `/nodes/${idx}/params/distinctBy`,
+          node.id,
           upstreamFields,
           issues,
         );
@@ -523,14 +568,24 @@ export function compileWorkflowSpec(
     parsed.output.shape,
     declaredRowFieldsSet,
   );
-  issues.push(...shapeCheck.issues);
+  issues.push(
+    ...shapeCheck.issues.map((issue) => ({
+      ...issue,
+      nodeId: issue.nodeId ?? WORKFLOW_OUTPUT_NODE_ID,
+    })),
+  );
 
   // 校验并编译 output.schema
   const schemaCompile = compileRestrictedSchema(
     parsed.output.schema as WorkflowSpecV1['output']['schema'],
   );
   if (!schemaCompile.ok) {
-    issues.push(...schemaCompile.issues);
+    issues.push(
+      ...schemaCompile.issues.map((issue) => ({
+        ...issue,
+        nodeId: issue.nodeId ?? WORKFLOW_OUTPUT_NODE_ID,
+      })),
+    );
   }
 
   // 校验 readerView
@@ -542,7 +597,10 @@ export function compileWorkflowSpec(
         effectiveDeliveryMode,
         parsed.output.readerView,
         shapeCheck.index,
-      ),
+      ).map((issue) => ({
+        ...issue,
+        nodeId: issue.nodeId ?? WORKFLOW_OUTPUT_NODE_ID,
+      })),
     );
   }
 
@@ -564,6 +622,7 @@ export function compileWorkflowSpec(
           path: err.path === '/' ? '/output/schema' : err.path,
           code: 'empty_output_schema_mismatch',
           message: `onEmpty=publish 时的零行投影未通过契约校验：${err.message}`,
+          nodeId: WORKFLOW_OUTPUT_NODE_ID,
         });
       }
     }

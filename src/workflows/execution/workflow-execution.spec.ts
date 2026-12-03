@@ -19,6 +19,7 @@ import {
   OFFICIAL_ANNOUNCEMENTS_SPEC,
   OFFICIAL_EMPTY_PAYLOAD,
   OFFICIAL_SAMPLE_PAYLOAD,
+  type WorkflowSpecV1,
 } from '../definition';
 import {
   AiWorkflowClient,
@@ -1100,6 +1101,277 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
           },
         ],
       });
+    });
+
+    it('normalizes acquisition exit (unique E1..En refs, window filtering, and maxEvidence cap) when evidence.select is skipped', async () => {
+      const asOf = new Date('2026-12-01T08:30:00+08:00');
+      const windowStart = new Date('2026-11-30T08:30:00+08:00');
+
+      const searchByQuery: Record<
+        string,
+        Array<{ title: string; url: string; content: string }>
+      > = {
+        'query-a': [
+          {
+            title: '产品A 更新',
+            url: 'https://releases.example.org/notes/a',
+            content: 'A 发布',
+          },
+          {
+            title: '产品A 窗口外旧闻',
+            url: 'https://releases.example.org/notes/old',
+            content: '旧发布',
+          },
+        ],
+        'query-b': [
+          {
+            title: '产品B 更新',
+            url: 'https://releases.example.org/notes/b',
+            content: 'B 发布',
+          },
+          {
+            title: '产品C 缺日期',
+            url: 'https://releases.example.org/notes/nodate',
+            content: '无日期',
+          },
+        ],
+      };
+
+      const deepseekSearch = jest.fn((query: string) =>
+        Promise.resolve(searchByQuery[query] ?? []),
+      );
+      const fetchOfficialPage = jest.fn((url: string) => {
+        if (url.endsWith('/a')) {
+          return Promise.resolve({
+            finalUrl: url,
+            contentType: 'text/html',
+            bodyText:
+              '<html><head><script type="application/ld+json">{"datePublished":"2026-11-30T10:00:00+08:00"}</script></head><body><h1>产品A</h1><p>A 更新</p></body></html>',
+            byteLength: 120,
+          });
+        }
+        if (url.endsWith('/old')) {
+          return Promise.resolve({
+            finalUrl: url,
+            contentType: 'text/html',
+            bodyText:
+              '<html><head><script type="application/ld+json">{"datePublished":"2026-11-29T10:00:00+08:00"}</script></head><body><h1>产品Old</h1><p>超窗</p></body></html>',
+            byteLength: 120,
+          });
+        }
+        if (url.endsWith('/b')) {
+          return Promise.resolve({
+            finalUrl: url,
+            contentType: 'text/html',
+            bodyText:
+              '<html><head><script type="application/ld+json">{"datePublished":"2026-11-30T11:00:00+08:00"}</script></head><body><h1>产品B</h1><p>B 更新</p></body></html>',
+            byteLength: 120,
+          });
+        }
+        return Promise.resolve({
+          finalUrl: url,
+          contentType: 'text/html',
+          bodyText: '<html><body><h1>产品C</h1><p>缺时间</p></body></html>',
+          byteLength: 80,
+        });
+      });
+
+      const aiComplete = jest.fn(() =>
+        Promise.resolve({
+          content: JSON.stringify({
+            rows: [
+              {
+                primaryRef: 'E1',
+                refs: ['E1'],
+                fields: { product: '产品A', change: 'A 说明' },
+              },
+              {
+                primaryRef: 'E2',
+                refs: ['E2'],
+                fields: { product: '产品B', change: 'B 说明' },
+              },
+            ],
+          }),
+          promptTokens: 100,
+          completionTokens: 40,
+        }),
+      );
+
+      const harness = buildHarness({
+        tavilySearch: jest.fn(),
+        deepseekSearch,
+        fetchOfficialPage,
+        aiComplete,
+      });
+
+      // 1. 两个独立 web.search（均产出 ref=E1）跳过 evidence.select 直接汇入 official.read -> ai.extract
+      const directSpec: WorkflowSpecV1 = {
+        formatVersion: 1,
+        window: { hours: 24, basis: 'publishedAt' },
+        coverage: {
+          requiredInputs: ['searchA', 'searchB', 'official'],
+          onEmpty: 'publish',
+          onIncomplete: 'publish_verified',
+        },
+        limits: {
+          searchCalls: 4,
+          articleReads: 8,
+          modelCalls: 2,
+          deadlineMs: 180_000,
+        },
+        nodes: [
+          {
+            id: 'searchA',
+            kind: 'web.search',
+            inputs: [],
+            params: { queries: ['query-a'], providers: ['deepseek'] },
+          },
+          {
+            id: 'searchB',
+            kind: 'web.search',
+            inputs: [],
+            params: { queries: ['query-b'], providers: ['deepseek'] },
+          },
+          {
+            id: 'official',
+            kind: 'official.read',
+            inputs: ['searchA', 'searchB'],
+            params: {
+              sourcePolicy: 'tool-official',
+              requirePublishedAt: false,
+              maxCandidates: 8,
+            },
+          },
+          {
+            id: 'rows',
+            kind: 'ai.extract',
+            inputs: ['official'],
+            params: {
+              fields: { product: 'string', change: 'string' },
+              instruction: '提取更新',
+            },
+          },
+          {
+            id: 'final',
+            kind: 'rows.select',
+            inputs: ['rows'],
+            params: {
+              orderBy: 'evidence.publishedAt',
+              descending: true,
+              take: 5,
+            },
+          },
+        ],
+        output: clone(OFFICIAL_ANNOUNCEMENTS_SPEC.output),
+      };
+
+      const directRes = await harness.executor.execute({
+        workflowId: 'wf-direct',
+        runId: randomUUID(),
+        attemptSeq: 1,
+        spec: directSpec,
+        windowStart,
+        asOf,
+        dailyLimits: { searchCalls: 10, articleReads: 20, modelCalls: 10 },
+        now: () => asOf,
+      });
+
+      expect(directRes.state).toBe('success');
+      expect(directRes.coverage).toBe('partial');
+      expect(directRes.partialReasons).toContain('missing_published_at');
+      expect(directRes.payload).toEqual({
+        updates: [
+          {
+            product: '产品B',
+            change: 'B 说明',
+            publishedAt: '2026-11-30T03:00:00.000Z',
+            sourceUrl: 'https://releases.example.org/notes/b',
+          },
+          {
+            product: '产品A',
+            change: 'A 说明',
+            publishedAt: '2026-11-30T02:00:00.000Z',
+            sourceUrl: 'https://releases.example.org/notes/a',
+          },
+        ],
+      });
+      const snap = harness.savedSnapshots.get(directRes.snapshotId!);
+      expect(snap?.items.map((item) => item.ref)).toEqual(['E1', 'E2']);
+
+      // 2. hot.list 开启 sampling='live' 且跳过 evidence.select 直接输出，验证 maxEvidence 截断与 observedThrough 窗口
+      const fetchHotData = jest.fn().mockResolvedValue({
+        sourceName: 'cls',
+        success: true,
+        duration: 10,
+        savedCount: 5,
+        totalCount: 5,
+        items: [1, 2, 3, 4, 5].map((idx) => ({
+          title: `热榜第 ${idx} 条`,
+          url: `https://cls.cn/detail/${idx}`,
+          desc: '摘要',
+          timestamp: asOf.getTime(),
+        })),
+      });
+      const hotHarness = buildHarness({ fetchHotData });
+      const hotLiveDirectSpec: WorkflowSpecV1 = {
+        formatVersion: 1,
+        window: { hours: 24, basis: 'observedAt' },
+        coverage: {
+          requiredInputs: ['hot'],
+          onEmpty: 'publish',
+          onIncomplete: 'publish_verified',
+        },
+        limits: {
+          searchCalls: 0,
+          articleReads: 0,
+          modelCalls: 0,
+          maxEvidence: 3,
+          deadlineMs: 60_000,
+        },
+        nodes: [
+          {
+            id: 'hot',
+            kind: 'hot.list',
+            inputs: [],
+            params: {
+              sources: ['cls'],
+              topPerSource: 10,
+              sampling: 'live',
+            },
+          },
+        ],
+        output: {
+          ...clone(HOT_LIST_DIGEST_ARRAY_SPEC.output),
+          rows: 'hot',
+        },
+      };
+
+      const liveNow = new Date(asOf.getTime() + 2_000);
+      const hotDirectRes = await hotHarness.executor.execute({
+        workflowId: 'wf-hot-direct',
+        runId: randomUUID(),
+        attemptSeq: 1,
+        spec: hotLiveDirectSpec,
+        windowStart,
+        asOf,
+        dailyLimits: { searchCalls: 0, articleReads: 0, modelCalls: 0 },
+        now: () => liveNow,
+      });
+
+      expect(hotDirectRes.state).toBe('success');
+      expect(hotDirectRes.observedThrough).toEqual(liveNow);
+      expect(hotDirectRes.coverage).toBe('partial');
+      expect(hotDirectRes.partialReasons).toEqual([
+        'candidate_budget_truncated',
+      ]);
+      expect(Array.isArray(hotDirectRes.payload)).toBe(true);
+      expect((hotDirectRes.payload as unknown[]).length).toBe(3);
+      const hotSnap = hotHarness.savedSnapshots.get(hotDirectRes.snapshotId!);
+      expect(hotSnap?.items.map((item) => item.ref)).toEqual([
+        'E1',
+        'E2',
+        'E3',
+      ]);
     });
   });
 });

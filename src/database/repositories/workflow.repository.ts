@@ -4,6 +4,8 @@ import { FilterQuery, Model } from 'mongoose';
 import type { TaskSchedulePlan } from '../../admin/contracts';
 import type {
   WorkflowDeliveryMode,
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
   WorkflowSpecV1,
 } from '../../workflows/workflow.types';
 import { isMongoDuplicate } from '../mongo-error';
@@ -18,9 +20,61 @@ export type WorkflowCasResult<T = Workflow> =
   | { ok: true; workflow: T }
   | {
       ok: false;
-      reason: 'not_found' | 'revision_conflict';
+      reason: 'not_found' | 'revision_conflict' | 'editor_draft_pending';
       currentRevision?: number;
+      currentEditorRevision?: number;
+      currentLayoutRevision?: number;
     };
+
+export interface SaveWorkflowEditorDraftInput {
+  workflowId: string;
+  baseRevision: number;
+  baseEditorRevision: number;
+  baseLayoutRevision?: number;
+  mode: 'promote' | 'pending';
+  draftSpec?: WorkflowSpecV1;
+  draftHash?: string;
+  incrementEditRevision?: boolean;
+  editorDraft: WorkflowEditorDraft | null;
+  editorBaseDraftHash: string | null;
+  editorLayout?: WorkflowEditorLayout | null;
+  now?: Date;
+  updatedBy: string;
+}
+
+export interface SaveWorkflowEditorLayoutInput {
+  workflowId: string;
+  baseEditorRevision: number;
+  baseLayoutRevision: number;
+  editorLayout: WorkflowEditorLayout;
+  now?: Date;
+}
+
+export interface ResetWorkflowEditorDraftInput {
+  workflowId: string;
+  baseRevision: number;
+  baseEditorRevision: number;
+  editorLayout?: WorkflowEditorLayout | null;
+  updatedBy: string;
+}
+
+function revisionZeroCompatibleFilter(
+  field: 'editorRevision' | 'layoutRevision',
+  expected: number,
+): FilterQuery<Workflow> {
+  if (expected === 0) {
+    return {
+      $or: [{ [field]: 0 }, { [field]: null }, { [field]: { $exists: false } }],
+    };
+  }
+  return { [field]: expected };
+}
+
+function noPendingEditorDraftFilter(): FilterQuery<Workflow> {
+  return {
+    $or: [{ editorDraft: null }, { editorDraft: { $exists: false } }],
+  };
+}
 
 export interface CreateWorkflowInput {
   id: string;
@@ -135,6 +189,12 @@ export class WorkflowRepository {
         draftSpec: input.draftSpec,
         draftHash: input.draftHash,
         editRevision: 1,
+        editorDraft: null,
+        editorRevision: 0,
+        editorBaseDraftHash: null,
+        editorLayout: null,
+        layoutRevision: 0,
+        layoutUpdatedAt: null,
         scheduleRevision: 0,
         latestReleaseId: null,
         activeReleaseId: null,
@@ -226,6 +286,7 @@ export class WorkflowRepository {
           _id: input.workflowId,
           editRevision: input.baseRevision,
           archivedAt: null,
+          $and: [noPendingEditorDraftFilter()],
         },
         {
           $set: {
@@ -235,6 +296,136 @@ export class WorkflowRepository {
           },
           $inc: { editRevision: 1 },
         },
+        { new: true },
+      )
+      .lean<Workflow>()
+      .exec();
+
+    return this.resolveCasResult(input.workflowId, updated, {
+      checkPendingEditorDraft: true,
+    });
+  }
+
+  async saveEditorDraft(
+    input: SaveWorkflowEditorDraftInput,
+  ): Promise<WorkflowCasResult> {
+    const andConditions: FilterQuery<Workflow>[] = [
+      revisionZeroCompatibleFilter('editorRevision', input.baseEditorRevision),
+    ];
+    if (input.baseLayoutRevision !== undefined) {
+      andConditions.push(
+        revisionZeroCompatibleFilter(
+          'layoutRevision',
+          input.baseLayoutRevision,
+        ),
+      );
+    }
+
+    const setFields: Record<string, unknown> = {
+      editorDraft: input.editorDraft,
+      editorBaseDraftHash: input.editorBaseDraftHash,
+      editorRevision: input.baseEditorRevision + 1,
+      updatedBy: input.updatedBy,
+    };
+    if (
+      input.mode === 'promote' &&
+      input.draftSpec !== undefined &&
+      input.draftHash !== undefined
+    ) {
+      setFields.draftSpec = input.draftSpec;
+      setFields.draftHash = input.draftHash;
+    }
+    if (input.editorLayout !== undefined) {
+      setFields.editorLayout = input.editorLayout;
+    }
+    if (input.baseLayoutRevision !== undefined) {
+      setFields.layoutRevision = input.baseLayoutRevision + 1;
+      setFields.layoutUpdatedAt = input.now ?? new Date();
+    }
+
+    const updateDoc: Record<string, unknown> = { $set: setFields };
+    if (input.mode === 'promote' && input.incrementEditRevision) {
+      updateDoc.$inc = { editRevision: 1 };
+    }
+
+    const updated = await this.model
+      .findOneAndUpdate(
+        {
+          _id: input.workflowId,
+          editRevision: input.baseRevision,
+          archivedAt: null,
+          $and: andConditions,
+        },
+        updateDoc,
+        { new: true },
+      )
+      .lean<Workflow>()
+      .exec();
+
+    return this.resolveCasResult(input.workflowId, updated);
+  }
+
+  async saveEditorLayout(
+    input: SaveWorkflowEditorLayoutInput,
+  ): Promise<WorkflowCasResult> {
+    const updated = await this.model
+      .findOneAndUpdate(
+        {
+          _id: input.workflowId,
+          archivedAt: null,
+          $and: [
+            revisionZeroCompatibleFilter(
+              'editorRevision',
+              input.baseEditorRevision,
+            ),
+            revisionZeroCompatibleFilter(
+              'layoutRevision',
+              input.baseLayoutRevision,
+            ),
+          ],
+        },
+        {
+          $set: {
+            editorLayout: input.editorLayout,
+            layoutRevision: input.baseLayoutRevision + 1,
+            layoutUpdatedAt: input.now ?? new Date(),
+          },
+        },
+        { new: true, timestamps: false },
+      )
+      .lean<Workflow>()
+      .exec();
+
+    return this.resolveCasResult(input.workflowId, updated);
+  }
+
+  async resetEditorDraft(
+    input: ResetWorkflowEditorDraftInput,
+  ): Promise<WorkflowCasResult> {
+    const setFields: Record<string, unknown> = {
+      editorDraft: null,
+      editorBaseDraftHash: null,
+      editorRevision: input.baseEditorRevision + 1,
+      updatedBy: input.updatedBy,
+    };
+    if (input.editorLayout !== undefined) {
+      setFields.editorLayout = input.editorLayout;
+    }
+
+    const updated = await this.model
+      .findOneAndUpdate(
+        {
+          _id: input.workflowId,
+          editRevision: input.baseRevision,
+          archivedAt: null,
+          $and: [
+            revisionZeroCompatibleFilter(
+              'editorRevision',
+              input.baseEditorRevision,
+            ),
+          ],
+        },
+        { $set: setFields },
         { new: true },
       )
       .lean<Workflow>()
@@ -324,6 +515,7 @@ export class WorkflowRepository {
           editRevision: input.baseRevision,
           latestReleaseId: input.expectedLatestReleaseId,
           archivedAt: null,
+          $and: [noPendingEditorDraftFilter()],
         },
         {
           $set: setFields,
@@ -334,7 +526,9 @@ export class WorkflowRepository {
       .lean<Workflow>()
       .exec();
 
-    return this.resolveCasResult(input.workflowId, updated);
+    return this.resolveCasResult(input.workflowId, updated, {
+      checkPendingEditorDraft: true,
+    });
   }
 
   async publishOrSwitchMajor(
@@ -693,14 +887,30 @@ export class WorkflowRepository {
   private async resolveCasResult(
     workflowId: string,
     updated: Workflow | null,
+    options?: { checkPendingEditorDraft?: boolean },
   ): Promise<WorkflowCasResult> {
     if (updated) return { ok: true, workflow: updated };
     const existing = await this.findById(workflowId);
     if (!existing) return { ok: false, reason: 'not_found' };
+    if (
+      options?.checkPendingEditorDraft &&
+      existing.editorDraft != null &&
+      existing.archivedAt === null
+    ) {
+      return {
+        ok: false,
+        reason: 'editor_draft_pending',
+        currentRevision: existing.editRevision,
+        currentEditorRevision: existing.editorRevision ?? 0,
+        currentLayoutRevision: existing.layoutRevision ?? 0,
+      };
+    }
     return {
       ok: false,
       reason: 'revision_conflict',
       currentRevision: existing.editRevision,
+      currentEditorRevision: existing.editorRevision ?? 0,
+      currentLayoutRevision: existing.layoutRevision ?? 0,
     };
   }
 }

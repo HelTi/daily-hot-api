@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  PayloadTooLargeException,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -32,13 +33,24 @@ import { HotListsService } from '../../host-lists/hot-lists.service';
 import { computeNextRunAt } from '../../task-schedules/cron-next-run';
 import {
   BUILTIN_WORKFLOW_TEMPLATES,
+  WORKFLOW_MAX_AI_EXTRACT_NODES,
+  WORKFLOW_MAX_DEPTH,
+  WORKFLOW_MAX_EDITOR_DRAFT_BYTES,
+  WORKFLOW_MAX_EDITOR_LAYOUT_BYTES,
+  WORKFLOW_MAX_FIELDS,
+  WORKFLOW_MAX_NODES,
+  WORKFLOW_MAX_SCHEMA_BYTES,
+  WORKFLOW_OUTPUT_NODE_ID,
   compileWorkflowSpec,
   computeWorkflowHashes,
   getWorkflowTemplate,
   isValidWorkflowSlug,
   listNodeCapabilities,
+  pruneEditorLayout,
   renderReaderView,
   sha256Canonical,
+  validateEditorDraftStructure,
+  validateEditorLayoutStructure,
 } from '../../workflows/definition';
 import { AiWorkflowClient } from '../../workflows/execution/ai-workflow.client';
 import { QuotaLedgerService } from '../../workflows/execution/quota-ledger.service';
@@ -53,8 +65,10 @@ import { FeedsPublicService } from '../../workflows/feeds-public.service';
 import { WorkflowPersistenceService } from '../../workflows/persistence/workflow-persistence.service';
 import type {
   WorkflowDeliveryMode,
+  WorkflowEditorStatus,
   WorkflowReaderViewModel,
   WorkflowSpecV1,
+  WorkflowValidationIssue,
   WorkflowWindowSpec,
 } from '../../workflows/workflow.types';
 import { WorkflowsConfigService } from '../../workflows/workflows.config';
@@ -69,8 +83,11 @@ import type {
   AdminWorkflowPreviewItem,
   AdminWorkflowRunDetail,
   AdminWorkflowRunItem,
+  AdminWorkflowSaveEditorDraftResponse,
+  AdminWorkflowSaveEditorLayoutResponse,
   AdminWorkflowSchedulePreviewResponse,
   AdminWorkflowSummary,
+  AdminWorkflowValidateResponse,
   AdminWorkflowVersionItem,
   TaskSchedulePlan,
 } from '../contracts';
@@ -171,6 +188,19 @@ export class AdminWorkflowsService {
         openaiConfigured: this.config.openaiConfigured,
         tavilyConfigured: this.tavilyClient.isConfigured(),
         deepseekSearchConfigured: this.deepseekClient.isConfigured(),
+      },
+      editorFeatures: {
+        canvas: true,
+      },
+      graphLimits: {
+        maxNodes: WORKFLOW_MAX_NODES,
+        maxFields: WORKFLOW_MAX_FIELDS,
+        maxDepth: WORKFLOW_MAX_DEPTH,
+        maxAiExtractNodes: WORKFLOW_MAX_AI_EXTRACT_NODES,
+        maxDraftBytes: WORKFLOW_MAX_EDITOR_DRAFT_BYTES,
+        maxLayoutBytes: WORKFLOW_MAX_EDITOR_LAYOUT_BYTES,
+        maxSchemaBytes: WORKFLOW_MAX_SCHEMA_BYTES,
+        outputNodeId: WORKFLOW_OUTPUT_NODE_ID,
       },
     };
   }
@@ -427,6 +457,15 @@ export class AdminWorkflowsService {
   ): Promise<AdminWorkflowDetail> {
     this.assertManageEnabled();
     const current = await this.requireWorkflow(id);
+    if (current.editorDraft != null) {
+      throw new ConflictException({
+        code: 'workflow_editor_draft_pending',
+        message: '存在待修复的画布编辑草稿，请先修复或重置后再使用此接口',
+        currentRevision: current.editRevision,
+        currentEditorRevision: current.editorRevision ?? 0,
+        currentLayoutRevision: current.layoutRevision ?? 0,
+      });
+    }
     const compiled = compileWorkflowSpec(input.spec, {
       deliveryMode:
         (input.spec as { output?: { deliveryMode?: WorkflowDeliveryMode } })
@@ -457,17 +496,380 @@ export class AdminWorkflowsService {
     return this.buildWorkflowDetail(this.unwrapCas(updated));
   }
 
+  async validateDraft(
+    id: string,
+    input: { draft: unknown },
+  ): Promise<AdminWorkflowValidateResponse> {
+    this.assertManageEnabled();
+    const current = await this.requireWorkflow(id);
+    const activeNodes = (current.editorDraft ?? current.draftSpec).nodes;
+    const struct = validateEditorDraftStructure(input.draft, {
+      existingNodes: activeNodes,
+    });
+    if (!struct.ok) {
+      this.throwStructureError(struct);
+    }
+
+    const compiled = compileWorkflowSpec(struct.draft, {
+      deliveryMode:
+        struct.draft.output.deliveryMode ??
+        current.publication.deliveryMode ??
+        'api_only',
+    });
+    return compiled.ok
+      ? { valid: true, issues: [] }
+      : { valid: false, issues: compiled.issues };
+  }
+
+  async saveEditorDraft(
+    id: string,
+    input: {
+      baseRevision: number;
+      baseEditorRevision: number;
+      draft: unknown;
+      layout?: { baseLayoutRevision: number; value: unknown };
+    },
+    actor: string,
+  ): Promise<AdminWorkflowSaveEditorDraftResponse> {
+    this.assertManageEnabled();
+    const current = await this.requireWorkflow(id);
+    if (current.archivedAt) {
+      throw new ConflictException({
+        code: 'workflow_archived',
+        message: '已归档栏目无法修改草稿',
+      });
+    }
+
+    const activeNodes = (current.editorDraft ?? current.draftSpec).nodes;
+    const struct = validateEditorDraftStructure(input.draft, {
+      existingNodes: activeNodes,
+    });
+    if (!struct.ok) {
+      this.throwStructureError(struct);
+    }
+
+    const allowedNodeIds = this.buildAllowedNodeIdSet(struct.draft);
+    let incomingLayout: ReturnType<typeof pruneEditorLayout> | undefined;
+    if (input.layout !== undefined) {
+      if (
+        typeof input.layout.baseLayoutRevision !== 'number' ||
+        !Number.isInteger(input.layout.baseLayoutRevision) ||
+        input.layout.baseLayoutRevision < 0
+      ) {
+        throw new BadRequestException({
+          code: 'invalid_request',
+          message: 'layout.baseLayoutRevision 必须是非负整数',
+          fieldErrors: [
+            {
+              field: 'layout.baseLayoutRevision',
+              message: '必须是非负整数',
+            },
+          ],
+        });
+      }
+      const layoutCheck = validateEditorLayoutStructure(input.layout.value, {
+        allowedNodeIds,
+        strictKeys: true,
+      });
+      if (!layoutCheck.ok) {
+        this.throwStructureError(layoutCheck);
+      }
+      incomingLayout = layoutCheck.layout;
+    }
+
+    const curEditorRev = current.editorRevision ?? 0;
+    const curLayoutRev = current.layoutRevision ?? 0;
+    if (
+      current.editRevision !== input.baseRevision ||
+      curEditorRev !== input.baseEditorRevision ||
+      (input.layout !== undefined &&
+        curLayoutRev !== input.layout.baseLayoutRevision)
+    ) {
+      throw new ConflictException({
+        code: 'revision_conflict',
+        message: '配置已被其他修改更新，请刷新后重试',
+        currentRevision: current.editRevision,
+        currentEditorRevision: curEditorRev,
+        currentLayoutRevision: curLayoutRev,
+      });
+    }
+
+    const compiled = compileWorkflowSpec(struct.draft, {
+      deliveryMode:
+        struct.draft.output.deliveryMode ??
+        current.publication.deliveryMode ??
+        'api_only',
+    });
+
+    const draftUnchanged = compiled.ok
+      ? current.editorDraft == null &&
+        compiled.compiled.hashes.draftHash === current.draftHash
+      : current.editorDraft != null &&
+        sha256Canonical(struct.draft) === sha256Canonical(current.editorDraft);
+
+    const layoutUnchanged =
+      incomingLayout != null &&
+      current.editorLayout != null &&
+      sha256Canonical(incomingLayout) === sha256Canonical(current.editorLayout);
+
+    const prunedLayout =
+      incomingLayout === undefined
+        ? pruneEditorLayout(current.editorLayout, allowedNodeIds)
+        : null;
+    const layoutPrunedChanged =
+      incomingLayout === undefined &&
+      current.editorLayout != null &&
+      prunedLayout != null &&
+      sha256Canonical(prunedLayout) !== sha256Canonical(current.editorLayout);
+
+    // 1. 内容与布局都未变：不写库、不递增修订号
+    if (
+      draftUnchanged &&
+      (incomingLayout != null ? layoutUnchanged : !layoutPrunedChanged)
+    ) {
+      const detail = await this.buildWorkflowDetail(current);
+      return {
+        valid: compiled.ok,
+        issues: compiled.ok ? [] : compiled.issues,
+        ...(compiled.ok
+          ? {
+              normalizedSpec: compiled.compiled.spec,
+              hashes: compiled.compiled.hashes,
+            }
+          : {}),
+        workflow: detail,
+      };
+    }
+
+    // 2. 只改变布局（内容未变）：只更新布局与 layoutRevision，不改 editRevision / editorRevision / updatedAt
+    if (draftUnchanged && incomingLayout != null && !layoutUnchanged) {
+      const layoutRes = await this.withStorage(() =>
+        this.workflows.saveEditorLayout({
+          workflowId: id,
+          baseEditorRevision: input.baseEditorRevision,
+          baseLayoutRevision: input.layout!.baseLayoutRevision,
+          editorLayout: incomingLayout,
+          now: new Date(),
+        }),
+      );
+      const updatedWf = this.unwrapCas(layoutRes);
+      const detail = await this.buildWorkflowDetail(updatedWf);
+      return {
+        valid: compiled.ok,
+        issues: compiled.ok ? [] : compiled.issues,
+        ...(compiled.ok
+          ? {
+              normalizedSpec: compiled.compiled.spec,
+              hashes: compiled.compiled.hashes,
+            }
+          : {}),
+        workflow: detail,
+      };
+    }
+
+    // 3. 编辑内容变更（完整编译通过 -> 晋升为 draftSpec 并清空 editorDraft；未通过 -> 写入 editorDraft）
+    const editorLayoutToSave =
+      incomingLayout != null
+        ? incomingLayout
+        : layoutPrunedChanged
+          ? prunedLayout
+          : undefined;
+
+    const saved = await this.withStorage(() =>
+      this.workflows.saveEditorDraft({
+        workflowId: id,
+        baseRevision: input.baseRevision,
+        baseEditorRevision: input.baseEditorRevision,
+        ...(input.layout !== undefined
+          ? { baseLayoutRevision: input.layout.baseLayoutRevision }
+          : {}),
+        mode: compiled.ok ? 'promote' : 'pending',
+        ...(compiled.ok
+          ? {
+              draftSpec: compiled.compiled.spec,
+              draftHash: compiled.compiled.hashes.draftHash,
+              incrementEditRevision:
+                compiled.compiled.hashes.draftHash !== current.draftHash,
+            }
+          : {}),
+        editorDraft: compiled.ok ? null : struct.draft,
+        editorBaseDraftHash: compiled.ok
+          ? null
+          : (current.editorBaseDraftHash ?? current.draftHash),
+        ...(editorLayoutToSave !== undefined
+          ? { editorLayout: editorLayoutToSave }
+          : {}),
+        now: new Date(),
+        updatedBy: actor,
+      }),
+    );
+
+    const updatedWf = this.unwrapCas(saved);
+    const detail = await this.buildWorkflowDetail(updatedWf);
+    return {
+      valid: compiled.ok,
+      issues: compiled.ok ? [] : compiled.issues,
+      ...(compiled.ok
+        ? {
+            normalizedSpec: compiled.compiled.spec,
+            hashes: compiled.compiled.hashes,
+          }
+        : {}),
+      workflow: detail,
+    };
+  }
+
+  async saveEditorLayout(
+    id: string,
+    input: {
+      baseEditorRevision: number;
+      baseLayoutRevision: number;
+      layout: unknown;
+    },
+  ): Promise<AdminWorkflowSaveEditorLayoutResponse> {
+    this.assertManageEnabled();
+    const current = await this.requireWorkflow(id);
+    if (current.archivedAt) {
+      throw new ConflictException({
+        code: 'workflow_archived',
+        message: '已归档栏目无法修改画布布局',
+      });
+    }
+
+    const activeDraft = current.editorDraft ?? current.draftSpec;
+    const allowedNodeIds = this.buildAllowedNodeIdSet(activeDraft);
+    const struct = validateEditorLayoutStructure(input.layout, {
+      allowedNodeIds,
+      strictKeys: true,
+    });
+    if (!struct.ok) {
+      this.throwStructureError(struct);
+    }
+
+    const curEditorRev = current.editorRevision ?? 0;
+    const curLayoutRev = current.layoutRevision ?? 0;
+    if (
+      curEditorRev !== input.baseEditorRevision ||
+      curLayoutRev !== input.baseLayoutRevision
+    ) {
+      throw new ConflictException({
+        code: 'revision_conflict',
+        message: '画布状态或布局已被其他修改更新，请刷新后重试',
+        currentRevision: current.editRevision,
+        currentEditorRevision: curEditorRev,
+        currentLayoutRevision: curLayoutRev,
+      });
+    }
+
+    if (
+      current.editorLayout != null &&
+      sha256Canonical(struct.layout) === sha256Canonical(current.editorLayout)
+    ) {
+      return {
+        editorLayout: current.editorLayout,
+        layoutRevision: curLayoutRev,
+        layoutUpdatedAt: current.layoutUpdatedAt
+          ? new Date(current.layoutUpdatedAt).toISOString()
+          : null,
+      };
+    }
+
+    const saved = await this.withStorage(() =>
+      this.workflows.saveEditorLayout({
+        workflowId: id,
+        baseEditorRevision: input.baseEditorRevision,
+        baseLayoutRevision: input.baseLayoutRevision,
+        editorLayout: struct.layout,
+        now: new Date(),
+      }),
+    );
+    const updated = this.unwrapCas(saved);
+    return {
+      editorLayout: updated.editorLayout ?? struct.layout,
+      layoutRevision: updated.layoutRevision ?? curLayoutRev + 1,
+      layoutUpdatedAt: updated.layoutUpdatedAt
+        ? new Date(updated.layoutUpdatedAt).toISOString()
+        : null,
+    };
+  }
+
+  async resetEditorDraft(
+    id: string,
+    input: { baseRevision: number; baseEditorRevision: number },
+    actor: string,
+  ): Promise<AdminWorkflowDetail> {
+    this.assertManageEnabled();
+    const current = await this.requireWorkflow(id);
+    if (current.archivedAt) {
+      throw new ConflictException({
+        code: 'workflow_archived',
+        message: '已归档栏目无法重置草稿',
+      });
+    }
+
+    const curEditorRev = current.editorRevision ?? 0;
+    if (
+      current.editRevision !== input.baseRevision ||
+      curEditorRev !== input.baseEditorRevision
+    ) {
+      throw new ConflictException({
+        code: 'revision_conflict',
+        message: '草稿已被其他修改更新，请刷新后重试',
+        currentRevision: current.editRevision,
+        currentEditorRevision: curEditorRev,
+        currentLayoutRevision: current.layoutRevision ?? 0,
+      });
+    }
+
+    if (current.editorDraft == null && current.editorBaseDraftHash == null) {
+      return this.buildWorkflowDetail(current);
+    }
+
+    const allowedNodeIds = this.buildAllowedNodeIdSet(current.draftSpec);
+    const prunedLayout = pruneEditorLayout(
+      current.editorLayout,
+      allowedNodeIds,
+    );
+    const layoutChanged =
+      current.editorLayout != null &&
+      prunedLayout != null &&
+      sha256Canonical(prunedLayout) !== sha256Canonical(current.editorLayout);
+
+    const reset = await this.withStorage(() =>
+      this.workflows.resetEditorDraft({
+        workflowId: id,
+        baseRevision: input.baseRevision,
+        baseEditorRevision: input.baseEditorRevision,
+        ...(layoutChanged ? { editorLayout: prunedLayout } : {}),
+        updatedBy: actor,
+      }),
+    );
+    return this.buildWorkflowDetail(this.unwrapCas(reset));
+  }
+
   async compileNaturalLanguage(
     id: string,
-    input: { instruction: string; baseRevision: number; sampleJson?: unknown },
+    input: {
+      instruction: string;
+      baseRevision: number;
+      baseEditorRevision?: number;
+      sampleJson?: unknown;
+    },
   ) {
     this.assertManageEnabled();
     const wf = await this.requireWorkflow(id);
-    if (wf.editRevision !== input.baseRevision) {
+    const curEditorRev = wf.editorRevision ?? 0;
+    if (
+      wf.editRevision !== input.baseRevision ||
+      (input.baseEditorRevision !== undefined &&
+        curEditorRev !== input.baseEditorRevision)
+    ) {
       throw new ConflictException({
         code: 'revision_conflict',
         message: '草稿已被其他修改更新',
         currentRevision: wf.editRevision,
+        currentEditorRevision: curEditorRev,
+        currentLayoutRevision: wf.layoutRevision ?? 0,
       });
     }
 
@@ -508,6 +910,10 @@ export class AdminWorkflowsService {
 
     return {
       draftHash: wf.draftHash,
+      baseDraftHash: wf.editorDraft
+        ? sha256Canonical(wf.editorDraft)
+        : wf.draftHash,
+      editorRevision: curEditorRev,
       ...result,
     };
   }
@@ -525,12 +931,47 @@ export class AdminWorkflowsService {
     this.assertManageEnabled();
     await this.runner.ensureIndexesReady();
     const wf = await this.requireWorkflow(id);
-    if (!idempotencyKey.trim()) {
+    const trimmedKey = idempotencyKey.trim();
+    if (!trimmedKey) {
       throw new BadRequestException({
         code: 'invalid_request',
         message: '缺少 Idempotency-Key 请求头',
       });
     }
+
+    const requestHash = sha256Canonical({
+      draftHash: input.draftHash,
+      inputMode: input.inputMode,
+      snapshotId: input.snapshotId ?? null,
+    });
+
+    // 幂等优先：同一请求键与摘要返回原受理试跑，即使当前草稿随后已变更
+    const existing = await this.withStorage(() =>
+      this.previews.findByWorkflowAndRequestKey(wf._id, trimmedKey),
+    );
+    if (existing) {
+      if (existing.requestHash !== requestHash) {
+        throw new ConflictException({
+          code: 'workflow_idempotency_conflict',
+          message: '同一 Idempotency-Key 被复用于不同参数的试跑请求',
+        });
+      }
+      return {
+        previewId: existing._id,
+        state: existing.state,
+      };
+    }
+
+    if (wf.editorDraft != null) {
+      throw new ConflictException({
+        code: 'workflow_editor_draft_pending',
+        message: '存在待修复的画布编辑草稿，请先修复使画布校验通过后再试跑',
+        currentRevision: wf.editRevision,
+        currentEditorRevision: wf.editorRevision ?? 0,
+        currentLayoutRevision: wf.layoutRevision ?? 0,
+      });
+    }
+
     if (wf.draftHash !== input.draftHash) {
       throw new ConflictException({
         code: 'workflow_draft_hash_mismatch',
@@ -538,6 +979,34 @@ export class AdminWorkflowsService {
         currentRevision: wf.editRevision,
       });
     }
+
+    const compiledRes = compileWorkflowSpec(wf.draftSpec, {
+      deliveryMode:
+        wf.draftSpec.output.deliveryMode ??
+        wf.publication.deliveryMode ??
+        'api_only',
+    });
+    if (!compiledRes.ok) {
+      throw new UnprocessableEntityException({
+        code: 'workflow_spec_invalid',
+        message: '工作流定义未通过静态校验',
+        fieldErrors: compiledRes.issues.map((i): AdminFieldError => ({
+          field: i.path,
+          message: i.message,
+        })),
+      });
+    }
+    if (compiledRes.compiled.hashes.draftHash !== input.draftHash) {
+      throw new ConflictException({
+        code: 'workflow_draft_hash_mismatch',
+        message: '草稿摘要与当前有效定义不一致，请先保存最新草稿后再试跑',
+        currentRevision: wf.editRevision,
+      });
+    }
+
+    const now = new Date();
+    let windowStart: Date;
+    let asOf: Date;
 
     if (input.inputMode === 'replay') {
       if (!input.snapshotId) {
@@ -555,36 +1024,50 @@ export class AdminWorkflowsService {
           message: '证据快照不存在或不属于当前栏目',
         });
       }
-      if (rawSnap.expiresAt <= new Date()) {
+      if (rawSnap.expiresAt <= now) {
         throw new GoneException({
           code: 'workflow_snapshot_expired',
           message: '证据快照已过期，请改用实时试跑',
         });
       }
-      const draftHashes = computeWorkflowHashes(wf.draftSpec);
-      if (rawSnap.acquisitionHash !== draftHashes.acquisitionHash) {
+      if (
+        rawSnap.acquisitionHash !== compiledRes.compiled.hashes.acquisitionHash
+      ) {
         throw new UnprocessableEntityException({
           code: 'workflow_replay_incompatible',
           message: '采集来源或时间窗口已变化，无法回放该快照，请使用实时试跑',
         });
       }
+      windowStart = new Date(rawSnap.windowStart);
+      asOf = new Date(rawSnap.asOf);
+    } else {
+      const computed = computeWorkflowWindow(
+        compiledRes.compiled.spec.window,
+        now,
+        {
+          cronExpression: wf.cronExpression,
+          timezone: wf.timezone,
+        },
+      );
+      windowStart = computed.windowStart;
+      asOf = computed.asOf;
     }
 
-    const requestHash = sha256Canonical({
-      draftHash: input.draftHash,
-      inputMode: input.inputMode,
-      snapshotId: input.snapshotId ?? null,
-    });
     const enqueued = await this.withStorage(() =>
       this.previews.enqueueIdempotent({
         previewId: randomUUID(),
         workflowId: wf._id,
-        requestKey: idempotencyKey.trim(),
+        requestKey: trimmedKey,
         requestHash,
         draftHash: input.draftHash,
         inputMode: input.inputMode,
         sourceSnapshotId: input.snapshotId ?? null,
+        specSnapshotVersion: 1,
+        specSnapshot: compiledRes.compiled.spec,
+        windowStart,
+        asOf,
         createdBy: actor,
+        now,
       }),
     );
 
@@ -962,8 +1445,12 @@ export class AdminWorkflowsService {
         cronExpression: wf.cronExpression,
         timezone: wf.timezone,
       });
-      const windowStart = rawSnap?.windowStart ?? computed.windowStart;
-      const asOf = rawSnap?.asOf ?? preview.finishedAt ?? now;
+      const windowStart = preview.windowStart
+        ? new Date(preview.windowStart)
+        : (rawSnap?.windowStart ?? computed.windowStart);
+      const asOf = preview.asOf
+        ? new Date(preview.asOf)
+        : (rawSnap?.asOf ?? preview.finishedAt ?? now);
 
       let cycleId: string | null = null;
       let batchId: string | null = null;
@@ -1537,16 +2024,30 @@ export class AdminWorkflowsService {
     wf: Workflow,
     preview: WorkflowPreview,
   ): Promise<AdminWorkflowPreviewItem> {
+    let resolvedSpec: WorkflowSpecV1 | null = preview.specSnapshot ?? null;
+    if (!resolvedSpec) {
+      if (wf.draftHash === preview.draftHash) {
+        resolvedSpec = wf.draftSpec;
+      } else {
+        const matchedVersion = await this.withStorage(() =>
+          this.versions.findByWorkflowAndDraftHash(wf._id, preview.draftHash),
+        );
+        resolvedSpec = matchedVersion?.spec ?? null;
+      }
+    }
+
     let readerPreview: WorkflowReaderViewModel | null = null;
-    if (
-      preview.state === 'success' &&
-      preview.payload !== null &&
-      wf.draftSpec.output.readerView
-    ) {
-      readerPreview = renderReaderView(
-        wf.draftSpec.output.readerView,
-        preview.payload,
-      );
+    let readerPreviewUnavailableReason: string | null = null;
+    if (preview.state === 'success' && preview.payload !== null) {
+      if (!resolvedSpec) {
+        readerPreviewUnavailableReason =
+          '历史试跑缺少定义快照且草稿已变更，仅展示原始返回数据';
+      } else if (resolvedSpec.output.readerView) {
+        readerPreview = renderReaderView(
+          resolvedSpec.output.readerView,
+          preview.payload,
+        );
+      }
     }
     const effectiveSnapshotId = preview.snapshotId ?? preview.sourceSnapshotId;
     const snapCtx = await this.loadSnapshotContext(wf._id, effectiveSnapshotId);
@@ -1557,6 +2058,10 @@ export class AdminWorkflowsService {
       draftHash: preview.draftHash,
       inputMode: preview.inputMode,
       sourceSnapshotId: preview.sourceSnapshotId,
+      windowStart: preview.windowStart
+        ? new Date(preview.windowStart).toISOString()
+        : null,
+      asOf: preview.asOf ? new Date(preview.asOf).toISOString() : null,
       state: preview.state,
       payload: preview.payload,
       provenance: preview.provenance,
@@ -1570,9 +2075,11 @@ export class AdminWorkflowsService {
       snapshotId: preview.snapshotId,
       snapshotExpiresAt: snapCtx.snapshotExpiresAt,
       readerPreview,
+      readerPreviewUnavailableReason,
       evidenceMap: snapCtx.evidenceMap,
       diagnostics: snapCtx.diagnostics,
       usage: preview.usage,
+      usedModel: preview.usedModel ?? null,
       errorCode: preview.errorCode,
       errorMessage: preview.errorMessage,
       createdAt: preview.createdAt.toISOString(),
@@ -1616,10 +2123,42 @@ export class AdminWorkflowsService {
 
     const major = wf.publication.activeMajor;
     const isVisible = wf.publication.visible && major !== null;
+    const editorDraft = wf.editorDraft ?? null;
+    const editorRevision = wf.editorRevision ?? 0;
+    const editorBaseDraftHash = wf.editorBaseDraftHash ?? null;
+    const editorLayout = wf.editorLayout ?? null;
+    const layoutRevision = wf.layoutRevision ?? 0;
+    const layoutUpdatedAt = wf.layoutUpdatedAt
+      ? new Date(wf.layoutUpdatedAt).toISOString()
+      : null;
+    const editorStatus: WorkflowEditorStatus =
+      editorDraft === null
+        ? 'ready'
+        : editorBaseDraftHash && editorBaseDraftHash !== wf.draftHash
+          ? 'conflict'
+          : 'pending';
+    const activeEditingSpec = editorDraft ?? wf.draftSpec;
+    const compileCheck = compileWorkflowSpec(activeEditingSpec, {
+      deliveryMode:
+        activeEditingSpec.output.deliveryMode ??
+        wf.publication.deliveryMode ??
+        'api_only',
+    });
+    const validationIssues: WorkflowValidationIssue[] = compileCheck.ok
+      ? []
+      : compileCheck.issues;
 
     return {
       ...summary,
       draftSpec: wf.draftSpec,
+      editorDraft,
+      editorRevision,
+      editorBaseDraftHash,
+      editorLayout,
+      layoutRevision,
+      layoutUpdatedAt,
+      editorStatus,
+      validationIssues,
       dailyUsage,
       versions: versionList.map(toVersionDto),
       hasRunningTask: runningRuns.total > 0,
@@ -1636,6 +2175,42 @@ export class AdminWorkflowsService {
     };
   }
 
+  private throwStructureError(
+    res:
+      | {
+          ok: false;
+          reason: 'payload_too_large';
+          message: string;
+        }
+      | {
+          ok: false;
+          reason: 'invalid_structure';
+          message: string;
+          fieldErrors: AdminFieldError[];
+        },
+  ): never {
+    if (res.reason === 'payload_too_large') {
+      throw new PayloadTooLargeException({
+        code: 'workflow_payload_too_large',
+        message: res.message,
+      });
+    }
+    throw new BadRequestException({
+      code: 'invalid_request',
+      message: res.message,
+      fieldErrors: res.fieldErrors,
+    });
+  }
+
+  private buildAllowedNodeIdSet(draft: {
+    nodes: Array<{ id: string }>;
+  }): Set<string> {
+    return new Set([
+      ...draft.nodes.map((node) => node.id),
+      WORKFLOW_OUTPUT_NODE_ID,
+    ]);
+  }
+
   private async requireWorkflow(id: string): Promise<Workflow> {
     const wf = await this.withStorage(() => this.workflows.findById(id));
     if (!wf) {
@@ -1647,17 +2222,34 @@ export class AdminWorkflowsService {
   private unwrapCas(res: {
     ok: boolean;
     workflow?: Workflow;
-    reason?: 'not_found' | 'revision_conflict';
+    reason?: 'not_found' | 'revision_conflict' | 'editor_draft_pending';
     currentRevision?: number;
+    currentEditorRevision?: number;
+    currentLayoutRevision?: number;
   }): Workflow {
     if (res.ok && res.workflow) return res.workflow;
     if (res.reason === 'not_found') {
       throw new NotFoundException({ code: 'not_found', message: '栏目不存在' });
     }
+    if (res.reason === 'editor_draft_pending') {
+      throw new ConflictException({
+        code: 'workflow_editor_draft_pending',
+        message: '存在待修复的画布编辑草稿，请先修复或重置后再操作',
+        currentRevision: res.currentRevision,
+        currentEditorRevision: res.currentEditorRevision,
+        currentLayoutRevision: res.currentLayoutRevision,
+      });
+    }
     throw new ConflictException({
       code: 'revision_conflict',
       message: '配置已被其他修改更新，请刷新后重试',
       currentRevision: res.currentRevision,
+      ...(res.currentEditorRevision !== undefined
+        ? { currentEditorRevision: res.currentEditorRevision }
+        : {}),
+      ...(res.currentLayoutRevision !== undefined
+        ? { currentLayoutRevision: res.currentLayoutRevision }
+        : {}),
     });
   }
 
@@ -1665,10 +2257,21 @@ export class AdminWorkflowsService {
     code: string;
     message: string;
     currentRevision?: number;
+    currentEditorRevision?: number;
+    currentLayoutRevision?: number;
     issues?: Array<{ path: string; message: string }>;
   }): never {
     if (res.code === 'not_found') {
       throw new NotFoundException({ code: 'not_found', message: res.message });
+    }
+    if (res.code === 'editor_draft_pending') {
+      throw new ConflictException({
+        code: 'workflow_editor_draft_pending',
+        message: res.message,
+        currentRevision: res.currentRevision,
+        currentEditorRevision: res.currentEditorRevision,
+        currentLayoutRevision: res.currentLayoutRevision,
+      });
     }
     if (
       res.code === 'revision_conflict' ||
@@ -1681,6 +2284,12 @@ export class AdminWorkflowsService {
             : 'workflow_draft_hash_mismatch',
         message: res.message,
         currentRevision: res.currentRevision,
+        ...(res.currentEditorRevision !== undefined
+          ? { currentEditorRevision: res.currentEditorRevision }
+          : {}),
+        ...(res.currentLayoutRevision !== undefined
+          ? { currentLayoutRevision: res.currentLayoutRevision }
+          : {}),
       });
     }
     throw new UnprocessableEntityException({

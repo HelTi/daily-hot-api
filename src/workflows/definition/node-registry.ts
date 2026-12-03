@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type {
   WorkflowLimitsSpec,
   WorkflowNodeCapabilityInfo,
+  WorkflowNodeCategory,
   WorkflowNodeKind,
   WorkflowParamDescriptor,
   WorkflowPortType,
@@ -31,6 +32,7 @@ export interface WorkflowRunContext<TParams = unknown> {
 export interface WorkflowNodeDefinition<TParams = unknown> {
   kind: WorkflowNodeKind;
   version: number;
+  category: WorkflowNodeCategory;
   label: string;
   description: string;
   /** 该节点接受的上游输入端口类型。源节点为空数组。 */
@@ -38,6 +40,8 @@ export interface WorkflowNodeDefinition<TParams = unknown> {
   minInputs: number;
   maxInputs: number;
   outputPort: WorkflowPortType;
+  defaultParams: Record<string, unknown>;
+  maxCount?: number;
   paramsSchema: z.ZodType<TParams>;
   uiSchema: WorkflowParamDescriptor[];
   execute?: (
@@ -183,12 +187,18 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
   {
     kind: 'web.search',
     version: 1,
+    category: 'source',
     label: '网页搜索',
     description: '按关键词主动搜索公开网页线索，支持备选供应商与定向补搜。',
     acceptedInputPorts: [],
     minInputs: 0,
     maxInputs: 0,
     outputPort: 'evidence',
+    defaultParams: {
+      queries: [],
+      providers: ['tavily', 'deepseek'],
+      maxResultsPerQuery: 5,
+    },
     paramsSchema: webSearchParamsSchema,
     uiSchema: [
       {
@@ -220,12 +230,18 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
   {
     kind: 'official.read',
     version: 1,
+    category: 'process',
     label: '官方原文核验',
     description: '在已授权的官网域名范围内抓取原文、提取规范链接与发布时间。',
     acceptedInputPorts: ['evidence'],
     minInputs: 1,
     maxInputs: 4,
     outputPort: 'evidence',
+    defaultParams: {
+      sourcePolicy: '',
+      requirePublishedAt: true,
+      maxCandidates: 8,
+    },
     paramsSchema: officialReadParamsSchema,
     uiSchema: [
       {
@@ -254,12 +270,18 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
   {
     kind: 'hot.list',
     version: 1,
+    category: 'source',
     label: '热榜采集',
     description: '刷新并读取已登记的热榜平台当前榜单条目。',
     acceptedInputPorts: [],
     minInputs: 0,
     maxInputs: 0,
     outputPort: 'evidence',
+    defaultParams: {
+      sources: [],
+      topPerSource: 10,
+      sampling: 'window',
+    },
     paramsSchema: hotListParamsSchema,
     uiSchema: [
       {
@@ -290,12 +312,18 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
   {
     kind: 'history.read',
     version: 1,
+    category: 'source',
     label: '历史热点读取',
     description: '按时间窗口读取历史库中已保存的热榜条目。',
     acceptedInputPorts: [],
     minInputs: 0,
     maxInputs: 0,
     outputPort: 'evidence',
+    defaultParams: {
+      sources: [],
+      topPerSource: 10,
+      timeField: 'createdAt',
+    },
     paramsSchema: historyReadParamsSchema,
     uiSchema: [
       {
@@ -326,12 +354,18 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
   {
     kind: 'evidence.select',
     version: 1,
+    category: 'process',
     label: '证据去重与筛选',
     description: '合并上游证据，按规范链接去重、窗口过滤并控制送入下游的数量。',
     acceptedInputPorts: ['evidence'],
     minInputs: 1,
     maxInputs: 8,
     outputPort: 'evidence',
+    defaultParams: {
+      dedupeBy: 'canonicalUrl',
+      maxItems: 20,
+      requirePublishedAt: false,
+    },
     paramsSchema: evidenceSelectParamsSchema,
     uiSchema: [
       {
@@ -363,12 +397,18 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
   {
     kind: 'ai.extract',
     version: 1,
+    category: 'ai',
     label: 'AI 结构化提取',
     description: '基于证据集提取声明字段与原文引用编号，不直接生成最终链接。',
     acceptedInputPorts: ['evidence'],
     minInputs: 1,
     maxInputs: 1,
     outputPort: 'rows',
+    maxCount: 1,
+    defaultParams: {
+      fields: { title: 'string', summary: 'string' },
+      instruction: '',
+    },
     paramsSchema: aiExtractParamsSchema,
     uiSchema: [
       {
@@ -394,12 +434,18 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
   {
     kind: 'rows.select',
     version: 1,
+    category: 'process',
     label: '结果排序与截断',
     description: '按声明字段或证据元数据排序、归并去重并截断输出条数。',
     acceptedInputPorts: ['rows', 'evidence'],
     minInputs: 1,
     maxInputs: 1,
     outputPort: 'rows',
+    defaultParams: {
+      orderBy: 'evidence.observedAt',
+      descending: true,
+      take: 10,
+    },
     paramsSchema: rowsSelectParamsSchema,
     uiSchema: [
       {
@@ -435,6 +481,16 @@ const NODE_MAP = new Map<WorkflowNodeKind, WorkflowNodeDefinition>(
   WORKFLOW_NODE_DEFINITIONS.map((def) => [def.kind, def]),
 );
 
+const ALLOWED_PARAM_KEYS_MAP = new Map<WorkflowNodeKind, ReadonlySet<string>>(
+  WORKFLOW_NODE_DEFINITIONS.map((def) => {
+    const shape =
+      def.paramsSchema instanceof z.ZodObject
+        ? (def.paramsSchema.shape as Record<string, unknown>)
+        : {};
+    return [def.kind, new Set(Object.keys(shape))];
+  }),
+);
+
 export function isKnownNodeKind(kind: string): kind is WorkflowNodeKind {
   return NODE_MAP.has(kind as WorkflowNodeKind);
 }
@@ -449,10 +505,23 @@ export function getNodeDefinition(
   return def;
 }
 
+export function getAllowedNodeParamKeys(
+  kind: WorkflowNodeKind,
+): ReadonlySet<string> {
+  return ALLOWED_PARAM_KEYS_MAP.get(kind) ?? new Set<string>();
+}
+
+function cloneDefaultParams(
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(params)) as Record<string, unknown>;
+}
+
 export function listNodeCapabilities(): WorkflowNodeCapabilityInfo[] {
   return WORKFLOW_NODE_DEFINITIONS.map((def) => ({
     kind: def.kind,
     version: def.version,
+    category: def.category,
     label: def.label,
     description: def.description,
     inputPorts:
@@ -461,6 +530,8 @@ export function listNodeCapabilities(): WorkflowNodeCapabilityInfo[] {
     minInputs: def.minInputs,
     maxInputs: def.maxInputs,
     outputPort: def.outputPort,
+    defaultParams: cloneDefaultParams(def.defaultParams),
+    ...(def.maxCount !== undefined ? { maxCount: def.maxCount } : {}),
     uiSchema: def.uiSchema.map((item) => ({ ...item })),
   }));
 }

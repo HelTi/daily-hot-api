@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import type { WorkflowSpecV1 } from '../../workflows/workflow.types';
 import { isMongoDuplicate } from '../mongo-error';
 import {
   WorkflowPreview,
@@ -18,6 +19,10 @@ export interface EnqueueWorkflowPreviewInput {
   draftHash: string;
   inputMode: WorkflowPreviewInputMode;
   sourceSnapshotId?: string | null;
+  specSnapshotVersion?: number | null;
+  specSnapshot?: WorkflowSpecV1 | null;
+  windowStart?: Date | null;
+  asOf?: Date | null;
   createdBy: string;
   now?: Date;
 }
@@ -34,6 +39,7 @@ export interface CompleteWorkflowPreviewInput {
   diff?: unknown;
   snapshotId?: string | null;
   usage?: WorkflowRunUsage | null;
+  usedModel?: string | null;
   errorCode?: string | null;
   errorMessage?: string | null;
   now?: Date;
@@ -65,6 +71,11 @@ export class WorkflowPreviewRepository {
         draftHash: input.draftHash,
         inputMode: input.inputMode,
         sourceSnapshotId: input.sourceSnapshotId ?? null,
+        specSnapshotVersion: input.specSnapshotVersion ?? null,
+        specSnapshot: input.specSnapshot ?? null,
+        windowStart: input.windowStart ?? null,
+        asOf: input.asOf ?? null,
+        usedModel: null,
         state: 'queued',
         payload: null,
         provenance: null,
@@ -104,6 +115,16 @@ export class WorkflowPreviewRepository {
       }
       return { ok: true, created: false, preview: existing };
     }
+  }
+
+  findByWorkflowAndRequestKey(
+    workflowId: string,
+    requestKey: string,
+  ): Promise<WorkflowPreview | null> {
+    return this.model
+      .findOne({ workflowId, requestKey })
+      .lean<WorkflowPreview>()
+      .exec();
   }
 
   findByWorkflowAndId(
@@ -161,6 +182,7 @@ export class WorkflowPreviewRepository {
             diff: input.diff ?? null,
             snapshotId: input.snapshotId ?? null,
             usage: input.usage ?? null,
+            usedModel: input.usedModel ?? null,
             errorCode: input.errorCode ?? null,
             errorMessage: input.errorMessage ?? null,
             finishedAt: now,

@@ -12,8 +12,11 @@ import { WorkflowVersionRepository } from '../../database/repositories/workflow-
 import { WorkflowRepository } from '../../database/repositories/workflow.repository';
 import type { WorkflowPreview } from '../../database/schemas/workflow-preview.schema';
 import type { WorkflowResult } from '../../database/schemas/workflow-result.schema';
+import type { Workflow } from '../../database/schemas/workflow.schema';
 import { WorkflowPersistenceService } from '../persistence/workflow-persistence.service';
+import type { WorkflowSpecV1 } from '../workflow.types';
 import { WorkflowsConfigService } from '../workflows.config';
+import { computeWorkflowWindow } from './window';
 import { WorkflowExecutorService } from './workflow-executor.service';
 
 export const WORKFLOW_LEASE_MS = 60_000;
@@ -388,6 +391,23 @@ export class WorkflowRunnerService
     }
   }
 
+  private async resolvePreviewSpec(
+    workflow: Workflow,
+    preview: WorkflowPreview,
+  ): Promise<WorkflowSpecV1 | null> {
+    if (preview.specSnapshot) {
+      return preview.specSnapshot;
+    }
+    if (workflow.draftHash === preview.draftHash) {
+      return workflow.draftSpec;
+    }
+    const matchedVersion = await this.versions.findByWorkflowAndDraftHash(
+      workflow._id,
+      preview.draftHash,
+    );
+    return matchedVersion?.spec ?? null;
+  }
+
   private async executeClaimedPreview(
     preview: WorkflowPreview,
     nowFn: () => Date = () => new Date(),
@@ -403,6 +423,17 @@ export class WorkflowRunnerService
       });
     }
 
+    const spec = await this.resolvePreviewSpec(workflow, preview);
+    if (!spec) {
+      return this.previews.completePreview({
+        previewId: preview._id,
+        state: 'failed',
+        errorCode: 'workflow_preview_definition_unavailable',
+        errorMessage: '历史试跑缺少定义快照且原草稿已变更，请重新发起试跑',
+        now: nowFn(),
+      });
+    }
+
     const now = nowFn();
     try {
       if (preview.inputMode === 'replay' && preview.sourceSnapshotId) {
@@ -414,7 +445,7 @@ export class WorkflowRunnerService
           workflowId: workflow._id,
           runId: preview._id,
           attemptSeq: 1,
-          draftSpec: workflow.draftSpec,
+          draftSpec: spec,
           snapshotId: preview.sourceSnapshotId,
           previousPayload:
             previousPreview && previousPreview.payload !== null
@@ -443,25 +474,29 @@ export class WorkflowRunnerService
           diff: replayRes.diff,
           snapshotId: replayRes.execution.snapshotId,
           usage: replayRes.execution.usage,
+          usedModel: replayRes.execution.model ?? null,
           errorCode: replayRes.execution.errorCode,
           errorMessage: replayRes.execution.errorMessage,
           now: nowFn(),
         });
       }
 
-      const lookbackHours =
-        workflow.draftSpec.window.mode === 'previous_slot'
-          ? workflow.draftSpec.window.initialHours
-          : workflow.draftSpec.window.hours;
-      const windowStart = new Date(now.getTime() - lookbackHours * 3_600_000);
+      const computed = computeWorkflowWindow(spec.window, now, {
+        cronExpression: workflow.cronExpression,
+        timezone: workflow.timezone,
+      });
+      const windowStart = preview.windowStart
+        ? new Date(preview.windowStart)
+        : computed.windowStart;
+      const asOf = preview.asOf ? new Date(preview.asOf) : computed.asOf;
 
       const execRes = await this.executor.execute({
         workflowId: workflow._id,
         runId: preview._id,
         attemptSeq: 1,
-        spec: workflow.draftSpec,
+        spec,
         windowStart,
-        asOf: now,
+        asOf,
         dailyLimits: workflow.dailyLimits,
         saveEvidenceSnapshot: true,
         signal: this.shutdownController.signal,
@@ -475,6 +510,7 @@ export class WorkflowRunnerService
         provenance: execRes.provenance,
         snapshotId: execRes.snapshotId,
         usage: execRes.usage,
+        usedModel: execRes.model ?? null,
         errorCode: execRes.errorCode,
         errorMessage: execRes.errorMessage,
         now: nowFn(),

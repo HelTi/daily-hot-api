@@ -70,6 +70,17 @@ export class WorkflowVersionRepository {
       .exec();
   }
 
+  findByWorkflowAndDraftHash(
+    workflowId: string,
+    draftHash: string,
+  ): Promise<WorkflowVersion | null> {
+    return this.model
+      .findOne({ workflowId, draftHash })
+      .sort({ releaseNo: -1 })
+      .lean<WorkflowVersion>()
+      .exec();
+  }
+
   async findLatestReleaseNo(workflowId: string): Promise<number> {
     const latest = await this.model
       .findOne({ workflowId })

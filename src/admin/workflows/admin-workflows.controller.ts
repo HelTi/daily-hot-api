@@ -162,6 +162,72 @@ export class AdminWorkflowsController {
     return this.service.saveDraft(id, body, 'admin');
   }
 
+  @Patch(':id/editor-draft')
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  saveEditorDraft(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      baseRevision: number;
+      baseEditorRevision: number;
+      draft: unknown;
+      layout?: { baseLayoutRevision: number; value: unknown };
+    },
+  ) {
+    return this.service.saveEditorDraft(id, body, 'admin');
+  }
+
+  @Patch(':id/editor-layout')
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  saveEditorLayout(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      baseEditorRevision: number;
+      baseLayoutRevision: number;
+      layout: unknown;
+    },
+  ) {
+    return this.service.saveEditorLayout(id, body);
+  }
+
+  @Post(':id/editor-draft/reset')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  resetEditorDraft(
+    @Param('id') id: string,
+    @Body() body: { baseRevision: number; baseEditorRevision: number },
+  ) {
+    return this.service.resetEditorDraft(id, body, 'admin');
+  }
+
+  @Post(':id/validate')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  validateDraft(@Param('id') id: string, @Body() body: { draft: unknown }) {
+    return this.service.validateDraft(id, body);
+  }
+
   @Post(':id/compile')
   @HttpCode(HttpStatus.OK)
   @UseGuards(
@@ -173,7 +239,12 @@ export class AdminWorkflowsController {
   compile(
     @Param('id') id: string,
     @Body()
-    body: { instruction: string; baseRevision: number; sampleJson?: unknown },
+    body: {
+      instruction: string;
+      baseRevision: number;
+      baseEditorRevision?: number;
+      sampleJson?: unknown;
+    },
   ) {
     return this.service.compileNaturalLanguage(id, body);
   }

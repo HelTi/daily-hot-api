@@ -38,11 +38,14 @@ export type SaveReleaseResult =
         | 'not_found'
         | 'archived'
         | 'revision_conflict'
+        | 'editor_draft_pending'
         | 'draft_hash_mismatch'
         | 'spec_invalid'
         | 'major_contract_mismatch';
       message: string;
       currentRevision?: number;
+      currentEditorRevision?: number;
+      currentLayoutRevision?: number;
       issues?: WorkflowValidationIssue[];
     };
 
@@ -206,6 +209,18 @@ export class WorkflowPersistenceService {
         code: 'revision_conflict',
         message: '草稿已被其他修改更新，请刷新后重试',
         currentRevision: workflow.editRevision,
+        currentEditorRevision: workflow.editorRevision ?? 0,
+        currentLayoutRevision: workflow.layoutRevision ?? 0,
+      };
+    }
+    if (workflow.editorDraft != null) {
+      return {
+        ok: false,
+        code: 'editor_draft_pending',
+        message: '存在待修复的画布编辑草稿，请先修复或重置后再保存执行版本',
+        currentRevision: workflow.editRevision,
+        currentEditorRevision: workflow.editorRevision ?? 0,
+        currentLayoutRevision: workflow.layoutRevision ?? 0,
       };
     }
     if (workflow.draftHash !== input.draftHash) {
@@ -311,12 +326,24 @@ export class WorkflowPersistenceService {
     });
 
     if (!committed.ok) {
+      if (committed.reason === 'editor_draft_pending') {
+        return {
+          ok: false,
+          code: 'editor_draft_pending',
+          message: '存在待修复的画布编辑草稿，请先修复或重置后再保存执行版本',
+          currentRevision: committed.currentRevision,
+          currentEditorRevision: committed.currentEditorRevision,
+          currentLayoutRevision: committed.currentLayoutRevision,
+        };
+      }
       return {
         ok: false,
         code:
           committed.reason === 'not_found' ? 'not_found' : 'revision_conflict',
         message: '提交版本链头时发生并发冲突，请刷新后重试',
         currentRevision: committed.currentRevision,
+        currentEditorRevision: committed.currentEditorRevision,
+        currentLayoutRevision: committed.currentLayoutRevision,
       };
     }
 
@@ -348,6 +375,18 @@ export class WorkflowPersistenceService {
         code: 'revision_conflict',
         message: '栏目配置已被其他修改更新',
         currentRevision: workflow.editRevision,
+        currentEditorRevision: workflow.editorRevision ?? 0,
+        currentLayoutRevision: workflow.layoutRevision ?? 0,
+      };
+    }
+    if (workflow.editorDraft != null) {
+      return {
+        ok: false,
+        code: 'editor_draft_pending',
+        message: '存在待修复的画布编辑草稿，请先修复或重置后再回滚版本',
+        currentRevision: workflow.editRevision,
+        currentEditorRevision: workflow.editorRevision ?? 0,
+        currentLayoutRevision: workflow.layoutRevision ?? 0,
       };
     }
 
@@ -418,12 +457,24 @@ export class WorkflowPersistenceService {
     });
 
     if (!committed.ok) {
+      if (committed.reason === 'editor_draft_pending') {
+        return {
+          ok: false,
+          code: 'editor_draft_pending',
+          message: '存在待修复的画布编辑草稿，请先修复或重置后再回滚版本',
+          currentRevision: committed.currentRevision,
+          currentEditorRevision: committed.currentEditorRevision,
+          currentLayoutRevision: committed.currentLayoutRevision,
+        };
+      }
       return {
         ok: false,
         code:
           committed.reason === 'not_found' ? 'not_found' : 'revision_conflict',
         message: '提交回滚版本时发生并发冲突，请刷新后重试',
         currentRevision: committed.currentRevision,
+        currentEditorRevision: committed.currentEditorRevision,
+        currentLayoutRevision: committed.currentLayoutRevision,
       };
     }
 

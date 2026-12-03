@@ -469,6 +469,69 @@ describe('Workflow Stage 1: executable output contracts', () => {
         res.issues.some((i) => i.code === 'empty_output_schema_mismatch'),
       ).toBe(true);
     });
+
+    it('rejects multiple ai.extract nodes and attaches nodeId / edgeId for canvas localization', () => {
+      // 1. 多 ai.extract 显式报错（即使未连通到最终输出也能定位）
+      const multiAiSpec = clone(OFFICIAL_ANNOUNCEMENTS_SPEC);
+      multiAiSpec.nodes.push({
+        id: 'extraExtract',
+        kind: 'ai.extract',
+        inputs: ['selected'],
+        params: {
+          fields: { title: 'string' },
+          instruction: 'extra extract',
+        },
+      });
+      const multiRes = compileWorkflowSpec(multiAiSpec);
+      expect(multiRes.ok).toBe(false);
+      if (!multiRes.ok) {
+        const multiIssue = multiRes.issues.find(
+          (i) => i.code === 'dag_multiple_ai_extract',
+        );
+        expect(multiIssue).toBeDefined();
+        expect(multiIssue?.nodeId).toBe('extraExtract');
+        expect(multiIssue?.path).toBe('/nodes/5/kind');
+      }
+
+      // 2. 端口不匹配同时携带 nodeId 与 edgeId
+      const badPortSpec = clone(OFFICIAL_ANNOUNCEMENTS_SPEC);
+      badPortSpec.nodes[1].inputs = ['final'];
+      const portRes = compileWorkflowSpec(badPortSpec);
+      expect(portRes.ok).toBe(false);
+      if (!portRes.ok) {
+        const portIssue = portRes.issues.find(
+          (i) => i.code === 'dag_port_mismatch',
+        );
+        expect(portIssue?.nodeId).toBe('official');
+        expect(portIssue?.edgeId).toBe('final->official');
+      }
+
+      // 3. 不可达节点携带 nodeId，输出契约/阅读映射错误携带 __output__
+      const outputAndOrphanSpec = clone(OFFICIAL_ANNOUNCEMENTS_SPEC);
+      outputAndOrphanSpec.nodes.push({
+        id: 'orphanHot',
+        kind: 'hot.list',
+        inputs: [],
+        params: { sources: ['cls'] },
+      });
+      outputAndOrphanSpec.output.readerView = {
+        layout: 'list',
+        items: '/updates',
+        title: 'nonExistent',
+        sourceUrl: 'sourceUrl',
+      };
+      const outRes = compileWorkflowSpec(outputAndOrphanSpec);
+      expect(outRes.ok).toBe(false);
+      if (!outRes.ok) {
+        expect(
+          outRes.issues.find((i) => i.code === 'dag_unreachable_node')?.nodeId,
+        ).toBe('orphanHot');
+        expect(
+          outRes.issues.find((i) => i.path === '/output/readerView/title')
+            ?.nodeId,
+        ).toBe('__output__');
+      }
+    });
   });
 
   describe('readerView validation & XSS safety', () => {

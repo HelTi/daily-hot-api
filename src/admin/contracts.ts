@@ -17,16 +17,26 @@ export type {
   XPostsPage,
 } from '../x-posts/x-posts.types';
 import type {
+  WorkflowCompiledHashes,
   WorkflowDeliveryMode,
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
+  WorkflowEditorStatus,
   WorkflowNodeCapabilityInfo,
   WorkflowReaderViewModel,
   WorkflowSpecV1,
   WorkflowTemplateDefinition,
+  WorkflowValidationIssue,
 } from '../workflows/workflow.types';
 export type {
   WorkflowCompiledHashes,
   WorkflowCoverageSpec,
   WorkflowDeliveryMode,
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
+  WorkflowEditorNodeLayout,
+  WorkflowEditorNodeSpec,
+  WorkflowEditorStatus,
   WorkflowEmptyPolicy,
   WorkflowEvidenceItem,
   WorkflowExtractFieldType,
@@ -41,6 +51,7 @@ export type {
   WorkflowLimitsSpec,
   WorkflowListReaderView,
   WorkflowNodeCapabilityInfo,
+  WorkflowNodeCategory,
   WorkflowNodeKind,
   WorkflowNodeSpec,
   WorkflowOutputSpec,
@@ -212,6 +223,8 @@ export interface AdminErrorBody {
   fieldErrors?: AdminFieldError[];
   /** `409` 时给出主库当前版本，客户端据此重新拉取。 */
   currentRevision?: number;
+  currentEditorRevision?: number;
+  currentLayoutRevision?: number;
   /** `429` 时给出可重试的秒数，同时写入 `Retry-After` 响应头。 */
   retryAfterSeconds?: number;
 }
@@ -589,6 +602,14 @@ export interface AdminWorkflowHotSourceOption {
 
 export interface AdminWorkflowDetail extends AdminWorkflowSummary {
   draftSpec: WorkflowSpecV1;
+  editorDraft: WorkflowEditorDraft | null;
+  editorRevision: number;
+  editorBaseDraftHash: string | null;
+  editorLayout: WorkflowEditorLayout | null;
+  layoutRevision: number;
+  layoutUpdatedAt: string | null;
+  editorStatus: WorkflowEditorStatus;
+  validationIssues: WorkflowValidationIssue[];
   dailyUsage: AdminWorkflowDailyUsage;
   versions: AdminWorkflowVersionItem[];
   hasRunningTask: boolean;
@@ -599,6 +620,25 @@ export interface AdminWorkflowDetail extends AdminWorkflowSummary {
     latestUrl: string | null;
     statusUrl: string | null;
   };
+}
+
+export interface AdminWorkflowValidateResponse {
+  valid: boolean;
+  issues: WorkflowValidationIssue[];
+}
+
+export interface AdminWorkflowSaveEditorDraftResponse {
+  valid: boolean;
+  issues: WorkflowValidationIssue[];
+  normalizedSpec?: WorkflowSpecV1;
+  hashes?: WorkflowCompiledHashes;
+  workflow: AdminWorkflowDetail;
+}
+
+export interface AdminWorkflowSaveEditorLayoutResponse {
+  editorLayout: WorkflowEditorLayout;
+  layoutRevision: number;
+  layoutUpdatedAt: string | null;
 }
 
 export interface AdminWorkflowRunItem {
@@ -655,6 +695,8 @@ export interface AdminWorkflowPreviewItem {
   draftHash: string;
   inputMode: 'live' | 'replay';
   sourceSnapshotId: string | null;
+  windowStart?: string | null;
+  asOf?: string | null;
   state: 'queued' | 'running' | 'success' | 'failed';
   payload: unknown;
   provenance: Record<string, string[]> | null;
@@ -662,9 +704,11 @@ export interface AdminWorkflowPreviewItem {
   snapshotId: string | null;
   snapshotExpiresAt: string | null;
   readerPreview: WorkflowReaderViewModel | null;
+  readerPreviewUnavailableReason?: string | null;
   evidenceMap: Record<string, AdminWorkflowEvidenceBrief> | null;
   diagnostics: AdminWorkflowDiagnosticItem[];
   usage: AdminWorkflowRunItem['usage'];
+  usedModel?: string | null;
   errorCode: string | null;
   errorMessage: string | null;
   createdAt: string;
@@ -681,6 +725,19 @@ export interface AdminWorkflowCapabilitiesResponse {
     openaiConfigured: boolean;
     tavilyConfigured: boolean;
     deepseekSearchConfigured: boolean;
+  };
+  editorFeatures: {
+    canvas: boolean;
+  };
+  graphLimits: {
+    maxNodes: number;
+    maxFields: number;
+    maxDepth: number;
+    maxAiExtractNodes: number;
+    maxDraftBytes: number;
+    maxLayoutBytes: number;
+    maxSchemaBytes: number;
+    outputNodeId: string;
   };
 }
 

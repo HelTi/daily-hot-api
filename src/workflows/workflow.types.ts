@@ -7,6 +7,10 @@
 
 export type WorkflowPortType = 'evidence' | 'rows';
 
+export type WorkflowNodeCategory = 'source' | 'process' | 'ai';
+
+export type WorkflowEditorStatus = 'ready' | 'pending' | 'conflict';
+
 export type WorkflowNodeKind =
   | 'web.search'
   | 'official.read'
@@ -167,6 +171,35 @@ export interface WorkflowSpecV1 {
   output: WorkflowOutputSpec;
 }
 
+export interface WorkflowEditorNodeSpec {
+  id: string;
+  kind: WorkflowNodeKind | (string & {});
+  version?: number;
+  inputs: string[];
+  params: Record<string, unknown>;
+}
+
+export interface WorkflowEditorDraft {
+  formatVersion: 1;
+  window: WorkflowWindowSpec;
+  coverage: WorkflowCoverageSpec;
+  limits: WorkflowLimitsSpec;
+  nodes: WorkflowEditorNodeSpec[];
+  output: Omit<WorkflowOutputSpec, 'rows'> & { rows: string | null };
+}
+
+export interface WorkflowEditorNodeLayout {
+  x: number;
+  y: number;
+  displayName?: string;
+}
+
+export interface WorkflowEditorLayout {
+  formatVersion: 1;
+  nodes: Record<string, WorkflowEditorNodeLayout>;
+  viewport?: { x: number; y: number; zoom: number };
+}
+
 export interface WorkflowEvidenceItem {
   ref: string;
   source: string;
@@ -204,6 +237,10 @@ export interface WorkflowValidationIssue {
   path: string;
   code: string;
   message: string;
+  /** 关联的画布节点 ID（输出相关错误指向 `__output__`）。 */
+  nodeId?: string;
+  /** 关联的画布连线 ID（格式 `${sourceId}->${targetId}`）。 */
+  edgeId?: string;
 }
 
 export interface WorkflowCompiledHashes {
@@ -242,6 +279,7 @@ export interface WorkflowParamDescriptor {
 export interface WorkflowNodeCapabilityInfo {
   kind: WorkflowNodeKind;
   version: number;
+  category: WorkflowNodeCategory;
   label: string;
   description: string;
   inputPorts: WorkflowPortType[];
@@ -249,6 +287,8 @@ export interface WorkflowNodeCapabilityInfo {
   minInputs: number;
   maxInputs: number;
   outputPort: WorkflowPortType;
+  defaultParams: Record<string, unknown>;
+  maxCount?: number;
   uiSchema: WorkflowParamDescriptor[];
 }
 

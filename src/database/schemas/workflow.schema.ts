@@ -3,6 +3,8 @@ import { SchemaTypes } from 'mongoose';
 import type { TaskSchedulePlan } from '../../admin/contracts';
 import type {
   WorkflowDeliveryMode,
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
   WorkflowSpecV1,
 } from '../../workflows/workflow.types';
 
@@ -151,6 +153,24 @@ export class Workflow {
 
   @Prop({ type: Number, default: 1 })
   editRevision: number;
+
+  @Prop({ type: SchemaTypes.Mixed, default: null })
+  editorDraft?: WorkflowEditorDraft | null;
+
+  @Prop({ type: Number, default: 0 })
+  editorRevision?: number;
+
+  @Prop({ type: String, default: null })
+  editorBaseDraftHash?: string | null;
+
+  @Prop({ type: SchemaTypes.Mixed, default: null })
+  editorLayout?: WorkflowEditorLayout | null;
+
+  @Prop({ type: Number, default: 0 })
+  layoutRevision?: number;
+
+  @Prop({ type: Date, default: null })
+  layoutUpdatedAt?: Date | null;
 
   @Prop({ type: Number, default: 0 })
   scheduleRevision: number;

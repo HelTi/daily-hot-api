@@ -50,6 +50,7 @@ import {
   HOT_LIST_DIGEST_ARRAY_SPEC,
   OFFICIAL_ANNOUNCEMENTS_SPEC,
   OFFICIAL_SAMPLE_PAYLOAD,
+  compileWorkflowSpec,
   computeWorkflowHashes,
 } from '../definition';
 import { WorkflowPersistenceService } from './workflow-persistence.service';
@@ -1093,6 +1094,103 @@ describeMongo(
       expect(
         qNextDay.ok && qNextDay.dateUtc === '2026-12-03' && qNextDay.used === 1,
       ).toBe(true);
+    });
+
+    it('supports T2 editorDraft/editorLayout CAS on legacy documents without editor fields and preserves updatedAt on layout save', async () => {
+      const wfId = randomUUID();
+      const compiled = compileWorkflowSpec(HOT_LIST_DIGEST_ARRAY_SPEC, {
+        deliveryMode: 'api_only',
+      });
+      if (!compiled.ok) throw new Error('expected valid template');
+
+      const legacyUpdatedAt = new Date('2026-11-30T12:00:00.000Z');
+      // 直接写入一条缺失 editorRevision / layoutRevision / editorDraft 字段的存量 Mongo 文档
+      await conn.collection('workflows').insertOne({
+        _id: wfId as never,
+        slug: `legacy-canvas-${wfId.slice(0, 8)}`,
+        name: '存量画布测试',
+        purpose: '',
+        maintenanceNote: '',
+        draftSpec: compiled.compiled.spec,
+        draftHash: compiled.compiled.hashes.draftHash,
+        editRevision: 1,
+        scheduleRevision: 0,
+        latestReleaseId: null,
+        activeReleaseId: null,
+        everPublished: false,
+        archivedAt: null,
+        scheduleEnabled: false,
+        schedulePlan: null,
+        cronExpression: null,
+        timezone: 'Asia/Shanghai',
+        nextRunAt: null,
+        pendingSlot: null,
+        dailyLimits: { searchCalls: 20, articleReads: 40, modelCalls: 10 },
+        publication: {
+          visible: false,
+          cycleId: null,
+          deliveryMode: null,
+          activeMajor: null,
+          batches: [],
+        },
+        majorContracts: {},
+        updatedBy: 'admin',
+        createdAt: legacyUpdatedAt,
+        updatedAt: legacyUpdatedAt,
+      });
+
+      // 1. 老文档缺失修订号时，首次 saveEditorLayout（0 + 0）原子成功且不改变业务 updatedAt
+      const layoutSaved = await workflows.saveEditorLayout({
+        workflowId: wfId,
+        baseEditorRevision: 0,
+        baseLayoutRevision: 0,
+        editorLayout: {
+          formatVersion: 1,
+          nodes: { hot: { x: 10, y: 20 }, __output__: { x: 400, y: 20 } },
+        },
+        now: new Date('2026-12-03T10:00:00.000Z'),
+      });
+      expect(layoutSaved.ok).toBe(true);
+      if (layoutSaved.ok) {
+        expect(layoutSaved.workflow.layoutRevision).toBe(1);
+        expect(layoutSaved.workflow.updatedAt).toEqual(legacyUpdatedAt);
+      }
+
+      // 2. 首次 saveEditorDraft 兼容缺失 editorRevision=0 并进入 pending 态
+      const pendingDraft = {
+        ...JSON.parse(JSON.stringify(compiled.compiled.spec)),
+        output: {
+          ...JSON.parse(JSON.stringify(compiled.compiled.spec.output)),
+          rows: null,
+        },
+      };
+      const draftSaved = await workflows.saveEditorDraft({
+        workflowId: wfId,
+        baseRevision: 1,
+        baseEditorRevision: 0,
+        mode: 'pending',
+        editorDraft: pendingDraft,
+        editorBaseDraftHash: compiled.compiled.hashes.draftHash,
+        updatedBy: 'admin',
+      });
+      expect(draftSaved.ok).toBe(true);
+      if (draftSaved.ok) {
+        expect(draftSaved.workflow.editorRevision).toBe(1);
+      }
+
+      // 3. pending 态下 commitReleaseHead 被仓储原子条件拦截返回 editor_draft_pending
+      const blockedCommit = await workflows.commitReleaseHead({
+        workflowId: wfId,
+        baseRevision: 1,
+        expectedLatestReleaseId: null,
+        releaseId: randomUUID(),
+        activateImmediately: true,
+        updatedBy: 'admin',
+      });
+      expect(blockedCommit).toMatchObject({
+        ok: false,
+        reason: 'editor_draft_pending',
+      });
     });
   },
 );

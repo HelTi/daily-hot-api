@@ -2,11 +2,21 @@
  * 自定义简报工作流的平台硬上限、标识符规范与字段白名单。
  */
 
+export const WORKFLOW_OUTPUT_NODE_ID = '__output__';
+
 export const WORKFLOW_MAX_NODES = 16;
 export const WORKFLOW_MAX_FIELDS = 64;
 export const WORKFLOW_MAX_DEPTH = 6;
+export const WORKFLOW_MAX_AI_EXTRACT_NODES = 1;
 export const WORKFLOW_MAX_SCHEMA_BYTES = 32 * 1024;
 export const WORKFLOW_MAX_PAYLOAD_BYTES = 256 * 1024;
+export const WORKFLOW_MAX_EDITOR_DRAFT_BYTES = 64 * 1024;
+export const WORKFLOW_MAX_EDITOR_LAYOUT_BYTES = 16 * 1024;
+export const WORKFLOW_LAYOUT_COORD_MIN = -100_000;
+export const WORKFLOW_LAYOUT_COORD_MAX = 100_000;
+export const WORKFLOW_LAYOUT_ZOOM_MIN = 0.1;
+export const WORKFLOW_LAYOUT_ZOOM_MAX = 4;
+export const WORKFLOW_LAYOUT_DISPLAY_NAME_MAX_LENGTH = 64;
 
 export const WORKFLOW_HARD_LIMITS = {
   searchCalls: 6,

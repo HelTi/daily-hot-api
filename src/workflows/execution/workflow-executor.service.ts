@@ -20,6 +20,7 @@ import {
 } from '../connectors/url-normalizer';
 import {
   type CompiledWorkflowSpec,
+  WORKFLOW_HARD_LIMITS,
   compileWorkflowSpec,
   evidenceItemsToRows,
   projectOutput,
@@ -663,9 +664,12 @@ export class WorkflowExecutorService {
 
         const deduped: WorkflowEvidenceItem[] = [];
         const seenKeys = new Set<string>();
-        const startMsWin = input.windowStart.getTime();
-        const endMsWin = input.asOf.getTime();
         const basis = compiled.spec.window.basis;
+        const startMsWin = input.windowStart.getTime();
+        const endMsWin =
+          basis === 'observedAt' && observedThrough
+            ? Math.max(input.asOf.getTime(), observedThrough.getTime())
+            : input.asOf.getTime();
 
         for (const item of merged) {
           const key =
@@ -728,13 +732,26 @@ export class WorkflowExecutorService {
       }
     }
 
-    // 获取最终送入下游的证据集合并按需落盘证据快照
+    // 获取最终送入下游的证据集合并执行采集出口统一归一化，再按需落盘证据快照
     const lastAcquisitionId = acquisitionOrder[acquisitionOrder.length - 1];
+    const lastAcquisitionNode = lastAcquisitionId
+      ? nodeMap.get(lastAcquisitionId)
+      : undefined;
     const acquisitionArtifact = lastAcquisitionId
       ? artifacts.get(lastAcquisitionId)
       : undefined;
-    const selectedEvidence =
+    const rawSelected =
       acquisitionArtifact?.port === 'evidence' ? acquisitionArtifact.items : [];
+    const selectedEvidence = this.normalizeAcquisitionExit({
+      items: rawSelected,
+      alreadyWindowFiltered: lastAcquisitionNode?.kind === 'evidence.select',
+      basis: compiled.spec.window.basis,
+      windowStart: input.windowStart,
+      asOf: input.asOf,
+      observedThrough,
+      maxEvidence: compiled.spec.limits.maxEvidence,
+      partialReasonSet,
+    });
 
     if (input.saveEvidenceSnapshot !== false) {
       const snapshotId = randomUUID();
@@ -1243,6 +1260,59 @@ export class WorkflowExecutorService {
       observedThrough: ctx.observedThrough,
       extras: ctx.getUsageExtras(),
     });
+  }
+
+  private normalizeAcquisitionExit(input: {
+    items: WorkflowEvidenceItem[];
+    alreadyWindowFiltered: boolean;
+    basis: 'publishedAt' | 'observedAt';
+    windowStart: Date;
+    asOf: Date;
+    observedThrough: Date | null;
+    maxEvidence?: number;
+    partialReasonSet: Set<WorkflowPartialReason>;
+  }): WorkflowEvidenceItem[] {
+    let windowFiltered = input.items;
+    if (!input.alreadyWindowFiltered) {
+      const startMsWin = input.windowStart.getTime();
+      const endMsWin =
+        input.basis === 'observedAt' && input.observedThrough
+          ? Math.max(input.asOf.getTime(), input.observedThrough.getTime())
+          : input.asOf.getTime();
+      const kept: WorkflowEvidenceItem[] = [];
+      for (const item of input.items) {
+        const rawTime =
+          input.basis === 'publishedAt' ? item.publishedAt : item.observedAt;
+        if (!rawTime) {
+          if (input.basis === 'publishedAt') {
+            input.partialReasonSet.add('missing_published_at');
+            continue;
+          }
+        } else {
+          const ts = Date.parse(rawTime);
+          if (Number.isNaN(ts) || ts <= startMsWin || ts > endMsWin) {
+            continue;
+          }
+        }
+        kept.push(item);
+      }
+      windowFiltered = kept;
+    }
+
+    const maxEvidenceLimit = Math.min(
+      input.maxEvidence ?? WORKFLOW_HARD_LIMITS.maxEvidence,
+      WORKFLOW_HARD_LIMITS.maxEvidence,
+    );
+    let capped = windowFiltered;
+    if (windowFiltered.length > maxEvidenceLimit) {
+      input.partialReasonSet.add('candidate_budget_truncated');
+      capped = windowFiltered.slice(0, maxEvidenceLimit);
+    }
+
+    return capped.map((item, idx) => ({
+      ...item,
+      ref: `E${idx + 1}`,
+    }));
   }
 
   private buildUsage(
