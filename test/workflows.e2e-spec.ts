@@ -619,7 +619,6 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
       const originalDraft = legacyRead.body.draftSpec;
       const originalHash: string = legacyRead.body.draftHash;
       const baseEditRev: number = legacyRead.body.editRevision;
-      const updatedAtBeforeLayout: string = legacyRead.body.updatedAt;
 
       // 3. 保存未连完的画布半成品草稿（output.rows: null）+ 初始布局（旧记录首次 CAS 写 0/null）
       const pendingDraft = {
@@ -655,6 +654,8 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
       expect(savedPending.body.workflow.editRevision).toBe(baseEditRev);
       expect(savedPending.body.workflow.editorRevision).toBe(1);
       expect(savedPending.body.workflow.layoutRevision).toBe(1);
+      const updatedAtBeforeLayout: string =
+        savedPending.body.workflow.updatedAt;
 
       // 4. 待修复草稿期间拦截旧 draft 保存、试跑与发布（409 workflow_editor_draft_pending）
       const draftConflict = await adminWrite('patch', `/${wfId}/draft`)

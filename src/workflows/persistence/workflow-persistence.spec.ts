@@ -372,6 +372,7 @@ describeMongo(
         batchId: null,
         windowStart: new Date('2026-12-02T00:30:00Z'),
         asOf: new Date('2026-12-03T00:30:00Z'),
+        availableAt: new Date('2026-12-03T00:30:00Z'),
       });
 
       // 试跑 ID 不能充当上线首期
