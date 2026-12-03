@@ -745,6 +745,23 @@ describe('Workflow Stage 1: executable output contracts', () => {
       }
     });
 
+    it('ships a search-only template that needs no official source whitelist', () => {
+      const tpl = getWorkflowTemplate('search-discovery');
+      expect(tpl).toBeDefined();
+      if (!tpl) return;
+
+      const nodeKinds = tpl.spec.nodes.map((node) => node.kind);
+      expect(nodeKinds).toContain('web.search');
+      expect(nodeKinds).not.toContain('official.read');
+      expect(compileWorkflowSpec(tpl.spec).ok).toBe(true);
+      // 搜索线索没有经过原文核验，阅读卡片不应把收录时间伪装成发布时间。
+      expect(tpl.spec.output.readerView).not.toHaveProperty('publishedAt');
+      expect(tpl.spec.output.fieldSemantics?.['/items/*/observedAt']).toEqual({
+        label: '收录时间',
+        timeMeaning: 'observed_at',
+      });
+    });
+
     it('lists registered node capabilities and validates workflow slugs', () => {
       const capabilities = listNodeCapabilities();
       expect(capabilities.map((c) => c.kind)).toEqual([

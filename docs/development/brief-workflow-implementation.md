@@ -84,7 +84,7 @@ views/
 2. 在服务端显式声明 `ajv`（Ajv 8）和 `ajv-formats` 依赖（根包目前直接依赖 `zod`，`ajv` 仅存在于传递依赖中；修改根 `package.json` 后须按 `AGENTS.md` 依赖约束跑全套构建与测试）。采用 Draft-07 验证最终输出和管理员提供的样例，配置严格模式，关闭类型转换、自动填默认值和自动删字段。只注册用到的 `date-time` 和 `uri` 格式。白名单解析后才编译，限制节点数、字段数、Schema 大小和嵌套深度，例如首版上限 16 个步骤、64 个字段、6 层嵌套。
 3. 用对象树解释 `object/each/field/count/groupBy`。`each` 将当前行绑定为 `row`，`evidence` 绑定为该行已验证的主证据。`groupBy` 的参数为 `{by,item}`，组内可读 `group.key`，`{"count":true}` 返回当前行集长度。读取路径、排序和计数均使用平台操作。解释器在生成输出对象的同时递归拼装 `provenance: Record<string, string[]>`（记录每个输出 JSON Pointer 对应的证据 `ref` 数组），校验器用 JSON Pointer 定位错误，例如 `/updates/0/publishedAt`。
 4. 分开计算 `draftHash`、`schemaHash`、`semanticsHash` 和采集配置摘要。草稿摘要包含阅读映射。契约结构摘要忽略说明文字。机器字段的单位、计时含义和聚合粒度作为独立声明参与含义摘要。两种契约摘要任一有变就要求新主版本。采集摘要涵盖来源、参数、窗口及连接器版本。对象键规范排序，保留有意义的数组顺序。用零行校验 `onEmpty=publish` 的投影。
-5. 为两个模板提供可断网使用的示例、中文字段名称和默认阅读映射。阅读模式支持对象内列表、根数组、分组中的条目，检查标题及经服务端绑定的原文链接，对读者预览和正式页使用同一渲染器。纯计数模板可选择 `api_only`。映射错误在对应字段显示“选择条目标题/原文链接”，预览只使用公开字段。
+5. 为内置模板提供可断网使用的示例、中文字段名称和默认阅读映射。阅读模式支持对象内列表、根数组、分组中的条目，检查标题及经服务端绑定的原文链接，对读者预览和正式页使用同一渲染器。纯计数模板可选择 `api_only`。映射错误在对应字段显示“选择条目标题/原文链接”，预览只使用公开字段。
 
 **验收**。将架构文档中的定义、示例响应和空响应固化为测试样本。两份响应通过同一 Schema。缺失 URL、出现私有调试字段、行数超限、日期错误时均失败。有值的字符串 `"5"` 不能通过整数契约。第二条工作流直接输出数组，再用同一批行测试按来源分组的计数。
 
@@ -163,7 +163,7 @@ views/
 | 页面 | 操作及反馈 |
 | --- | --- |
 | 栏目列表与能力目录 | “需要处理”分两级展示：**阻塞异常**（更新延迟/连续失败、必查来源失效或授权撤销、日额度耗尽、无可读期次）置顶带处理入口；**一般提醒**（快讯模板策略允许下的正常 `partial` 部分覆盖、额度接近上限）默认折叠，避免告警疲劳。每行显示对外期次、最近尝试和下次时间。完整运营阶段支持按来源反查受影响栏目 |
-| 新建与编辑 | 两个内置模板（完整运营阶段支持从已保存版本复制）。默认显示用途、给谁看、所选来源、语义化字段和示例卡片，支持展开节点、类型、路径和 JSON。通过 `POST /schedule-preview` 展示前三个计划时刻、每个窗口和七天调用上限（禁用分钟级高频）。并发保存冲突保留编辑 |
+| 新建与编辑 | 内置模板（完整运营阶段支持从已保存版本复制）。默认显示用途、给谁看、所选来源、语义化字段和示例卡片，支持展开节点、类型、路径和 JSON。通过 `POST /schedule-preview` 展示前三个计划时刻、每个窗口和七天调用上限（禁用分钟级高频）。并发保存冲突保留编辑 |
 | 试跑与回放 | 明示示例、实时、快照及可能用量，默认看读者卡片，接入方切到返回数据。仅 API 栏目默认看数据样例。点击字段看原文和摘录。改过草稿后给旧结果加版本提示 |
 | 上线与交付 | 分别提供“保存执行版本”“生成首期”“上线栏目”。上线前核对读者预览、公开范围、首期（`reader_and_api` 空刊首期须预览并二次确认；`retain_previous` 无历史给三项明确分支）、计划开关及时间。已上线栏目可打开阅读页或复制版本化的 Schema、数据、状态地址、实际样例及三项非保证说明 |
 | 运行、版本与维护 | 运行详情并列显示原窗口、实际完成时间、节点原因和用量。按情境组织原期重试、立即出刊、撤回一期、暂停、下架、归档和删除未上线草稿（完整运营阶段增加回滚定义与快照更正），对应操作显示受影响的期次和链接。列明用途、维护说明与最近变更时间（沿用单套共享凭据） |
@@ -323,5 +323,5 @@ npm pack --dry-run
 | 阶段 2 版本、发行与存储 | 已完成 | `5d730a5` | ① Mongoose 7 对可空枚举字段（`deliveryMode`、`outcome`、`coverage`）需在 `enum` 显式包含 `null`，否则写 `null` 触发校验失败（已在真库 MongoDB 6.0.5 测试中捕获并修复）；② 已确认更正唯一索引的 `partialFilterExpression` 采用 `{ correctionConfirmedAt: { $type: 'date' } }` 规避 MongoDB 不支持 `$ne: null` 的限制；③ 六个集合均设 `autoCreate: false` / `autoIndex: false`，避免功能关闭时建库建索引 |
 | 阶段 3 搜索与执行 | 已完成 | `a4d4cc2` | ① 仓库 `CacheService` 读写封装为 `CacheData<T>`（`{ data, updateTime }`），搜索连接器缓存已按该结构适配并保证故障不写空缓存；② 基于 `node:https` 零新增依赖完成 DNS Pinning + TLS SNI + 全量私网/保留/映射 IPv6/NAT64 拦截；③ `HotItemRepository` 首次发现索引改由工作流启用时按需建索引，不拖累未启用部署大表 |
 | 阶段 4 调度与恢复 | 已完成 | `cc34043` | ① `AdminTasksService` 以 `@Optional()` 尾参注入 `WorkflowDispatchScheduler`，保持既有 6 参单测与关闭态门控零破坏；② 停机超 24 小时补跑截断在 `resolveSlotWithDowntimeCap` 落地并经 MongoDB 6.0.5 验证；③ 同步修正 `admin-tasks.service.spec.ts` 对新增 `workflow-dispatch` 任务键的类型收窄 |
-| 阶段 5 管理后台、阅读页与读取 API | 已完成 | 本阶段提交 | ① `AppController.getHello()` 需保持同步，改为 `FeedsPublicService.hasPublicReaderFeedsSync()`（30s 缓存 + 500ms 超时降级）控制首页 `/feeds` 入口而不阻塞既有单测与渲染；② 联调与 E2E 中及时修正前端表单与模态框对 `node.params`（`sourcePolicy`/`providers`）、`CompileDraftResult` 及运行终态（`state='success'` / `outcome='edition'` / `validItemCount===0`）的契约偏差；③ `FeedNoStoreInterceptor` 前置设置 `Cache-Control: no-store` 覆盖 200/204/404，`installPathScopedCors` 仅为 `/api/feeds/*` 暴露 5 个 `X-Feed-*` 头，保持 `/api/admin/*` 严格同源；④ 体验与闭环升级：新增零白名单开箱可跑的 `hot-ai-brief`（热榜 AI 精选简报）内置模板、支持同契约试跑结果免配额晋升正式首期（`fromPreviewId`）、补齐 `resumeSnapshotId` 跳过采集恢复执行与回放 `diff` 对比、暴露证据摘录（`evidenceMap`）与节点漏斗诊断（`diagnostics`），并将后台升级为双栏编排试跑工作台与一站式上线向导 |
+| 阶段 5 管理后台、阅读页与读取 API | 已完成 | 本阶段提交 | ① `AppController.getHello()` 需保持同步，改为 `FeedsPublicService.hasPublicReaderFeedsSync()`（30s 缓存 + 500ms 超时降级）控制首页 `/feeds` 入口而不阻塞既有单测与渲染；② 联调与 E2E 中及时修正前端表单与模态框对 `node.params`（`sourcePolicy`/`providers`）、`CompileDraftResult` 及运行终态（`state='success'` / `outcome='edition'` / `validItemCount===0`）的契约偏差；③ `FeedNoStoreInterceptor` 前置设置 `Cache-Control: no-store` 覆盖 200/204/404，`installPathScopedCors` 仅为 `/api/feeds/*` 暴露 5 个 `X-Feed-*` 头，保持 `/api/admin/*` 严格同源；④ 体验与闭环升级：新增零白名单开箱可跑的 `hot-ai-brief`（热榜 AI 精选简报）内置模板、支持同契约试跑结果免配额晋升正式首期（`fromPreviewId`）、补齐 `resumeSnapshotId` 跳过采集恢复执行与回放 `diff` 对比、暴露证据摘录（`evidenceMap`）与节点漏斗诊断（`diagnostics`），并新增无需官网白名单的 `search-discovery`（搜索线索追踪）模板（`web.search` → 去重 → AI 提炼 → 排序，链接与时间来自搜索结果与收录时刻，不做官网原文抓取与发布时间核验），将后台升级为双栏编排试跑工作台与一站式上线向导 |
 | 阶段 6 试点上线 | 未开始 | — | 阶段 1–5 研发与自动化测试闭环已就绪，待隔离环境与试点栏目上线演练 |

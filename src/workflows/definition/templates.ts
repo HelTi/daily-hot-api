@@ -560,6 +560,206 @@ export const HOT_AI_EMPTY_PAYLOAD = {
   items: [],
 };
 
+/**
+ * 模板四：搜索线索追踪（无需官网白名单）。
+ * 用搜索服务发现动态并由 AI 提炼要点：链接与时间来自搜索结果与收录时刻，
+ * 不做官网原文抓取与发布时间核验（需要核验时请用 official.read 模板并配置白名单）。
+ */
+export const SEARCH_DISCOVERY_SPEC: WorkflowSpecV1 = {
+  formatVersion: 1,
+  window: { hours: 24, basis: 'observedAt' },
+  coverage: {
+    requiredInputs: ['search'],
+    onEmpty: 'publish',
+    onIncomplete: 'publish_verified',
+  },
+  limits: {
+    searchCalls: 4,
+    articleReads: 0,
+    modelCalls: 2,
+    maxEvidence: 30,
+    deadlineMs: 120_000,
+  },
+  nodes: [
+    {
+      id: 'search',
+      kind: 'web.search',
+      inputs: [],
+      params: {
+        queries: ['AI 开发工具 官方 发布 更新'],
+        providers: ['tavily', 'deepseek'],
+        maxResultsPerQuery: 5,
+      },
+    },
+    {
+      id: 'selected',
+      kind: 'evidence.select',
+      inputs: ['search'],
+      params: {
+        dedupeBy: 'canonicalUrl',
+        maxItems: 24,
+      },
+    },
+    {
+      id: 'rows',
+      kind: 'ai.extract',
+      inputs: ['selected'],
+      params: {
+        fields: { headline: 'string', summary: 'string' },
+        instruction:
+          '从搜索线索中筛选与目标主题相关的重要动态，生成简明中文标题（headline）并用一两句话概括核心信息（summary），忽略广告、导航页与重复报道。',
+        maxRows: 8,
+      },
+    },
+    {
+      id: 'final',
+      kind: 'rows.select',
+      inputs: ['rows'],
+      params: {
+        orderBy: 'evidence.observedAt',
+        descending: true,
+        distinctBy: 'row.headline',
+        take: 8,
+      },
+    },
+  ],
+  output: {
+    rows: 'final',
+    deliveryMode: 'reader_and_api',
+    readerView: {
+      layout: 'list',
+      items: '/items',
+      title: 'headline',
+      summary: 'summary',
+      sourceUrl: 'sourceUrl',
+      sourceName: 'sourceName',
+    },
+    shape: {
+      object: {
+        items: {
+          each: {
+            object: {
+              headline: { field: 'row.headline' },
+              summary: { field: 'row.summary' },
+              sourceName: { field: 'evidence.sourceName' },
+              observedAt: { field: 'evidence.observedAt' },
+              sourceUrl: { field: 'evidence.canonicalUrl' },
+            },
+          },
+        },
+      },
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['items'],
+      properties: {
+        items: {
+          type: 'array',
+          maxItems: 8,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'headline',
+              'summary',
+              'sourceName',
+              'observedAt',
+              'sourceUrl',
+            ],
+            properties: {
+              headline: { type: 'string', minLength: 1, maxLength: 120 },
+              summary: { type: 'string', minLength: 1, maxLength: 300 },
+              sourceName: { type: 'string', minLength: 1 },
+              observedAt: { type: 'string', format: 'date-time' },
+              sourceUrl: { type: 'string', format: 'uri' },
+            },
+          },
+        },
+      },
+    },
+    fieldSemantics: {
+      '/items/*/headline': { label: '标题' },
+      '/items/*/summary': { label: '核心摘要' },
+      '/items/*/sourceName': { label: '搜索来源' },
+      '/items/*/observedAt': { label: '收录时间', timeMeaning: 'observed_at' },
+      '/items/*/sourceUrl': { label: '原文链接' },
+    },
+  },
+};
+
+const SEARCH_SAMPLE_EVIDENCE: WorkflowEvidenceItem[] = [
+  {
+    ref: 'E1',
+    source: 'search:tavily',
+    sourceName: 'Tavily',
+    url: 'https://www.cursor.com/changelog/2-1',
+    canonicalUrl: 'https://www.cursor.com/changelog/2-1',
+    title: 'Cursor 2.1 发布：新增多文件编辑与更快的补全',
+    excerpt:
+      'Cursor 更新日志提到 2.1 版本带来多文件编辑能力，补全延迟进一步下降。',
+    observedAt: '2026-12-02T09:00:00Z',
+    publishedAt: null,
+    publishedAtSource: 'none',
+  },
+  {
+    ref: 'E2',
+    source: 'search:deepseek',
+    sourceName: 'DeepSeek Search',
+    url: 'https://github.com/example/ai-cli/releases/tag/v3.4.0',
+    canonicalUrl: 'https://github.com/example/ai-cli/releases/tag/v3.4.0',
+    title: '示例 AI CLI v3.4.0 发布，支持本地模型接入',
+    excerpt: '示例 AI CLI 新版本支持接入本地推理服务，并新增批量任务排队能力。',
+    observedAt: '2026-12-02T08:30:00Z',
+    publishedAt: null,
+    publishedAtSource: 'none',
+  },
+];
+
+const SEARCH_SAMPLE_ROWS: WorkflowExtractedRow[] = [
+  {
+    primaryRef: 'E1',
+    refs: ['E1'],
+    fields: {
+      headline: 'Cursor 2.1 新增多文件编辑并降低补全延迟',
+      summary:
+        '更新日志显示 2.1 版本带来多文件编辑能力，代码补全延迟进一步下降。',
+    },
+  },
+  {
+    primaryRef: 'E2',
+    refs: ['E2'],
+    fields: {
+      headline: '示例 AI CLI v3.4.0 支持接入本地模型',
+      summary: '新版本可接入本地推理服务，并新增批量任务排队能力。',
+    },
+  },
+];
+
+export const SEARCH_SAMPLE_PAYLOAD = {
+  items: [
+    {
+      headline: 'Cursor 2.1 新增多文件编辑并降低补全延迟',
+      summary:
+        '更新日志显示 2.1 版本带来多文件编辑能力，代码补全延迟进一步下降。',
+      sourceName: 'Tavily',
+      observedAt: '2026-12-02T09:00:00Z',
+      sourceUrl: 'https://www.cursor.com/changelog/2-1',
+    },
+    {
+      headline: '示例 AI CLI v3.4.0 支持接入本地模型',
+      summary: '新版本可接入本地推理服务，并新增批量任务排队能力。',
+      sourceName: 'DeepSeek Search',
+      observedAt: '2026-12-02T08:30:00Z',
+      sourceUrl: 'https://github.com/example/ai-cli/releases/tag/v3.4.0',
+    },
+  ],
+};
+
+export const SEARCH_EMPTY_PAYLOAD = {
+  items: [],
+};
+
 export const BUILTIN_WORKFLOW_TEMPLATES: readonly WorkflowTemplateDefinition[] =
   [
     {
@@ -582,10 +782,29 @@ export const BUILTIN_WORKFLOW_TEMPLATES: readonly WorkflowTemplateDefinition[] =
       emptyPayload: HOT_AI_EMPTY_PAYLOAD,
     },
     {
+      id: 'search-discovery',
+      name: '搜索线索追踪',
+      description:
+        '用搜索服务（Tavily / DeepSeek）主动发现目标领域的最新动态并由 AI 提炼要点；链接与时间来自搜索结果与收录时刻，不做官网原文抓取与发布时间核验，因此无需配置官网白名单（需搜索与 AI 密钥）。',
+      defaultDeliveryMode: 'reader_and_api',
+      spec: SEARCH_DISCOVERY_SPEC,
+      fieldLabels: {
+        headline: '标题',
+        summary: '核心摘要',
+        sourceName: '搜索来源',
+        observedAt: '收录时间',
+        sourceUrl: '原文链接',
+      },
+      sampleEvidence: SEARCH_SAMPLE_EVIDENCE,
+      sampleRows: SEARCH_SAMPLE_ROWS,
+      samplePayload: SEARCH_SAMPLE_PAYLOAD,
+      emptyPayload: SEARCH_EMPTY_PAYLOAD,
+    },
+    {
       id: 'official-announcements',
       name: '官方公告核验追踪',
       description:
-        '主动搜索并在已授权官网白名单内核验发布时间与原文链接，按产品归并输出最新更新列表（需配置搜索密钥与官网白名单）。',
+        '主动搜索并在已授权官网白名单内核验发布时间与原文链接，按产品归并输出最新更新列表（需配置搜索密钥与官网白名单）。第 2 步会由服务端直接抓取官网页面，白名单与搜索 Key 无关；没有白名单时请改用「搜索线索追踪」模板（只依赖搜索与 AI 密钥，但不核验原文发布时间）。',
       defaultDeliveryMode: 'reader_and_api',
       spec: OFFICIAL_ANNOUNCEMENTS_SPEC,
       fieldLabels: {

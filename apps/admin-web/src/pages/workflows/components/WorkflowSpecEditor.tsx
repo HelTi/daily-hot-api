@@ -803,9 +803,11 @@ export function WorkflowSpecEditor({
                         message="尚未配置官网抓取白名单（WORKFLOWS_OFFICIAL_SOURCES）"
                         description={
                           <div style={{ fontSize: 12 }}>
-                            出于防 SSRF
-                            安全约束，官方网页抓取仅访问管理员在服务端{' '}
-                            <code>.env</code> 显式授权的域名前缀。示例：
+                            该步骤由服务端直接抓取官网 HTML
+                            核验发布时间与规范链接，与步骤 1 的搜索 Key
+                            无关；出于防 SSRF 安全约束，只能访问管理员在服务端{' '}
+                            <code>.env</code>{' '}
+                            显式授权的域名前缀。没有白名单时请改用「搜索线索追踪」模板（不核验原文发布时间）。示例：
                             <br />
                             <code>
                               WORKFLOWS_OFFICIAL_SOURCES=&#123;&quot;tool-official&quot;:[&quot;https://cursor.com/changelog&quot;]&#125;

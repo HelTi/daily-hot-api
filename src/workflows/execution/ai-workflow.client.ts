@@ -516,7 +516,7 @@ const COMPILE_SYSTEM_PROMPT = [
   '1. spec.formatVersion 固定为 1；',
   '2. spec.window 为 {"hours":24,"basis":"observedAt"|"publishedAt"} 或 {"mode":"previous_slot","basis":"observedAt"|"publishedAt","initialHours":24,"maxHours":168}（maxHours <= 336）；',
   '3. spec.limits: searchCalls(0..6)、articleReads(0..12)、modelCalls(0..3，使用 ai.extract 时至少 2)、maxEvidence(1..40)、deadlineMs(5000..180000)；',
-  '4. spec.nodes 每项含 id、kind、version:1、inputs:string[]、params:{}。若无已授权官网策略，优先使用 hot.list + history.read + evidence.select + ai.extract + rows.select；每个节点的 params 只能使用下方节点目录里 params 字段列出的参数名，required 参数一个都不能少，禁止编造参数；',
+  '4. spec.nodes 每项含 id、kind、version:1、inputs:string[]、params:{}。若无已授权官网策略，优先使用 hot.list + history.read + evidence.select + ai.extract + rows.select（需要发现站外动态时用 web.search 替代或补充 hot.list/history.read，不要使用 official.read）；每个节点的 params 只能使用下方节点目录里 params 字段列出的参数名，required 参数一个都不能少，禁止编造参数；',
   '   - params 类型：string 字符串、number 整数、boolean 布尔、enum 取列出的枚举值、string[] 字符串数组、field_map 是 {"字段名":"string"|"number"|"integer"|"boolean"} 类型映射（值必须写类型字符串，不能写中文标签）；',
   '   - ai.extract.params.fields 声明后续 row.* 可引用的字段；rows.select.params.orderBy / distinctBy 必须写成 "row.<已声明字段>" 或 "evidence.<证据元数据>"（元数据仅限 ref、source、sourceName、url、canonicalUrl、title、excerpt、observedAt、publishedAt）；',
   '   - hot.list / history.read 的 params.sources 是热榜来源代码数组（如 cls、36kr），不是中文名称；',
@@ -653,7 +653,7 @@ export class AiWorkflowClient {
 
     const baseUserParts = [
       `管理员需求：\n${input.instruction}`,
-      `已授权官网策略：${input.allowedPolicies.join(', ') || '无（请使用热榜或历史节点，不要使用 official.read）'}`,
+      `已授权官网策略：${input.allowedPolicies.join(', ') || '无（请使用热榜、历史或搜索节点，不要使用 official.read）'}`,
       input.hotSources?.length
         ? `可用热榜来源代码（params.sources 只能从这里选择，禁止编造；若需求中的来源不在列表内，改用最接近的可用来源并在 summary 说明）：${input.hotSources.join(', ')}`
         : '',

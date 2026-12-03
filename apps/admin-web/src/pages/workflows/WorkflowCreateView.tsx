@@ -54,6 +54,11 @@ const TEMPLATE_PRESETS: Record<
     name: '科技财经要闻精选简报',
     purpose: '每日从主流财经与科技热榜提炼高价值动态，去除噪音与重复话题',
   },
+  'search-discovery': {
+    slug: 'search-signal-brief',
+    name: '搜索动态追踪简报',
+    purpose: '用搜索服务追踪目标领域最新动态，由 AI 提炼要点并保留原文链接',
+  },
   'official-announcements': {
     slug: 'ai-tool-releases',
     name: 'AI 工具官方更新日报',
@@ -82,7 +87,7 @@ function evaluateTemplateReadiness(
       ready: false,
       badgeText: '需配置官网白名单',
       badgeColor: 'warning',
-      hint: '当前服务端未配置 WORKFLOWS_OFFICIAL_SOURCES 环境变量，直接试跑会因缺少白名单失败。建议优先选用「热榜 AI 精选简报」。',
+      hint: '该模板第 2 步会由服务端直接抓取官网页面核验发布时间（与搜索 Key 无关），出于防 SSRF 只能访问 WORKFLOWS_OFFICIAL_SOURCES 里显式授权的域名前缀；当前未配置该变量，直接试跑会失败。不想配置白名单可改用「搜索线索追踪」模板（搜索 + AI 提炼，不核验原文发布时间），或「热榜 AI 精选简报」。',
     };
   }
   if (
