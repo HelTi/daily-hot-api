@@ -11,7 +11,7 @@ import type {
   WorkflowNodeKind,
 } from '@contracts';
 import type { WorkflowGraphLimits } from '../../utils/workflowGraphOperations';
-import { WorkflowKindIcon } from './WorkflowNodeCard';
+import { WorkflowKindIcon } from './WorkflowKindIcon';
 import {
   WORKFLOW_PORT_LABELS,
   getNodeAddDisabledReason,

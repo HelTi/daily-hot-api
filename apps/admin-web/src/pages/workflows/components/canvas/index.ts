@@ -9,6 +9,7 @@ export {
 export { WorkflowCanvasListAssist } from './WorkflowCanvasListAssist';
 export { WorkflowDebugDock } from './WorkflowDebugDock';
 export { WorkflowFieldPicker } from './WorkflowFieldPicker';
+export { WorkflowKindIcon } from './WorkflowKindIcon';
 export { WorkflowNodeInspector } from './WorkflowNodeInspector';
 export { WorkflowNodePalette } from './WorkflowNodePalette';
 export { WorkflowNodePicker } from './WorkflowNodePicker';

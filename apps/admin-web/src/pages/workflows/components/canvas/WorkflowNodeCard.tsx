@@ -4,16 +4,8 @@ import {
   DeleteOutlined,
   ExclamationCircleOutlined,
   ExportOutlined,
-  FilterOutlined,
-  FireOutlined,
-  GlobalOutlined,
-  HistoryOutlined,
   LockOutlined,
   PlusOutlined,
-  QuestionCircleOutlined,
-  RobotOutlined,
-  SearchOutlined,
-  SortAscendingOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
@@ -21,36 +13,15 @@ import type {
   WorkflowCanvasBusinessNode,
   WorkflowCanvasOutputNode,
 } from '../../utils/workflowGraphAdapter';
-import {
-  resolveNodeIconKey,
-  useWorkflowCanvasInteraction,
-} from './WorkflowCanvasContext';
+import { useWorkflowCanvasInteraction } from './WorkflowCanvasContext';
+import { WorkflowKindIcon } from './WorkflowKindIcon';
 import {
   WORKFLOW_PORT_LABELS,
   getNodeValidationSeverity,
   summarizeWorkflowNodeParams,
 } from './workflowCanvasHelpers';
 
-export function WorkflowKindIcon({ kind }: { kind: string }) {
-  switch (resolveNodeIconKey(kind)) {
-    case 'web.search':
-      return <SearchOutlined />;
-    case 'hot.list':
-      return <FireOutlined />;
-    case 'history.read':
-      return <HistoryOutlined />;
-    case 'official.read':
-      return <GlobalOutlined />;
-    case 'evidence.select':
-      return <FilterOutlined />;
-    case 'ai.extract':
-      return <RobotOutlined />;
-    case 'rows.select':
-      return <SortAscendingOutlined />;
-    default:
-      return <QuestionCircleOutlined />;
-  }
-}
+export { WorkflowKindIcon };
 
 export const WorkflowBusinessNodeCard = memo(function WorkflowBusinessNodeCard({
   id,

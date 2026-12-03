@@ -270,7 +270,7 @@ export function WorkflowCreateView() {
         copyFromReleaseId: createMode === 'copy' ? copyReleaseId : undefined,
         timezone,
       });
-      message.success('栏目草稿已创建！点击右侧「保存并试跑」即可查看真实结果');
+      message.success('栏目草稿已创建，正在进入可视化画布工作台…');
       navigate(workflowDetailPath(created.id));
     } catch (err) {
       setSubmitError(describeAdminError(err));
@@ -560,7 +560,7 @@ export function WorkflowCreateView() {
                     disabled={!canSubmit}
                     onClick={() => void handleSubmit()}
                   >
-                    创建并进入编排工作台
+                    创建并进入画布工作台
                   </Button>
                   <Button onClick={() => navigate(WORKFLOWS_PATH)}>取消</Button>
                 </Space>

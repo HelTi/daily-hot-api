@@ -4,18 +4,14 @@ import {
   App as AntdApp,
   Button,
   Card,
-  Col,
   Collapse,
   Descriptions,
-  Empty,
   Flex,
   Input,
   InputNumber,
   Progress,
-  Row,
   Select,
   Space,
-  Spin,
   Table,
   Tabs,
   Tag,
@@ -25,7 +21,6 @@ import {
   ArrowLeftOutlined,
   CopyOutlined,
   ExportOutlined,
-  HistoryOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   RocketOutlined,
@@ -37,6 +32,7 @@ import type {
   AdminWorkflowSchedulePreviewResponse,
   AdminWorkflowVersionItem,
   TaskSchedulePlan,
+  WorkflowSpecV1,
 } from '@contracts';
 import {
   deleteWorkflowDraft,
@@ -63,14 +59,25 @@ import {
   PublishChannelModal,
   UnpublishChannelModal,
 } from './components/WorkflowActionModals';
-import { WorkflowReaderPreview } from './components/WorkflowReaderPreview';
 import { WorkflowSpecEditor } from './components/WorkflowSpecEditor';
-import { useWorkflowDraft } from './hooks/useWorkflowDraft';
+import { LazyWorkflowCanvasWorkspace } from './components/canvas/LazyWorkflowCanvas';
+import type { WorkflowCanvasFocusTarget } from './components/canvas/WorkflowCanvas';
+import { WorkflowDebugDock } from './components/canvas/WorkflowDebugDock';
+import { WorkflowNodeInspector } from './components/canvas/WorkflowNodeInspector';
+import { WorkflowOutputInspector } from './components/canvas/WorkflowOutputInspector';
+import { DRAFT_PENDING_FORMAL_RUN_WARNING } from './components/canvas/WorkflowPreviewPanel';
+import { WorkflowSettingsDrawer } from './components/canvas/WorkflowSettingsDrawer';
+import { useWorkflowEditor } from './hooks/useWorkflowEditor';
 import {
   useWorkflowPreviewPolling,
   useWorkflowRunPolling,
 } from './hooks/useWorkflowRunPolling';
 import { workflowRunDetailPath, WORKFLOWS_PATH } from './navigation';
+import {
+  WORKFLOW_OUTPUT_NODE_ID,
+  toWorkflowEditorDraft,
+} from './utils/workflowGraphAdapter';
+import { deleteNodeFromDraft } from './utils/workflowGraphOperations';
 import {
   COMMON_TIMEZONE_OPTIONS,
   describeSchedulePlan,
@@ -112,9 +119,9 @@ export function WorkflowDetailEditorView({
 }: {
   workflowId: string;
 }) {
-  const { message } = AntdApp.useApp();
-  const draft = useWorkflowDraft(workflowId);
-  const server = draft.server;
+  const { message, modal } = AntdApp.useApp();
+  const editor = useWorkflowEditor(workflowId);
+  const server = editor.server;
   const previewPoll = useWorkflowPreviewPolling(
     workflowId,
     server?.latestPreview ?? null,
@@ -125,6 +132,12 @@ export function WorkflowDetailEditorView({
     useState<AdminWorkflowCapabilitiesResponse | null>(null);
   const [runs, setRuns] = useState<AdminWorkflowRunItem[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
+
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [focusTarget, setFocusTarget] =
+    useState<WorkflowCanvasFocusTarget | null>(null);
+  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
 
   const [actionBusy, setActionBusy] = useState(false);
   const [publishWizardOpen, setPublishWizardOpen] = useState(false);
@@ -167,7 +180,7 @@ export function WorkflowDetailEditorView({
 
   const runPoll = useWorkflowRunPolling(workflowId, () => {
     void loadRuns();
-    void draft.reload({ keepLocalDraft: true });
+    void editor.reload({ keepLocalDraft: true });
   });
 
   useEffect(() => {
@@ -204,22 +217,27 @@ export function WorkflowDetailEditorView({
     return map;
   }, [capabilities]);
 
-  if (draft.status === 'loading') {
+  const knownCapabilityKinds = useMemo(
+    () => new Set((capabilities?.nodes ?? []).map((n) => n.kind as string)),
+    [capabilities],
+  );
+
+  if (editor.status === 'loading') {
     return <LoadingState text="正在加载简报工作台…" />;
   }
 
-  if (draft.status === 'error' || !server || !draft.localSpec) {
+  if (editor.status === 'error' || !server || !editor.draft) {
     return (
       <Flex vertical gap={12}>
         <Alert
           type="error"
           showIcon
           message="加载工作流失败"
-          description={draft.loadError ?? '栏目不存在或暂无权限'}
+          description={editor.loadError ?? '栏目不存在或暂无权限'}
         />
         <Space>
           <Button onClick={() => navigate(WORKFLOWS_PATH)}>返回列表</Button>
-          <Button type="primary" onClick={() => void draft.reload()}>
+          <Button type="primary" onClick={() => void editor.reload()}>
             重试
           </Button>
         </Space>
@@ -228,6 +246,7 @@ export function WorkflowDetailEditorView({
   }
 
   const archived = Boolean(server.archivedAt);
+  const currentDraft = editor.draft;
   const currentPreview = previewPoll.preview;
   const snapshotExpired = Boolean(
     currentPreview?.snapshotExpiresAt &&
@@ -238,11 +257,20 @@ export function WorkflowDetailEditorView({
   const canReplaySnapshot = Boolean(
     !archived && effectiveSnapshotId && !snapshotExpired,
   );
-
-  const previewStale = Boolean(
+  const hasPendingEditorDraft = server.editorDraft !== null;
+  const hasUnappliedCanvasChanges =
+    hasPendingEditorDraft || editor.isDraftDirty;
+  const isPreviewStale = Boolean(
     currentPreview &&
-    (draft.isDirty || currentPreview.draftHash !== server.draftHash),
+    (editor.isPreviewStale || currentPreview.draftHash !== server.draftHash),
   );
+  const isSavingAny = editor.savingDraft || editor.savingLayout;
+
+  const canUseAuxiliarySpecForm =
+    currentDraft.output.rows !== null &&
+    !currentDraft.nodes.some(
+      (n) => knownCapabilityKinds.size > 0 && !knownCapabilityKinds.has(n.kind),
+    );
 
   const copyText = (text: string, label: string) => {
     const full = text.startsWith('/')
@@ -255,24 +283,56 @@ export function WorkflowDetailEditorView({
     }
   };
 
-  const handleSaveDraft = async () => {
-    const updated = await draft.saveDraft();
-    if (updated) {
-      message.success(`草稿已保存（修订 #${updated.editRevision}）`);
+  const handleSaveCanvas = async () => {
+    if (
+      !editor.isDraftDirty &&
+      editor.isLayoutDirty &&
+      !hasPendingEditorDraft
+    ) {
+      const layoutRes = await editor.saveLayout();
+      if (layoutRes) {
+        message.success('画布布局已保存');
+      }
+      return null;
     }
-    return updated;
+
+    const res = await editor.saveDraft();
+    if (!res) return null;
+    if (res.valid) {
+      message.success(
+        `草稿已保存并校验通过（修订 #${res.workflow.editRevision}）`,
+      );
+    } else {
+      message.warning(
+        `已保存为待修复草稿（${res.issues.length} 项问题待修复）`,
+      );
+    }
+    return res;
   };
 
-  /** 一键保存并试跑：若草稿有未保存修改则先自动保存，再启动试跑/回放。 */
+  /** 保存并通过校验后触发实时试跑 / 快照回放。 */
   const handleSaveAndPreview = async (inputMode: 'live' | 'replay') => {
-    let targetDraftHash = server.draftHash;
-    if (draft.isDirty) {
-      const saved = await draft.saveDraft();
+    let latestWorkflow = editor.server ?? server;
+
+    if (editor.isDraftDirty) {
+      const saved = await editor.saveDraft();
       if (!saved) return;
-      targetDraftHash = saved.draftHash;
+      latestWorkflow = saved.workflow;
+      if (!saved.valid || latestWorkflow.editorDraft !== null) {
+        message.warning(
+          '当前草稿仍有待修复问题，请根据底部校验面板修复后再试跑',
+        );
+        return;
+      }
+    } else if (hasPendingEditorDraft) {
+      message.warning('存在待修复的画布编辑草稿，请先修复保存或放弃后再试跑');
+      return;
+    } else if (editor.isLayoutDirty) {
+      await editor.saveLayout();
     }
+
     await previewPoll.start({
-      draftHash: targetDraftHash,
+      draftHash: latestWorkflow.draftHash,
       inputMode,
       snapshotId:
         inputMode === 'replay' ? (effectiveSnapshotId ?? undefined) : undefined,
@@ -280,13 +340,24 @@ export function WorkflowDetailEditorView({
   };
 
   const handleOpenPublishWizard = async () => {
-    if (draft.isDirty) {
-      const saved = await draft.saveDraft();
+    let latestDetail = editor.server ?? server;
+    if (editor.isDraftDirty) {
+      const saved = await editor.saveDraft();
       if (!saved) return;
+      latestDetail = saved.workflow;
+      if (!saved.valid || latestDetail.editorDraft !== null) {
+        message.warning('存在待修复的草稿问题，请先修复或放弃后再保存执行版本');
+        return;
+      }
+    } else if (hasPendingEditorDraft) {
+      message.warning(
+        '存在待修复的画布编辑草稿，请先修复或放弃后再保存执行版本',
+      );
+      return;
     }
+
     // 已上线栏目的同契约小改动：尝试直接静默激活新版本，若跨主版则进入上线向导引导升级
-    if (server.visible && server.activeMajor !== null) {
-      const latestDetail = draft.server ?? server;
+    if (latestDetail.visible && latestDetail.activeMajor !== null) {
       const alreadyReleased = latestDetail.versions.find(
         (v) =>
           v.draftHash === latestDetail.draftHash &&
@@ -298,9 +369,9 @@ export function WorkflowDetailEditorView({
           const res = await publishWorkflowVersion(workflowId, {
             baseRevision: latestDetail.editRevision,
             draftHash: latestDetail.draftHash,
-            contractMajor: latestDetail.activeMajor ?? server.activeMajor,
+            contractMajor: latestDetail.activeMajor,
           });
-          await draft.reload();
+          await editor.reload();
           if (res.activation === 'active') {
             message.success(
               `已发布并激活版本 #${res.releaseNo}（v${res.contractMajor}），后续定时与手动出刊将立即采用新配置`,
@@ -317,33 +388,7 @@ export function WorkflowDetailEditorView({
     setPublishWizardOpen(true);
   };
 
-  const handleTriggerFormalRun = async () => {
-    let releaseId = server.activeReleaseId ?? server.latestReleaseId;
-    if (!releaseId || draft.isDirty) {
-      if (draft.isDirty) {
-        const saved = await draft.saveDraft();
-        if (!saved) return;
-      }
-      const cur = draft.server ?? server;
-      if (!cur.latestReleaseId) {
-        setActionBusy(true);
-        try {
-          const pub = await publishWorkflowVersion(workflowId, {
-            baseRevision: cur.editRevision,
-            draftHash: cur.draftHash,
-            contractMajor: cur.activeMajor ?? 1,
-          });
-          releaseId = pub.releaseId;
-          await draft.reload();
-        } catch (err) {
-          message.error(describeAdminError(err));
-          setActionBusy(false);
-          return;
-        }
-        setActionBusy(false);
-      }
-    }
-    if (!releaseId) return;
+  const executeFormalRun = async (releaseId: string) => {
     const runId = await runPoll.triggerAndPoll({ releaseId });
     if (runId) {
       message.info('已触发正式出刊，正在后台执行并同步状态…');
@@ -351,7 +396,105 @@ export function WorkflowDetailEditorView({
     }
   };
 
+  const handleTriggerFormalRun = async () => {
+    let releaseId = server.activeReleaseId ?? server.latestReleaseId;
+
+    // 已有已发布版本且画布有未生效改动：明确提示本次运行仅使用已发布版本
+    if (releaseId && hasUnappliedCanvasChanges) {
+      const targetReleaseId = releaseId;
+      modal.confirm({
+        title: '确认使用已发布版本立即出刊？',
+        content: DRAFT_PENDING_FORMAL_RUN_WARNING,
+        okText: '继续运行已发布版本',
+        cancelText: '取消',
+        onOk: () => executeFormalRun(targetReleaseId),
+      });
+      return;
+    }
+
+    if (!releaseId) {
+      let cur = editor.server ?? server;
+      if (editor.isDraftDirty) {
+        const saved = await editor.saveDraft();
+        if (!saved) return;
+        cur = saved.workflow;
+        if (!saved.valid || cur.editorDraft !== null) {
+          message.warning('当前画布尚有未修复问题，请修复后保存执行版本再出刊');
+          return;
+        }
+      } else if (cur.editorDraft !== null) {
+        message.warning('存在待修复草稿且尚无已发布版本，请先修复画布问题');
+        return;
+      }
+      setActionBusy(true);
+      try {
+        const pub = await publishWorkflowVersion(workflowId, {
+          baseRevision: cur.editRevision,
+          draftHash: cur.draftHash,
+          contractMajor: cur.activeMajor ?? 1,
+        });
+        releaseId = pub.releaseId;
+        await editor.reload();
+      } catch (err) {
+        message.error(describeAdminError(err));
+        setActionBusy(false);
+        return;
+      }
+      setActionBusy(false);
+    }
+
+    if (!releaseId) return;
+    await executeFormalRun(releaseId);
+  };
+
+  const handleResetPendingDraft = async () => {
+    const detail = await editor.resetPendingDraft();
+    if (detail) {
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      message.success('已放弃待修复草稿并恢复最近有效定义');
+    }
+  };
+
+  const handleLocateIssue = (target: { nodeId?: string; edgeId?: string }) => {
+    if (target.nodeId) {
+      setSelectedEdgeId(null);
+      setSelectedNodeId(target.nodeId);
+    } else if (target.edgeId) {
+      setSelectedNodeId(null);
+      setSelectedEdgeId(target.edgeId);
+    }
+    setFocusTarget({
+      nodeId: target.nodeId,
+      edgeId: target.edgeId,
+      nonce: Date.now(),
+    });
+  };
+
+  const handleDeleteNodeFromInspector = (nodeId: string) => {
+    const res = deleteNodeFromDraft(
+      currentDraft,
+      editor.layout,
+      nodeId,
+      capabilities?.graphLimits,
+    );
+    if (!res.ok) {
+      message.warning(res.message);
+      return;
+    }
+    editor.applyDraftChange(res.draft, { layout: res.layout });
+    if (selectedNodeId === nodeId) {
+      setSelectedNodeId(null);
+    }
+  };
+
   const handleRollback = async (targetReleaseId: string) => {
+    if (hasPendingEditorDraft || editor.isDraftDirty) {
+      message.warning(
+        '存在未保存或待修复的画布草稿，请先修复保存或放弃后再回滚',
+      );
+      return;
+    }
     setActionBusy(true);
     try {
       const res = await rollbackWorkflowVersion(workflowId, {
@@ -359,7 +502,7 @@ export function WorkflowDetailEditorView({
         targetReleaseId,
       });
       message.success(`已回滚并生成新版本 #${res.releaseNo}`);
-      await draft.reload();
+      await editor.reload();
     } catch (err) {
       message.error(describeAdminError(err));
     } finally {
@@ -374,7 +517,7 @@ export function WorkflowDetailEditorView({
         baseRevision: server.editRevision,
         visible: false,
       });
-      draft.syncServerDetail(updated, draft.isDirty);
+      editor.syncServerDetail(updated, editor.isDirty);
       setUnpublishOpen(false);
       message.success('栏目已下线，公开链接现已关闭');
     } catch (err) {
@@ -393,7 +536,7 @@ export function WorkflowDetailEditorView({
         plan: schedPlan,
         timezone: schedTimezone,
       });
-      draft.syncServerDetail(updated, draft.isDirty);
+      editor.syncServerDetail(updated, editor.isDirty);
       setPauseOpen(false);
       message.success(enabled ? '自动更新排期已启用' : '自动更新排期已暂停');
     } catch (err) {
@@ -404,14 +547,13 @@ export function WorkflowDetailEditorView({
   };
 
   const handlePreviewSchedule = async () => {
-    if (!draft.localSpec) return;
     setSchedPreviewLoading(true);
     setSchedPreviewError(null);
     try {
       const res = await previewWorkflowSchedule({
         plan: schedPlan,
         timezone: schedTimezone,
-        window: draft.localSpec.window,
+        window: currentDraft.window,
       });
       setSchedPreview(res);
     } catch (err) {
@@ -435,7 +577,7 @@ export function WorkflowDetailEditorView({
           articleReads: dailyArticleLimit,
         },
       });
-      draft.syncServerDetail(updated, draft.isDirty);
+      editor.syncServerDetail(updated, editor.isDirty);
       message.success('栏目信息与每日配额上限已保存');
     } catch (err) {
       message.error(describeAdminError(err));
@@ -451,7 +593,7 @@ export function WorkflowDetailEditorView({
         baseRevision: server.editRevision,
         action,
       });
-      draft.syncServerDetail(updated, draft.isDirty);
+      editor.syncServerDetail(updated, editor.isDirty);
       message.success(action === 'archive' ? '栏目已归档' : '栏目已恢复');
     } catch (err) {
       message.error(describeAdminError(err));
@@ -505,7 +647,11 @@ export function WorkflowDetailEditorView({
             {describeSchedulePlan(server.schedulePlan, server.scheduleEnabled)}
           </Tag>
           {archived && <Tag color="default">已归档</Tag>}
-          {draft.isDirty && <Tag color="orange">有未保存改动</Tag>}
+          {hasPendingEditorDraft && <Tag color="warning">存在待修复草稿</Tag>}
+          {editor.isDraftDirty && <Tag color="orange">业务有未保存改动</Tag>}
+          {!editor.isDraftDirty && editor.isLayoutDirty && (
+            <Tag color="default">布局有未保存改动</Tag>
+          )}
         </Space>
 
         <Space wrap>
@@ -522,36 +668,46 @@ export function WorkflowDetailEditorView({
           <Button
             icon={<ReloadOutlined />}
             onClick={() => {
-              void draft.reload();
+              void editor.reload();
               void loadRuns();
             }}
           >
             刷新
           </Button>
-          {!archived && draft.isDirty && (
+          {!archived && editor.isDirty && (
             <Button
               icon={<SaveOutlined />}
-              loading={draft.saving}
-              onClick={() => void handleSaveDraft()}
+              loading={isSavingAny}
+              onClick={() => void handleSaveCanvas()}
             >
-              仅保存草稿
+              保存草稿
             </Button>
           )}
           {!archived && (
             <Button
-              type={server.visible && !draft.isDirty ? 'default' : 'primary'}
+              type={
+                server.visible && !editor.isDraftDirty ? 'default' : 'primary'
+              }
               icon={<PlayCircleOutlined />}
-              loading={draft.saving || previewPoll.polling}
+              loading={isSavingAny || previewPoll.polling}
               onClick={() => void handleSaveAndPreview('live')}
             >
-              {draft.isDirty ? '保存并试跑' : '实时试跑'}
+              {editor.isDraftDirty ? '保存并试跑' : '实时试跑'}
+            </Button>
+          )}
+          {!archived && canReplaySnapshot && (
+            <Button
+              disabled={previewPoll.polling}
+              onClick={() => void handleSaveAndPreview('replay')}
+            >
+              快照回放调优
             </Button>
           )}
           {!archived && (
             <Button
               type="primary"
               icon={<RocketOutlined />}
-              loading={actionBusy || draft.saving}
+              loading={actionBusy || isSavingAny}
               onClick={() => void handleOpenPublishWizard()}
             >
               {server.visible ? '发布改动 / 升版' : '一键上线公开'}
@@ -594,21 +750,29 @@ export function WorkflowDetailEditorView({
         />
       )}
 
-      {draft.conflict && (
+      {editor.conflict && (
         <Alert
           type="warning"
           showIcon
-          message="草稿版本冲突"
-          description={draft.conflict.message}
+          message="草稿或画布布局版本冲突"
+          description={editor.conflict.message}
           action={
-            <Button size="small" onClick={() => void draft.reload()}>
+            <Button size="small" onClick={() => void editor.reload()}>
               重新加载最新配置
             </Button>
           }
         />
       )}
-      {draft.saveError && (
-        <Alert type="error" showIcon message={draft.saveError} />
+      {editor.saveError && (
+        <Alert type="error" showIcon message={editor.saveError} />
+      )}
+      {previewPoll.error && (
+        <Alert
+          type="error"
+          showIcon
+          message="试跑请求未成功"
+          description={previewPoll.error}
+        />
       )}
 
       <Tabs
@@ -617,246 +781,189 @@ export function WorkflowDetailEditorView({
         items={[
           {
             key: 'workbench',
-            label: '编排与试跑工作台',
+            label: '画布编排与试跑工作台',
             children: (
-              <Row gutter={[16, 16]}>
-                <Col xs={24} xl={13}>
-                  <WorkflowSpecEditor
-                    workflowId={workflowId}
-                    baseRevision={server.editRevision}
-                    spec={draft.localSpec}
-                    capabilities={capabilities}
-                    disabled={archived}
-                    onChange={draft.updateLocalSpec}
-                    onApplyScheduleSuggestion={(plan, tz) => {
-                      if (plan.frequency !== 'minutes') {
-                        setSchedPlan(plan);
+              <Flex vertical gap={14} style={{ minWidth: 0 }}>
+                <LazyWorkflowCanvasWorkspace
+                  workflowName={server.name}
+                  workflowSlug={server.slug}
+                  draft={currentDraft}
+                  layout={editor.layout}
+                  capabilities={capabilities?.nodes ?? []}
+                  limits={capabilities?.graphLimits}
+                  issues={editor.validationIssues}
+                  hotSourceTitleMap={sourceTitleMap}
+                  editorStatus={editor.effectiveEditorStatus}
+                  hasPendingEditorDraft={hasPendingEditorDraft}
+                  isDraftDirty={editor.isDraftDirty}
+                  isLayoutDirty={editor.isLayoutDirty}
+                  validating={editor.validating}
+                  savingDraft={editor.savingDraft}
+                  savingLayout={editor.savingLayout}
+                  canUndo={editor.canUndo}
+                  canRedo={editor.canRedo}
+                  selectedNodeId={selectedNodeId}
+                  selectedEdgeId={selectedEdgeId}
+                  focusTarget={focusTarget}
+                  onSelectNode={setSelectedNodeId}
+                  onSelectEdge={setSelectedEdgeId}
+                  onApplyDraftAndLayout={(nextDraft, nextLayout, opts) =>
+                    editor.applyDraftChange(nextDraft, {
+                      layout: nextLayout,
+                      ...opts,
+                    })
+                  }
+                  onCommitDragEnd={editor.commitDragEnd}
+                  onUndo={editor.undo}
+                  onRedo={editor.redo}
+                  onAutoLayout={() => editor.applyAutoLayout()}
+                  onSaveDraft={() => void handleSaveCanvas()}
+                  onValidateNow={() => void editor.validateNow()}
+                  onOpenSettings={() => setSettingsDrawerOpen(true)}
+                  onRunPreview={() => void handleSaveAndPreview('live')}
+                  onSaveVersion={() => void handleOpenPublishWizard()}
+                  onResetPendingDraft={() => void handleResetPendingDraft()}
+                  previewRunning={previewPoll.polling}
+                  publishing={actionBusy}
+                  inspectorPanel={
+                    selectedNodeId === WORKFLOW_OUTPUT_NODE_ID ? (
+                      <WorkflowOutputInspector
+                        draft={currentDraft}
+                        layout={editor.layout}
+                        capabilities={capabilities?.nodes ?? []}
+                        issues={editor.validationIssues}
+                        onApplyDraftAndLayout={(nextDraft, nextLayout, opts) =>
+                          editor.applyDraftChange(nextDraft, {
+                            layout: nextLayout,
+                            ...opts,
+                          })
+                        }
+                      />
+                    ) : selectedNodeId ? (
+                      <WorkflowNodeInspector
+                        nodeId={selectedNodeId}
+                        draft={currentDraft}
+                        layout={editor.layout}
+                        capabilities={capabilities?.nodes ?? []}
+                        hotSourceCatalog={capabilities?.hotSourceCatalog ?? []}
+                        officialPolicies={capabilities?.officialPolicies ?? []}
+                        providers={
+                          capabilities?.providers ?? {
+                            openaiConfigured: false,
+                            tavilyConfigured: false,
+                            deepseekSearchConfigured: false,
+                          }
+                        }
+                        issues={editor.validationIssues}
+                        onApplyDraftAndLayout={(nextDraft, nextLayout, opts) =>
+                          editor.applyDraftChange(nextDraft, {
+                            layout: nextLayout,
+                            ...opts,
+                          })
+                        }
+                        onDeleteNode={handleDeleteNodeFromInspector}
+                      />
+                    ) : undefined
+                  }
+                  bottomPanel={
+                    <WorkflowDebugDock
+                      workflowId={workflowId}
+                      server={server}
+                      draft={currentDraft}
+                      layout={editor.layout}
+                      capabilities={capabilities?.nodes ?? []}
+                      hotSourceTitleMap={sourceTitleMap}
+                      serverIssues={editor.validationIssues}
+                      preview={currentPreview}
+                      isPreviewStale={isPreviewStale}
+                      previewRunning={previewPoll.polling}
+                      onLocateIssue={handleLocateIssue}
+                      onTriggerLivePreview={() =>
+                        void handleSaveAndPreview('live')
                       }
-                      setSchedTimezone(tz);
-                      setActiveTab('settings');
-                      message.info(
-                        '已填入推荐排期，确认无误后点击「保存并启用排期」即可',
-                      );
-                    }}
-                  />
-                </Col>
+                      onApplyCompiledSuggestion={(spec) =>
+                        editor.applyCompiledSuggestion(spec)
+                      }
+                      onApplyScheduleSuggestion={(plan, tz) => {
+                        if (plan.frequency && plan.frequency !== 'minutes') {
+                          setSchedPlan(plan as TaskSchedulePlan);
+                        }
+                        setSchedTimezone(tz);
+                        setSettingsDrawerOpen(true);
+                        message.info(
+                          '已填入 AI 推荐排期，请在「流程设置与执行计划」抽屉确认保存',
+                        );
+                      }}
+                    />
+                  }
+                />
 
-                <Col xs={24} xl={11}>
-                  <Card
-                    size="small"
-                    style={{ position: 'sticky', top: 16 }}
-                    title={
-                      <Space wrap>
-                        <span>试跑预览与溯源核验</span>
-                        {currentPreview && (
-                          <Tag color={runStateColor(currentPreview.state)}>
-                            {formatRunState(currentPreview.state)} ·{' '}
-                            {currentPreview.inputMode === 'replay'
-                              ? '快照回放'
-                              : '实时采集'}
-                          </Tag>
-                        )}
-                      </Space>
-                    }
-                    extra={
-                      <Space size={6} wrap>
+                {!previewPoll.polling &&
+                  currentPreview?.state === 'success' &&
+                  currentPreview.payload !== null &&
+                  !isPreviewStale &&
+                  !server.visible &&
+                  !archived && (
+                    <Alert
+                      type="success"
+                      showIcon
+                      message="试跑结果核验通过！可直接免配额上线"
+                      description="上线向导支持直接将本次试跑结果晋升为公开首期，无需重复调用 AI 模型。"
+                      action={
                         <Button
                           size="small"
                           type="primary"
-                          icon={<PlayCircleOutlined />}
+                          icon={<RocketOutlined />}
+                          onClick={() => void handleOpenPublishWizard()}
+                        >
+                          一键上线公开
+                        </Button>
+                      }
+                    />
+                  )}
+
+                <Collapse
+                  size="small"
+                  items={[
+                    {
+                      key: 'auxiliary-form',
+                      label:
+                        '辅助表单 / JSON 检视视图（与上方画布共享同一草稿）',
+                      children: canUseAuxiliarySpecForm ? (
+                        <WorkflowSpecEditor
+                          workflowId={workflowId}
+                          baseRevision={server.editRevision}
+                          spec={currentDraft as WorkflowSpecV1}
+                          capabilities={capabilities}
                           disabled={archived}
-                          loading={draft.saving || previewPoll.polling}
-                          onClick={() => void handleSaveAndPreview('live')}
-                        >
-                          {draft.isDirty ? '保存并试跑' : '实时试跑'}
-                        </Button>
-                        <Button
-                          size="small"
-                          icon={<HistoryOutlined />}
-                          disabled={!canReplaySnapshot || previewPoll.polling}
-                          onClick={() => void handleSaveAndPreview('replay')}
-                          title="复用上次采集快照直接测试新提示词或排序，不消耗搜索与网页抓取配额"
-                        >
-                          快照回放调优
-                        </Button>
-                      </Space>
-                    }
-                  >
-                    <Flex vertical gap={12}>
-                      {previewPoll.error && (
-                        <Alert
-                          type="error"
-                          showIcon
-                          message="试跑请求未成功"
-                          description={previewPoll.error}
-                        />
-                      )}
-
-                      {previewStale && !previewPoll.polling && (
-                        <Alert
-                          type="warning"
-                          showIcon
-                          message="左侧配置已修改，下方展示的是上一版试跑结果"
-                          action={
-                            <Button
-                              size="small"
-                              type="primary"
-                              onClick={() => void handleSaveAndPreview('live')}
-                            >
-                              保存并重跑
-                            </Button>
+                          onChange={(nextSpec) =>
+                            editor.applyDraftChange(
+                              toWorkflowEditorDraft(nextSpec),
+                            )
                           }
+                          onApplyScheduleSuggestion={(plan, tz) => {
+                            if (plan.frequency !== 'minutes') {
+                              setSchedPlan(plan);
+                            }
+                            setSchedTimezone(tz);
+                            setSettingsDrawerOpen(true);
+                            message.info(
+                              '已填入推荐排期，请在设置抽屉中确认并保存',
+                            );
+                          }}
                         />
-                      )}
-
-                      {previewPoll.polling && (
-                        <Card
-                          size="small"
-                          style={{ textAlign: 'center', padding: 18 }}
-                        >
-                          <Flex vertical align="center" gap={8}>
-                            <Spin />
-                            <Typography.Text>
-                              正在执行数据采集、去重与结构化提炼，通常需要 5–25
-                              秒…
-                            </Typography.Text>
-                          </Flex>
-                        </Card>
-                      )}
-
-                      {!currentPreview && !previewPoll.polling && (
-                        <Empty
-                          image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description={
-                            <Flex vertical gap={4} align="center">
-                              <Typography.Text>
-                                尚未运行过试跑预览
-                              </Typography.Text>
-                              <Typography.Text
-                                type="secondary"
-                                style={{ fontSize: 12 }}
-                              >
-                                点击右上角「实时试跑」即可在不影响公开读者的情况下预览本期成稿与原始摘录。
-                              </Typography.Text>
-                            </Flex>
-                          }
-                        >
-                          {!archived && (
-                            <Button
-                              type="primary"
-                              icon={<PlayCircleOutlined />}
-                              onClick={() => void handleSaveAndPreview('live')}
-                            >
-                              立即试跑当前配置
-                            </Button>
-                          )}
-                        </Empty>
-                      )}
-
-                      {currentPreview && !previewPoll.polling && (
-                        <>
-                          {currentPreview.usage && (
-                            <Flex
-                              justify="space-between"
-                              align="center"
-                              wrap
-                              style={{
-                                fontSize: 12,
-                                color: '#8c8c8c',
-                                background: '#fafafa',
-                                padding: '6px 10px',
-                                borderRadius: 6,
-                              }}
-                            >
-                              <span>
-                                消耗：模型 {currentPreview.usage.modelCalls} 次
-                                · 搜索 {currentPreview.usage.searchCalls} 次 ·
-                                精读 {currentPreview.usage.articleReads} 篇
-                              </span>
-                              <span>
-                                {currentPreview.usage.durationMs !== undefined
-                                  ? `耗时 ${(currentPreview.usage.durationMs / 1000).toFixed(1)}s · `
-                                  : ''}
-                                {formatInTimezone(
-                                  currentPreview.finishedAt ??
-                                    currentPreview.createdAt,
-                                  server.timezone,
-                                )}
-                              </span>
-                            </Flex>
-                          )}
-
-                          {currentPreview.state === 'failed' ? (
-                            <Flex vertical gap={10}>
-                              <Alert
-                                type="error"
-                                showIcon
-                                message="本次试跑未通过"
-                                description={
-                                  currentPreview.errorMessage ??
-                                  '请检查下方节点执行漏斗定位失败原因'
-                                }
-                              />
-                              <WorkflowReaderPreview
-                                readerView={null}
-                                provenance={null}
-                                diagnostics={currentPreview.diagnostics}
-                                timezone={server.timezone}
-                                sourceTitleMap={sourceTitleMap}
-                              />
-                            </Flex>
-                          ) : (
-                            <WorkflowReaderPreview
-                              readerView={currentPreview.readerPreview}
-                              provenance={currentPreview.provenance}
-                              evidenceMap={currentPreview.evidenceMap}
-                              diagnostics={currentPreview.diagnostics}
-                              diff={currentPreview.diff}
-                              payload={currentPreview.payload}
-                              timezone={server.timezone}
-                              sourceTitleMap={sourceTitleMap}
-                              badges={[
-                                {
-                                  label:
-                                    currentPreview.inputMode === 'replay'
-                                      ? '快照回放验证'
-                                      : '实时试跑通过',
-                                  color: 'green',
-                                },
-                              ]}
-                            />
-                          )}
-
-                          {currentPreview.state === 'success' &&
-                            currentPreview.payload !== null &&
-                            !previewStale &&
-                            !server.visible &&
-                            !archived && (
-                              <Alert
-                                type="success"
-                                showIcon
-                                message="试跑结果核验通过！可直接免配额上线"
-                                description="上线向导支持直接将本次试跑结果晋升为公开首期，无需重复调用 AI 模型。"
-                                action={
-                                  <Button
-                                    size="small"
-                                    type="primary"
-                                    icon={<RocketOutlined />}
-                                    onClick={() =>
-                                      void handleOpenPublishWizard()
-                                    }
-                                  >
-                                    一键上线公开
-                                  </Button>
-                                }
-                              />
-                            )}
-                        </>
-                      )}
-                    </Flex>
-                  </Card>
-                </Col>
-              </Row>
+                      ) : (
+                        <Alert
+                          type="info"
+                          showIcon
+                          message="传统表单视图暂不可用"
+                          description="当前画布尚未连接输出终点或包含只读历史节点，请直接在上方画布或列表辅助视图中完成连线修复。"
+                        />
+                      ),
+                    },
+                  ]}
+                />
+              </Flex>
             ),
           },
           {
@@ -1244,13 +1351,13 @@ export function WorkflowDetailEditorView({
                           >
                             未来 7 天最大资源消耗估算：模型{' '}
                             {schedPreview.runsInNext7Days *
-                              draft.localSpec.limits.modelCalls}{' '}
+                              currentDraft.limits.modelCalls}{' '}
                             次、搜索{' '}
                             {schedPreview.runsInNext7Days *
-                              draft.localSpec.limits.searchCalls}{' '}
+                              currentDraft.limits.searchCalls}{' '}
                             次、网页精读{' '}
                             {schedPreview.runsInNext7Days *
-                              draft.localSpec.limits.articleReads}{' '}
+                              currentDraft.limits.articleReads}{' '}
                             篇。
                           </Typography.Text>
                           {schedPreview.slots.map((slot, idx) => (
@@ -1497,13 +1604,28 @@ export function WorkflowDetailEditorView({
         sourceTitleMap={sourceTitleMap}
         onClose={() => setPublishWizardOpen(false)}
         onWorkflowUpdated={(updated) => {
-          draft.syncServerDetail(updated, draft.isDirty);
+          editor.syncServerDetail(updated, editor.isDirty);
           void loadRuns();
         }}
         onRunsChanged={() => {
           void loadRuns();
-          void draft.reload({ keepLocalDraft: true });
+          void editor.reload({ keepLocalDraft: true });
         }}
+      />
+
+      <WorkflowSettingsDrawer
+        open={settingsDrawerOpen}
+        onClose={() => setSettingsDrawerOpen(false)}
+        workflowId={workflowId}
+        server={server}
+        draft={currentDraft}
+        layout={editor.layout}
+        onApplyDraftAndLayout={(nextDraft, nextLayout, opts) =>
+          editor.applyDraftChange(nextDraft, { layout: nextLayout, ...opts })
+        }
+        onSyncServerDetail={(updated, keepLocal) =>
+          editor.syncServerDetail(updated, keepLocal)
+        }
       />
 
       <PauseScheduleModal

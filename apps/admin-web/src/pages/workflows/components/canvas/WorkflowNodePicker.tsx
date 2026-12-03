@@ -17,7 +17,7 @@ import {
   listCompatibleNodeKindsForAppend,
   listCompatibleNodeKindsForEdgeInsert,
 } from '../../utils/workflowGraphOperations';
-import { WorkflowKindIcon } from './WorkflowNodeCard';
+import { WorkflowKindIcon } from './WorkflowKindIcon';
 import {
   WORKFLOW_CATEGORY_META,
   WORKFLOW_PORT_LABELS,

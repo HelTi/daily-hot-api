@@ -573,5 +573,244 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
         .expect(404);
       expect(afterUnpubApi.headers['cache-control']).toBe('no-store');
     }, 30_000);
+
+    it('supports legacy workflows without migration, pending canvas drafts, 409 guards, and immutable preview snapshots across mid-flight canvas edits', async () => {
+      // 1. 能力目录包含画布特性开关与节点/布局容量约束
+      const capsRes = await adminRead('/capabilities').expect(200);
+      expect(capsRes.body.editorFeatures).toEqual({ canvas: true });
+      expect(capsRes.body.graphLimits).toMatchObject({
+        maxNodes: 16,
+        maxAiExtractNodes: 1,
+        outputNodeId: '__output__',
+      });
+
+      // 2. 创建正式模板栏目并抹除 editor* 字段，模拟未迁移存量旧栏目
+      const created = await adminWrite('post', '')
+        .send({
+          slug: 'canvas-phase1-e2e',
+          name: '画布闭环验证栏目',
+          templateId: 'official-announcements',
+          timezone: 'Asia/Shanghai',
+        })
+        .expect(201);
+      const wfId: string = created.body.id;
+
+      await connection.collection<{ _id: string }>('workflows').updateOne(
+        { _id: wfId },
+        {
+          $unset: {
+            editorDraft: '',
+            editorRevision: '',
+            editorBaseDraftHash: '',
+            editorLayout: '',
+            layoutRevision: '',
+            layoutUpdatedAt: '',
+          },
+        },
+      );
+
+      const legacyRead = await adminRead(`/${wfId}`).expect(200);
+      expect(legacyRead.body.editorDraft).toBeNull();
+      expect(legacyRead.body.editorRevision).toBe(0);
+      expect(legacyRead.body.editorLayout).toBeNull();
+      expect(legacyRead.body.layoutRevision).toBe(0);
+      expect(legacyRead.body.editorStatus).toBe('ready');
+
+      const originalDraft = legacyRead.body.draftSpec;
+      const originalHash: string = legacyRead.body.draftHash;
+      const baseEditRev: number = legacyRead.body.editRevision;
+      const updatedAtBeforeLayout: string = legacyRead.body.updatedAt;
+
+      // 3. 保存未连完的画布半成品草稿（output.rows: null）+ 初始布局（旧记录首次 CAS 写 0/null）
+      const pendingDraft = {
+        ...originalDraft,
+        output: {
+          ...originalDraft.output,
+          rows: null,
+        },
+      };
+      const initialLayout = {
+        formatVersion: 1,
+        nodes: {
+          search: { x: 80, y: 120 },
+          __output__: { x: 840, y: 120 },
+        },
+      };
+      const savedPending = await adminWrite('patch', `/${wfId}/editor-draft`)
+        .send({
+          baseRevision: baseEditRev,
+          baseEditorRevision: 0,
+          draft: pendingDraft,
+          layout: {
+            baseLayoutRevision: 0,
+            value: initialLayout,
+          },
+        })
+        .expect(200);
+
+      expect(savedPending.body.valid).toBe(false);
+      expect(savedPending.body.issues.length).toBeGreaterThan(0);
+      expect(savedPending.body.workflow.editorStatus).toBe('pending');
+      expect(savedPending.body.workflow.editorDraft).not.toBeNull();
+      expect(savedPending.body.workflow.editRevision).toBe(baseEditRev);
+      expect(savedPending.body.workflow.editorRevision).toBe(1);
+      expect(savedPending.body.workflow.layoutRevision).toBe(1);
+
+      // 4. 待修复草稿期间拦截旧 draft 保存、试跑与发布（409 workflow_editor_draft_pending）
+      const draftConflict = await adminWrite('patch', `/${wfId}/draft`)
+        .send({ baseRevision: baseEditRev, spec: originalDraft })
+        .expect(409);
+      expect(draftConflict.body.code).toBe('workflow_editor_draft_pending');
+
+      const previewConflict = await adminWrite('post', `/${wfId}/previews`)
+        .set('Idempotency-Key', randomUUID())
+        .send({ draftHash: originalHash, inputMode: 'live' })
+        .expect(409);
+      expect(previewConflict.body.code).toBe('workflow_editor_draft_pending');
+
+      const publishConflict = await adminWrite('post', `/${wfId}/publish`)
+        .send({
+          baseRevision: baseEditRev,
+          draftHash: originalHash,
+          contractMajor: 1,
+        })
+        .expect(409);
+      expect(publishConflict.body.code).toBe('workflow_editor_draft_pending');
+
+      // 5. 单独更新画布布局只递增 layoutRevision，不改变业务 updatedAt
+      const movedLayout = {
+        formatVersion: 1,
+        nodes: {
+          search: { x: 160, y: 180, displayName: '搜索线索' },
+          __output__: { x: 920, y: 180 },
+        },
+      };
+      const layoutSaved = await adminWrite('patch', `/${wfId}/editor-layout`)
+        .send({
+          baseEditorRevision: 1,
+          baseLayoutRevision: 1,
+          layout: movedLayout,
+        })
+        .expect(200);
+      expect(layoutSaved.body.layoutRevision).toBe(2);
+
+      const afterLayoutDetail = await adminRead(`/${wfId}`).expect(200);
+      expect(afterLayoutDetail.body.updatedAt).toBe(updatedAtBeforeLayout);
+      expect(afterLayoutDetail.body.layoutRevision).toBe(2);
+
+      // 6. 补齐输出连线修复草稿，自动清空 editorDraft 并解锁试跑/发布
+      const repairedSave = await adminWrite('patch', `/${wfId}/editor-draft`)
+        .send({
+          baseRevision: baseEditRev,
+          baseEditorRevision: 1,
+          draft: {
+            ...pendingDraft,
+            output: {
+              ...pendingDraft.output,
+              rows: 'final',
+            },
+          },
+        })
+        .expect(200);
+      expect(repairedSave.body.valid).toBe(true);
+      expect(repairedSave.body.workflow.editorDraft).toBeNull();
+      expect(repairedSave.body.workflow.editorStatus).toBe('ready');
+
+      const draftHashA: string = repairedSave.body.workflow.draftHash;
+      const editRevAfterRepair: number =
+        repairedSave.body.workflow.editRevision;
+      const editorRevAfterRepair: number =
+        repairedSave.body.workflow.editorRevision;
+
+      // 发布定义 A 为执行版本 A
+      const publishedA = await adminWrite('post', `/${wfId}/publish`)
+        .send({
+          baseRevision: editRevAfterRepair,
+          draftHash: draftHashA,
+          contractMajor: 1,
+        })
+        .expect(200);
+      const releaseIdA: string = publishedA.body.releaseId;
+      const editRevAfterPubA: number = publishedA.body.editRevision;
+
+      // 7. 入队基于定义 A 的试跑后，立即改画布为定义 B；断言试跑与晋升首期仍使用原快照 A
+      const queuedPreview = await adminWrite('post', `/${wfId}/previews`)
+        .set('Idempotency-Key', randomUUID())
+        .send({ draftHash: draftHashA, inputMode: 'live' })
+        .expect(202);
+      const previewId: string = queuedPreview.body.previewId;
+
+      const updatedToB = await adminWrite('patch', `/${wfId}/editor-draft`)
+        .send({
+          baseRevision: editRevAfterPubA,
+          baseEditorRevision: editorRevAfterRepair,
+          draft: {
+            ...repairedSave.body.normalizedSpec,
+            window: { hours: 12, basis: 'publishedAt' },
+          },
+        })
+        .expect(200);
+      expect(updatedToB.body.valid).toBe(true);
+      const draftHashB: string = updatedToB.body.workflow.draftHash;
+      expect(draftHashB).not.toBe(draftHashA);
+
+      let finishedPreview: {
+        state: string;
+        draftHash: string;
+        windowStart: string | null;
+        asOf: string | null;
+      } = {
+        state: 'queued',
+        draftHash: '',
+        windowStart: null,
+        asOf: null,
+      };
+      await waitUntil(async () => {
+        const res = await adminRead(`/${wfId}/previews/${previewId}`).expect(
+          200,
+        );
+        finishedPreview = res.body;
+        return (
+          finishedPreview.state === 'success' ||
+          finishedPreview.state === 'failed'
+        );
+      }, 'canvas immutable preview completion');
+
+      expect(finishedPreview.state).toBe('success');
+      expect(finishedPreview.draftHash).toBe(draftHashA);
+      expect(finishedPreview.windowStart).toBeTruthy();
+      expect(finishedPreview.asOf).toBeTruthy();
+
+      // 8. 从该试跑免配额晋升首期，断言使用原快照固化的 windowStart / asOf
+      const promotedRun = await adminWrite('post', `/${wfId}/runs`)
+        .set('Idempotency-Key', randomUUID())
+        .send({ releaseId: releaseIdA, fromPreviewId: previewId })
+        .expect(202);
+      const promotedRunId: string = promotedRun.body.runId;
+
+      let runResult: {
+        state: string;
+        outcome: string | null;
+        windowStart: string;
+        asOf: string;
+      } = {
+        state: 'queued',
+        outcome: null,
+        windowStart: '',
+        asOf: '',
+      };
+      await waitUntil(async () => {
+        const res = await adminRead(`/${wfId}/runs/${promotedRunId}`).expect(
+          200,
+        );
+        runResult = res.body;
+        return runResult.state === 'success' || runResult.state === 'failed';
+      }, 'promoted formal run completion');
+
+      expect(runResult.state).toBe('success');
+      expect(runResult.outcome).toBe('edition');
+      expect(runResult.windowStart).toBe(finishedPreview.windowStart);
+      expect(runResult.asOf).toBe(finishedPreview.asOf);
+    }, 30_000);
   });
 });

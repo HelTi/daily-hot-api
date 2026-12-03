@@ -38,7 +38,7 @@ import {
 import { reorderNodeInputs } from '../../utils/workflowGraphOperations';
 import { WORKFLOW_UI_HARD_LIMITS } from '../../utils/workflowLabels';
 import { WorkflowFieldPicker } from './WorkflowFieldPicker';
-import { WorkflowKindIcon } from './WorkflowNodeCard';
+import { WorkflowKindIcon } from './WorkflowKindIcon';
 import { WORKFLOW_PORT_LABELS } from './workflowCanvasHelpers';
 
 const FIELD_KEY_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/;
