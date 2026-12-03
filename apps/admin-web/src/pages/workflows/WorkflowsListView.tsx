@@ -102,7 +102,7 @@ export function WorkflowsListView() {
             JSON 接口。
           </Typography.Text>
         </div>
-        <Space>
+        <Space wrap>
           <Button
             icon={<ReloadOutlined />}
             onClick={() => void load()}
@@ -218,11 +218,11 @@ export function WorkflowsListView() {
           wrap
           style={{ marginBottom: 12 }}
         >
-          <Flex gap={12} align="center" wrap>
+          <Flex gap={12} align="center" wrap style={{ minWidth: 0 }}>
             <Input.Search
               allowClear
               placeholder="按来源过滤（如 cls、36kr 或官网策略名）"
-              style={{ width: 290 }}
+              style={{ width: 290, maxWidth: '100%' }}
               value={sourceDependency}
               onChange={(e) => setSourceDependency(e.target.value)}
               onSearch={() => void load()}
@@ -270,6 +270,7 @@ export function WorkflowsListView() {
             rowKey="id"
             loading={loading}
             dataSource={items}
+            scroll={{ x: true }}
             pagination={{ pageSize: 20, hideOnSinglePage: true }}
             columns={[
               {

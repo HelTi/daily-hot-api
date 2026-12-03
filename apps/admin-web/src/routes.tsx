@@ -332,7 +332,7 @@ function AppLayout({ children }: { children: ReactNode }) {
             minHeight: 'calc(100vh - 64px)',
           }}
         >
-          <div style={{ maxWidth: 1200, margin: '0 auto' }}>{children}</div>
+          {children}
         </Layout.Content>
       </Layout>
     </Layout>
