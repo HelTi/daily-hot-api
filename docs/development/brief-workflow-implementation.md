@@ -1,10 +1,10 @@
 # 自定义简报工作流实施与验收
 
-**实施提案 · 2026-12-02 · 面向后端、前端、测试与运维**
+**实施与演进计划 · 更新于 2026-12-03 · 面向后端、前端、测试与运维**
 
 > [!NOTE]
-> **实施进展（2026-12-02 · 分支 `ai-workflow`）**
-> 阶段 1–5 已在代码中落地并通过构建、Lint、单元测试及真实 MongoDB 6.0.5 集成与端到端测试；剩余阶段 6（试点上线与运维演练）。详细状态与实施期间修正的问题见文末[实施进度与问题记录](#实施进度与问题记录)。交付分档（**首批试点最小闭环** vs **完整运营能力**）与[产品与体验评审](./brief-workflow-product#版本分档与关键产品决策)保持一致。
+> **实施进展（2026-12-03 · 分支 `ai-workflow`）**
+> 基础工作流阶段 1–5 已在代码中落地并通过构建、Lint、单元测试及真实 MongoDB 6.0.5 集成与端到端测试；剩余阶段 6（试点上线与运维演练），详细记录见文末[实施进度与问题记录](#实施进度与问题记录)。管理后台编辑器向可视化画布升级的 **T1–T6 待实施任务**见[工作流画布实施计划](#工作流画布实施计划)。交付分档（**首批试点最小闭环** vs **完整运营能力**）与[产品与体验评审](./brief-workflow-product#版本分档与关键产品决策)保持一致。
 
 首版由三类任务验收。读者能从首页找到公告栏目，看懂哪一期在更新、根据什么材料写成并分享这一期。接入方能使用约定的 JSON，并能识别覆盖缺口和延迟。管理员能在同一个后端构建上开出官方公告、热榜摘要两个结构不同的栏目，私下验证样刊，选定首期上线，处理漏刊或错稿并把栏目交给下一位维护者。下列页面、文件与工作流路由均为拟实施内容。[产品与体验评审](./brief-workflow-product) · [技术架构与完整示例](./brief-workflow-architecture)
 
@@ -60,15 +60,16 @@ src/workflows/
     quota-ledger.service.ts        # 按 UTC 日原子预留与回执幂等释放
 
 apps/admin-web/src/pages/workflows/
-  WorkflowsListPage.tsx            # 分级“需要处理”列表 + 来源依赖反查 + 模板创建入口
-  WorkflowDetailPage.tsx           # 栏目概览、版本链、交付地址（含非保证提示）、维护操作
-  WorkflowEditorPage.tsx           # 模板参数表单（默认）+ 可折叠 DAG/Schema + 读者预览与溯源高亮
-  WorkflowRunDetailPage.tsx        # 窗口/步骤明细、快照回放对比、重试/撤回/更正确认
+  WorkflowsPage.tsx                # Hash 子路由入口（列表 / 新建 / 详情编辑 / 运行详情）
+  WorkflowsListView.tsx            # 分级“需要处理”列表 + 来源依赖反查 + 模板创建入口
+  WorkflowCreateView.tsx           # 内置模板选型、从已有版本复制与初始参数向导
+  WorkflowDetailEditorView.tsx     # 栏目工作台、版本链、上线向导、交付地址与维护操作
+  WorkflowRunDetailView.tsx        # 窗口/步骤明细、快照回放对比、重试/撤回/更正确认
   hooks/
-    useWorkflowDraft.ts            # 对齐 useSettingsDraft：baseRevision + draftHash + useLeaveGuard
+    useWorkflowDraft.ts            # 基础阶段草稿状态与离开拦截（画布 T3 演进为 useWorkflowEditor.ts）
     useWorkflowRunPolling.ts       # 对齐 useAccountSync：Idempotency-Key + 202 轮询 + 卸载中断
   components/
-    WorkflowCapabilityForm.tsx     # 根据能力清单描述渲染中文来源/窗口/字段表单（复用 TaskSchedulePicker）
+    WorkflowSpecEditor.tsx         # 基础阶段节点与输出契约中文表单（画布 T4–T5 拆分为画布与属性面板组件）
     WorkflowReaderPreview.tsx      # 纯数据驱动卡片预览，点击字段联动高亮证据摘录
     WorkflowActionModals.tsx       # 暂停在途提示、下架重置高危二次确认、撤回与切换主版本弹窗
 
@@ -173,7 +174,7 @@ views/
 
 ### 前端页面、Hooks 与 SSR 渲染实现
 
-1. **纯类型契约与接口封装（零新增前端依赖）**：在 `src/admin/contracts.ts` 扩展工作流纯类型（`WorkflowSummary`、`WorkflowSpecV1`、`WorkflowCapabilityItem`、`WorkflowPreviewResult` 等，`AdminSessionInfo` 增加可选 `workflowsEnabled?: true`、`AdminErrorCode` 增加 `workflow_${string}`、`AdminTaskRun.taskKey` 扩展支持 `workflow/${string}`）；`apps/admin-web/src/api/admin.ts` 复用现有带 Cookie + CSRF 头的请求封装新增工作流 API 调用。`apps/admin-web` 保持仅依赖 React 19、Ant Design 6、`dayjs`，不引入第三方流程图或路由库。
+1. **纯类型契约与接口封装**：在 `src/admin/contracts.ts` 扩展工作流纯类型（`WorkflowSummary`、`WorkflowSpecV1`、`WorkflowCapabilityItem`、`WorkflowPreviewResult` 等，`AdminSessionInfo` 增加可选 `workflowsEnabled?: true`、`AdminErrorCode` 增加 `workflow_${string}`、`AdminTaskRun.taskKey` 扩展支持 `workflow/${string}`）；`apps/admin-web/src/api/admin.ts` 复用现有带 Cookie + CSRF 头的请求封装新增工作流 API 调用。基础阶段 1–5 仅依赖 React 19、Ant Design 6、`dayjs`；画布一期改造按[工作流画布实施计划](#工作流画布实施计划)在 `apps/admin-web` 按路由懒加载引入 `@xyflow/react` 与 `@dagrejs/dagre`（仍不引入第三方路由或全局状态库）。
 2. **路由分包与菜单门控**：在 `apps/admin-web/src/routes.tsx` 参照 `XPostsPage` 使用 `React.lazy` 懒加载工作流页面，注册 `#/workflows`、`#/workflows/new`、`#/workflows/:id`、`#/workflows/:id/runs/:runId`；只有 `session.workflowsEnabled === true` 时才向 `MENU_ITEMS` 注入导航项并在登录回跳白名单（`canResumeAfterLogin`）放行工作流路径。
 3. **表单草稿与并发冲突流（`useWorkflowDraft`）**：参照 `useSettingsDraft.ts` 用 `useReducer` 维护草稿状态，在每次表单改动后记录本地 `isDirty` 并接入 `useLeaveGuard`；保存/编译/发布携带 `baseRevision`，收到 `409 revision_conflict` 时保留本地未提交表单并在弹窗展示 `currentRevision` 供合并或刷新。计划编辑复用 `TaskSchedulePicker`（增加可选 `allowedFrequencies` 属性禁用 `minutes` 频率，保持原任务中心默认行为不变），外包 IANA 时区选择器，并调用 `POST /api/admin/workflows/schedule-preview` 展示未来三档时刻、对应窗口与七天调用估算。
 4. **试跑轮询与溯源高亮（`useWorkflowRunPolling`）**：参照 `useAccountSync.ts` 在提交试跑或“立即出刊”时生成 `crypto.randomUUID()` 作为 `Idempotency-Key`；试跑收到 `202` 后轮询 `GET /previews/{previewId}`，正式运行收到 `202` 后轮询 `GET /runs/{runId}`；组件卸载或切换草稿时通过 `AbortController` 终止轮询。预览区渲染 `WorkflowReaderPreview`（纯文本与已核验外链），点击条目字段时按 `provenance[jsonPointer]` 高亮右侧证据抽屉的原始摘录。
@@ -315,6 +316,74 @@ npm pack --dry-run
 
 两条自定义栏目通过试点后，可将通用新闻简报的一个板块复制为私有模板，用相同输入对照引用、条数和耗时。每日简报的产业链、A 股映射及股票排行有专门的消费方，迁移前另做领域输出与历史查询的兼容验收。
 
+## 工作流画布实施计划
+
+本节对应[技术架构 · 工作流画布设计](./brief-workflow-architecture#工作流画布设计)的画布一期落地拆解，与基础工作流原阶段 1–6 分开编号为 **T1–T6**。各任务按“先锁死后端正确性边界、再搭纯前端图模型、最后接画布 UI 与全量回归”的依赖顺序推进，每一步均可独立构建与测试。
+
+| 任务 | 依赖 | 核心交付物 | 可独立验证的结果 |
+| --- | --- | --- | --- |
+| **T1** 试跑不可变快照与采集收口 | 阶段 1–5 基线 | `workflow_previews` 定义与窗口快照、`fromPreviewId` 窗口对齐、编译器单 AI 校验、执行器采集出口归一化 | 排队或延后晋升期间修改草稿不会串改试跑定义、阅读映射和窗口；跳过 `evidence.select` 直连多搜索源不会产生 `ref` 碰撞、超窗漏网或超 40 条越界 |
+| **T2** 编辑草稿、独立布局与管理接口 | T1 | `workflows` 编辑态与布局字段、容量与只读旧节点校验、`editor-draft` / `editor-layout` / `reset` / `validate` 接口及待修复草稿守卫 | 断连半成品可跨刷新恢复且自动拦截试跑与发布；仅移动节点不递增 `editRevision`、不刷新业务 `updatedAt`、不使试跑过期 |
+| **T3** 图数据适配、拓扑操作与编辑器状态机 | T2 | `@xyflow/react` + `@dagrejs/dagre` 接入、`workflowGraphAdapter`、`workflowGraphOperations`、`useWorkflowEditor` | 四套内置模板往返转换零 `draftHash` 漂移；边上插入、删点留痕、自动排版保序、撤销重做与请求序号防覆盖通过纯函数与 Hook 单测 |
+| **T4** 画布视图、节点卡片与连线交互 | T3 | 懒加载 `WorkflowCanvas`、左侧节点库、节点卡、带“+”自定义边、上下游过滤选择器、键盘与窄屏交互 | 拖拽与纯点击/键盘均可完成增删连插与自动排版；非工作流路由首屏包体积零增长 |
+| **T5** 属性面板、字段引用选择与调试联动 | T2、T4 | `WorkflowNodeInspector`、`WorkflowOutputInspector`、动态上游字段选择器、底部校验定位与试跑/证据联动面板 | 断开上游或删改 AI 字段即时高亮失效引用；点击校验问题定位画布节点；自然语言编译建议作为单步撤销事务应用并保留已有节点坐标 |
+| **T6** 存量兼容、端到端回归与打包验收 | T1–T5 | 工作台与新建页收口、画布 E2E 用例、全量构建/测试/文档/CLI 打包检查 | 无 `editor*` 字段的旧栏目免迁移打开并自动生成初始布局；全套 CI 检查与 `npm pack --dry-run` 零回归通过 |
+
+### T1 试跑不可变快照与执行器采集收口
+
+1. **预览集合快照扩展**：在 `src/database/schemas/workflow-preview.schema.ts` 与 `workflow-preview.repository.ts` 新增 `specSnapshotVersion`（固定 `1`）、`specSnapshot: WorkflowSpecV1`、`windowStart: Date`、`asOf: Date` 及可选 `usedModel: string | null`。严禁在集合中持久化含 `apiKey` 的运行时模型快照。
+2. **试跑入队、消费、读取与晋升闭环**：
+   - `AdminWorkflowsService.triggerPreview` 按“鉴权归属 → 幂等键查重 → 草稿与能力完整编译校验 → 写入快照”顺序执行：实时模式在受理时刻计算固定窗口或调用 `computeWorkflowWindow` 计算 `previous_slot` 窗口，回放模式沿用原证据快照的 `windowStart / asOf`，将规范化 `specSnapshot` 一并落盘。
+   - `WorkflowRunnerService.executeClaimedPreview` 与 `AdminWorkflowsService.buildPreviewDto` 只读取 `preview.specSnapshot` 及其窗口和 `readerView`。历史无快照旧记录仅在 `draftHash` 精确匹配当前有效稿或已存版本时恢复定义；无法匹配的排队旧预览以 `workflow_preview_definition_unavailable` 结束，已完成旧预览仅返回原始 `payload` 而不套用最新 `readerView`。
+   - `AdminWorkflowsService.triggerFormalRun` 的 `fromPreviewId` 分支优先读取 `preview.windowStart` 与 `preview.asOf`（继续校验 `preview.draftHash === version.draftHash`、当前官网授权与目标 `version.spec` 输出契约），不再以晋升请求当下的 `now` 重算窗口。
+3. **编译器单 AI 约束与画布定位元数据**：在 `src/workflows/definition/compiler.ts` 增加一期全图至多 1 个 `ai.extract` 节点的显式检查（错误码 `dag_multiple_ai_extract`），并为 `WorkflowValidationIssue` 补充可选 `nodeId` / `edgeId`，使节点参数、缺失输入、不可达节点和端口不匹配可直接映射到画布元素。
+4. **执行器采集出口统一归一化**：在 `src/workflows/execution/workflow-executor.service.ts` 采集循环结束、写 `workflow_evidence` 快照及进入 `runDownstreamPipeline` 之前，增加统一收口步骤——当上游末尾节点非 `evidence.select` 时，按 `spec.window.basis` 补做左开右闭时间窗过滤（`publishedAt` 取 `(windowStart, asOf]`，缺失记 `missing_published_at`；`observedAt` 取 `(windowStart, observedThrough ?? asOf]`），统一按 `spec.limits.maxEvidence ?? WORKFLOW_HARD_LIMITS.maxEvidence`（上限 40）截断并记 `candidate_budget_truncated`，最后将入选条目重排为全局唯一的 `E1..En`。
+
+### T2 编辑草稿、独立布局存储与管理端接口
+
+1. **共享纯类型与能力目录**：在 `src/workflows/workflow.types.ts` 定义并由 `src/admin/contracts.ts` 重导出 `WorkflowEditorDraft`（`output.rows: string | null`）、`WorkflowEditorLayout`、`WorkflowEditorStatus`（`ready | pending | conflict`），扩充 `AdminErrorResponse` 支持 `currentEditorRevision` 与 `currentLayoutRevision`。`GET /api/admin/workflows/capabilities` 增加 `editorFeatures.canvas`、节点分组（数据来源 / 内容处理 / AI）、各节点初始默认参数、一期全图约束（最多 16 个业务节点、最多 1 个 `ai.extract`）以及容量上限（草稿 64 KiB、布局 16 KiB、Schema 32 KiB）。
+2. **栏目文档字段与无迁移 CAS 兼容**：在 `src/database/schemas/workflow.schema.ts` 与 `workflow.repository.ts` 增加 `editorDraft`、`editorRevision`、`editorBaseDraftHash`、`editorLayout`、`layoutRevision`、`layoutUpdatedAt`。旧文档缺省按 `0 / null` 解读，仓储条件更新在 `baseEditorRevision === 0` 或 `baseLayoutRevision === 0` 时同时匹配 `{ $in: [0, null] }` 与 `{ $exists: false }`。单独更新布局时使用 `{ timestamps: false }`，保证拖动节点不改变业务 `updatedAt`。
+3. **半成品结构校验与只读旧节点保护**：实现 `validateEditorDraftStructure`——校验字节上限（超限返回 `413`）、根结构、窗口/预算边界、节点 ID 唯一及有限坐标/缩放值。对新增或修改的节点校验已知 `kind`、支持 `version` 与参数键白名单（允许必填值暂空，未知键返回 `400`）；对库内已有定义中遗留的未知 `kind` 或旧 `version` 节点，仅允许按相同 `id` 逐字原样保留或整节点删除，完整编译对此类节点返回 `valid: false` 阻止新试跑与发布。
+4. **画布接口与待修复草稿守卫**：在 `AdminWorkflowsController` 与 `AdminWorkflowsService` 新增：
+   - `PATCH /:id/editor-draft`：比较 `baseRevision + baseEditorRevision`（附带布局时一并比较 `baseLayoutRevision`）；完整编译通过时原子写入规范化 `draftSpec / draftHash` 并清空 `editorDraft / editorBaseDraftHash`（`draftHash` 变化才递增 `editRevision`，始终递增 `editorRevision`），未通过时写入 `editorDraft / editorBaseDraftHash`、递增 `editorRevision` 并返回 `200 + { valid: false, issues }`；移除已删除节点的孤立布局键。
+   - `PATCH /:id/editor-layout`：比较 `baseEditorRevision + baseLayoutRevision`，仅接受当前图节点及 `__output__` 的布局键，只递增 `layoutRevision`。
+   - `POST /:id/editor-draft/reset`：比较 `baseRevision + baseEditorRevision`，清空待修复草稿回到 `draftSpec`，保留仍存在节点的布局坐标。
+   - `POST /:id/validate`：纯内存执行结构校验 + `compileWorkflowSpec`，返回 `200 + { valid, issues }`，零数据库写入、零外呼。
+   - 存量入口协同：`PATCH /:id/draft`、`POST /:id/publish`、`POST /:id/rollback` 在 `editorDraft !== null` 时统一返回 `409 workflow_editor_draft_pending`；`POST /:id/compile` 允许在存在 `editorDraft` 时调用，支持可选 `baseEditorRevision` 并以 `editorDraft ?? draftSpec` 计算差异；`GET /:id` 返回三类修订号、`editorStatus` 及当前校验问题，且不在读接口隐式落盘自动布局。
+
+### T3 纯前端图数据适配、拓扑操作与编辑器状态机
+
+1. **依赖引入与锁文件验证**：在 `apps/admin-web/package.json` 引入兼容 React 19 与 Vite 7 的 `@xyflow/react` 和 `@dagrejs/dagre`，遵循 `AGENTS.md` 依赖版本约束检查 `pnpm-lock.yaml`（确认未破坏 `cron@4.4.0` 与 `@nestjs-modules/ioredis@2.0.2` 等根包约束）并验证前后端构建。
+2. **无损双向图适配器（`workflowGraphAdapter.ts`）**：将 `WorkflowEditorDraft + WorkflowEditorLayout` 映射为画布节点与边（`output.rows` 映射为指向 `__output__` 的入边），反向导出时剥离选中、测量、拖拽与状态高亮等瞬态字段，严格保持原 `nodes` 与 `inputs` 数组顺序，确保现有四套模板（`hot-ai-brief`、`search-discovery`、`official-announcements`、`hot-list-digest`）往返转换后 `draftHash` 不变。封装 `@dagrejs/dagre` 自动排版函数，仅在节点缺少坐标或用户点击“自动整理”时计算坐标，绝不改动业务顺序。
+3. **图编辑纯函数（`workflowGraphOperations.ts`）**：封装新增节点、直接连线校验（禁自连、重复连线、Kahn 环检测、端口类型不匹配、超出 `maxInputs`、超出 16 节点或单 `ai.extract` 限制）、边上插入节点 `A → N → B`（原位替换 `B.inputs` 对应槽位并保持其余输入相对顺序，违反全图约束时整步拒绝）、删除节点及影响分析（断开相关连线或置空 `output.rows`，保留 `coverage.requiredInputs` 与 `output.shape` 失效引用作为待修复项）。
+4. **编辑器状态与并发 Hook（`useWorkflowEditor.ts`）**：统一管理 `draft`、`layout`、撤销/重做历史栈（单次拖拽结束、边上插入、AI 编译建议应用各记一步，连续文本输入防抖合并）、业务脏标记与布局脏标记、单飞保存队列（携带本地递增序号，旧响应只推进服务器修订基线而不回滚用户后续输入）、防抖 `POST /:id/validate`（按序号丢弃过期校验）、`409` 冲突提示与 `useLeaveGuard` 路由离开拦截。
+
+### T4 画布核心视图与连线交互组件
+
+1. **画布与节点/连线组件拆分**：在 `apps/admin-web/src/pages/workflows/` 下实现并按工作流路由懒加载 `WorkflowCanvas`、`WorkflowNodePalette`（可折叠分类节点库）、`WorkflowNodeCard`（图标、中文名、参数摘要、错误/警告文字+图标状态、未知版本只读锁标）、`WorkflowEdge`（悬浮及键盘聚焦展示“+”插入按钮）与 `WorkflowNodePicker`（端口拖出或边上插入共用的过滤菜单）。
+2. **键盘可达性与窄屏适配**：提供不依赖拖拽的按钮添加、上下游连接与删除入口；画布快捷键在表单输入框聚焦时退让给原生文本编辑与撤销；窄屏自动将节点库与属性面板转为抽屉并提供列表辅助视图，画布在容器内平移缩放，禁止整页产生横向滚动条。
+3. **顶部操作栏**：整合栏目名称、草稿状态标签（就绪 / 待修复 / 冲突 / 未保存）、撤销/重做、自动排版、保存草稿、立即校验、测试运行、保存执行版本与放弃待修复草稿入口。
+
+### T5 节点属性面板、上游字段选择器与调试预览联动
+
+1. **右侧属性与流程设置面板**：
+   - `WorkflowNodeInspector`：依据能力目录 `uiSchema` 渲染中文表单；为热榜/历史来源多选、官网授权策略、`evidence.select.inputs` 来源优先级排序、`ai.extract` 提取字段表提供专用编辑组件；支持修改节点显示名（写入 `editorLayout.nodes[id].displayName`，保持业务 `id` 稳定）。
+   - `WorkflowOutputInspector`：选中 `__output__` 时编辑交付方式（`reader_and_api` / `api_only`）、输出字段绑定、语义声明、阅读卡片映射及可折叠的高级 JSON Schema / Shape 视图。
+   - 流程设置与计划：独立抽屉/面板编辑时间窗口、必查来源、空结果/部分覆盖容错策略及单次预算；执行计划继续复用 `TaskSchedulePicker`、IANA 时区选择器与 `schedule-preview`。
+2. **上游字段选择器（`WorkflowFieldPicker`）**：根据当前图拓扑计算目标节点或 `__output__` 可达上游输出的 `row.*` 与 `evidence.*` 字段，以“节点显示名 → 中文字段名（类型）”呈现并写入标准引用路径；当上游断开、节点删除或字段改名/改类型时，立即标记失效引用。
+3. **底部校验与试跑调试面板**：
+   - `WorkflowValidationPanel`：汇总前端即时约束与服务端 `validate` / `editor-draft` 返回的 `issues`，点击带 `nodeId` / `edgeId` 的问题自动平移视口、选中对应元素并打开右侧面板。
+   - `WorkflowPreviewPanel`：分栏展示读者卡片预览（复用 `WorkflowReaderPreview` 点击摘要联动高亮证据）、返回 JSON、来源漏斗诊断与证据快照；严格绑定 `previewId / draftHash`，当存在待修复草稿或本地业务内容变更时显示“对应较早版本”，仅拖动布局不显示过期；自然语言编译确认后作为单次编辑事务写入画布，复用同名节点已有坐标并为新增节点补位；画布有未生效改动但触发正式出刊时弹窗提示本次使用已发布版本。
+
+### T6 存量兼容、端到端回归与打包验收
+
+1. **页面收口与操作流贯通**：将 `WorkflowCreateView`（模板创建/版本复制后直接进入画布）与 `WorkflowDetailEditorView` 切换至画布工作台，保留列表/JSON 辅助检视且共享唯一 `WorkflowEditorDraft` 状态；贯通试跑免配额晋升（`fromPreviewId`）、一站式上线向导、快照回放对比与撤回期快照更正稿。
+2. **自动化测试矩阵**：
+   - **后端单测与真库集成**：覆盖采集出口归一化（双 `web.search → official.read → ai.extract` 无 `evidence.select`）、`specSnapshot` 排队期间改稿隔离、`fromPreviewId` 固化窗口、`editorDraft` 半成品保存/晋升/重置、旧记录缺省 `0` 的首次 CAS 写入、布局更新不改 `updatedAt`、`413` 超限与只读旧节点防篡改。
+   - **前端单测**：覆盖 `workflowGraphAdapter` 四模板往返零哈希变化、自动布局不改 `inputs` 顺序、`workflowGraphOperations` 连线验证与边上插入、`useWorkflowEditor` 撤销栈与异步保存序号竞态。
+   - **端到端回归（`test/workflows.e2e-spec.ts`）**：在真实 MongoDB 6.0 下串联“旧栏目免迁移读取 → 保存未连完画布草稿 → 拦截试跑与发布（`409`）→ 修复保存自动解锁 → 入队试跑后立刻改画布 → 断言试跑与晋升首期仍使用原快照定义”。
+3. **发布与打包检查**：执行[自动化验证与发布检查](#自动化验证与发布检查)全套命令及 `pnpm --filter @ttkit/admin-web run build`、`pnpm run pack:check`，确认工作流路由按需分包生效且 CLI npm 包体积与文件白名单不受影响。
+
 ## 实施进度与问题记录
 
 | 阶段 | 状态 | 提交 | 实施中发现并修正的问题 |
@@ -325,3 +394,4 @@ npm pack --dry-run
 | 阶段 4 调度与恢复 | 已完成 | `cc34043` | ① `AdminTasksService` 以 `@Optional()` 尾参注入 `WorkflowDispatchScheduler`，保持既有 6 参单测与关闭态门控零破坏；② 停机超 24 小时补跑截断在 `resolveSlotWithDowntimeCap` 落地并经 MongoDB 6.0.5 验证；③ 同步修正 `admin-tasks.service.spec.ts` 对新增 `workflow-dispatch` 任务键的类型收窄 |
 | 阶段 5 管理后台、阅读页与读取 API | 已完成 | 本阶段提交 | ① `AppController.getHello()` 需保持同步，改为 `FeedsPublicService.hasPublicReaderFeedsSync()`（30s 缓存 + 500ms 超时降级）控制首页 `/feeds` 入口而不阻塞既有单测与渲染；② 联调与 E2E 中及时修正前端表单与模态框对 `node.params`（`sourcePolicy`/`providers`）、`CompileDraftResult` 及运行终态（`state='success'` / `outcome='edition'` / `validItemCount===0`）的契约偏差；③ `FeedNoStoreInterceptor` 前置设置 `Cache-Control: no-store` 覆盖 200/204/404，`installPathScopedCors` 仅为 `/api/feeds/*` 暴露 5 个 `X-Feed-*` 头，保持 `/api/admin/*` 严格同源；④ 体验与闭环升级：新增零白名单开箱可跑的 `hot-ai-brief`（热榜 AI 精选简报）内置模板、支持同契约试跑结果免配额晋升正式首期（`fromPreviewId`）、补齐 `resumeSnapshotId` 跳过采集恢复执行与回放 `diff` 对比、暴露证据摘录（`evidenceMap`）与节点漏斗诊断（`diagnostics`），并新增无需官网白名单的 `search-discovery`（搜索线索追踪）模板（`web.search` → 去重 → AI 提炼 → 排序，链接与时间来自搜索结果与收录时刻，不做官网原文抓取与发布时间核验），将后台升级为双栏编排试跑工作台与一站式上线向导 |
 | 阶段 6 试点上线 | 未开始 | — | 阶段 1–5 研发与自动化测试闭环已就绪，待隔离环境与试点栏目上线演练 |
+| 画布改造 T1–T6 | 待实施 | — | 架构设计与实施计划已收口（见[工作流画布实施计划](#工作流画布实施计划)），待按 T1 → T6 顺序推进研发与验收 |
