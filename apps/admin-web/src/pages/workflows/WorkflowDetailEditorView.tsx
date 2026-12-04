@@ -306,6 +306,15 @@ export function WorkflowDetailEditorView({
   const hasPendingEditorDraft = server.editorDraft !== null;
   const hasUnappliedCanvasChanges =
     hasPendingEditorDraft || editor.isDraftDirty;
+  const canvasPreview =
+    currentPreview?.workflowId === workflowId &&
+    currentPreview.previewId === previewPoll.trackedPreviewId &&
+    currentPreview.draftHash === server.draftHash &&
+    !hasUnappliedCanvasChanges &&
+    (currentPreview.state === 'success' ||
+      (currentPreview.state === 'running' && previewPoll.polling))
+      ? currentPreview
+      : null;
   const isPreviewStale = Boolean(
     currentPreview &&
     (editor.isPreviewStale || currentPreview.draftHash !== server.draftHash),
@@ -891,6 +900,7 @@ export function WorkflowDetailEditorView({
                   onSaveVersion={() => void handleOpenPublishWizard()}
                   onResetPendingDraft={() => void handleResetPendingDraft()}
                   previewRunning={isSavingAny || previewPoll.polling}
+                  canvasPreview={canvasPreview}
                   publishing={actionBusy}
                   debugControl={
                     <Button

@@ -36,13 +36,16 @@ export const WorkflowEdge = memo(function WorkflowEdge({
   });
 
   const hasIssue = (data?.issues?.length ?? 0) > 0;
+  const transfer = hasIssue ? undefined : data?.transfer;
   const stroke = hasIssue
     ? '#dc2626'
     : selected
       ? '#2563eb'
-      : data?.isOutputEdge
-        ? '#0f766e'
-        : '#94a3b8';
+      : transfer === 'active'
+        ? '#93c5fd'
+        : data?.isOutputEdge
+          ? '#0f766e'
+          : '#94a3b8';
 
   const labelContainerClass = [
     'wf-edge-label-wrap',
@@ -66,6 +69,14 @@ export const WorkflowEdge = memo(function WorkflowEdge({
           strokeWidth: selected || hasIssue ? 2.5 : 1.75,
         }}
       />
+      {transfer && (
+        <path
+          className={`wf-edge-flow is-${transfer}`}
+          d={edgePath}
+          pathLength={100}
+          aria-hidden="true"
+        />
+      )}
       <EdgeLabelRenderer>
         <div
           className={labelContainerClass}

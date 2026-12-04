@@ -510,6 +510,59 @@
   background: #0284c7;
 }
 
+/* 沿 SVG 路径从上游向下游传递。 */
+.wf-edge-flow {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 3;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.wf-edge-flow.is-active {
+  stroke-dasharray: 9 41;
+  animation: wf-edge-stream 900ms linear infinite;
+}
+
+.wf-edge-flow.is-delivered {
+  stroke-dasharray: 14 86;
+  animation: wf-edge-delivery 720ms linear both;
+}
+
+@keyframes wf-edge-stream {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -50;
+  }
+}
+
+@keyframes wf-edge-delivery {
+  from {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-edge-flow.is-active {
+    stroke-dasharray: none;
+    animation: none;
+  }
+
+  .wf-edge-flow.is-delivered {
+    display: none;
+  }
+}
+
 /* 自定义连线中点插入/断开按钮 */
 .wf-edge-label-wrap {
   position: absolute;

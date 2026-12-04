@@ -6,6 +6,7 @@ import {
 import {
   getNodeAddDisabledReason,
   getNodeValidationSeverity,
+  getWorkflowEdgeTransfer,
   groupCapabilitiesByCategory,
   shouldIgnoreCanvasShortcut,
   summarizeWorkflowNodeParams,
@@ -15,6 +16,56 @@ import { addNodeToDraft } from '../src/pages/workflows/utils/workflowGraphOperat
 
 describe('workflowCanvasHelpers', () => {
   const capabilities = listNodeCapabilities();
+
+  it('shows transfers only when a downstream step receives data', () => {
+    const upstream = { status: 'ok', outputCount: 5 } as const;
+    const downstream = { status: 'running', inputCount: 5 } as const;
+
+    expect(getWorkflowEdgeTransfer(upstream, downstream, false)).toBe('active');
+    expect(
+      getWorkflowEdgeTransfer(
+        upstream,
+        { ...downstream, status: 'empty' },
+        false,
+      ),
+    ).toBe('delivered');
+    expect(
+      getWorkflowEdgeTransfer(
+        { ...upstream, outputCount: 0 },
+        downstream,
+        false,
+      ),
+    ).toBeUndefined();
+    expect(
+      getWorkflowEdgeTransfer(
+        upstream,
+        { status: 'pending', inputCount: null },
+        false,
+      ),
+    ).toBeUndefined();
+    expect(
+      getWorkflowEdgeTransfer(
+        upstream,
+        { ...downstream, status: 'failed' },
+        false,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('shows the snapshot handoff when a replay step consumes the saved data', () => {
+    const skipped = { status: 'skipped', outputCount: null } as const;
+    const downstream = { status: 'running', inputCount: 5 } as const;
+
+    expect(getWorkflowEdgeTransfer(skipped, downstream, true)).toBe('active');
+    expect(getWorkflowEdgeTransfer(skipped, downstream, false)).toBeUndefined();
+    expect(
+      getWorkflowEdgeTransfer(
+        skipped,
+        { status: 'skipped', inputCount: null },
+        true,
+      ),
+    ).toBeUndefined();
+  });
 
   it('groups capabilities into source, process, and ai in stable order', () => {
     const groups = groupCapabilitiesByCategory(capabilities);

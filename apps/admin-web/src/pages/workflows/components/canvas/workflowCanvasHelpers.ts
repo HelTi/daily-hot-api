@@ -4,8 +4,10 @@ import type {
   WorkflowNodeCapabilityInfo,
   WorkflowNodeCategory,
   WorkflowPortType,
+  WorkflowTraceStep,
   WorkflowValidationIssue,
 } from '@contracts';
+import type { WorkflowCanvasEdgeData } from '../../utils/workflowGraphAdapter';
 import {
   type WorkflowGraphLimits,
   checkNodeCapacity,
@@ -39,6 +41,29 @@ export const WORKFLOW_PORT_LABELS: Record<WorkflowPortType, string> = {
   evidence: '内容资料',
   rows: '结构化条目',
 };
+
+export function getWorkflowEdgeTransfer(
+  source: Pick<WorkflowTraceStep, 'status' | 'outputCount'> | undefined,
+  target: Pick<WorkflowTraceStep, 'status' | 'inputCount'> | undefined,
+  replay: boolean,
+): WorkflowCanvasEdgeData['transfer'] {
+  if (!source || !target?.inputCount) return undefined;
+  const hasOutput =
+    (source.status === 'ok' || source.status === 'partial') &&
+    (source.outputCount ?? 0) > 0;
+  const fromSnapshot = replay && source.status === 'skipped';
+  if (!hasOutput && !fromSnapshot) return undefined;
+
+  if (target.status === 'running') return 'active';
+  if (
+    target.status === 'ok' ||
+    target.status === 'partial' ||
+    target.status === 'empty'
+  ) {
+    return 'delivered';
+  }
+  return undefined;
+}
 
 export interface WorkflowCapabilityCategoryGroup {
   category: WorkflowNodeCategory;

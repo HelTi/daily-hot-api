@@ -73,6 +73,7 @@ export type WorkflowCanvasEdgeData = {
   inputIndex: number;
   isOutputEdge: boolean;
   issues: WorkflowValidationIssue[];
+  transfer?: 'active' | 'delivered';
 };
 
 export type WorkflowCanvasEdge = Edge<WorkflowCanvasEdgeData, 'workflowEdge'>;

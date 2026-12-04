@@ -20,6 +20,7 @@ export function useWorkflowPreviewPolling(
     initialPreview ?? null,
   );
   const [polling, setPolling] = useState(false);
+  const [trackedPreviewId, setTrackedPreviewId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -34,6 +35,7 @@ export function useWorkflowPreviewPolling(
       abortRef.current.abort();
       abortRef.current = null;
     }
+    setTrackedPreviewId(null);
     setPolling(false);
   }, []);
 
@@ -43,6 +45,7 @@ export function useWorkflowPreviewPolling(
     (previewId: string) => {
       stop();
       setError(null);
+      setTrackedPreviewId(previewId);
       setPolling(true);
       const controller = new AbortController();
       abortRef.current = controller;
@@ -58,20 +61,29 @@ export function useWorkflowPreviewPolling(
           );
           if (controller.signal.aborted) return;
           setPreview(detail);
-          if (detail.state === 'success' || detail.state === 'failed') {
+          if (detail.state === 'success') {
             setPolling(false);
+            // 两次轮询之间完成的传递仍有时间播放一次。
+            timerRef.current = setTimeout(() => {
+              timerRef.current = null;
+              setTrackedPreviewId(null);
+            }, 900);
+            return;
+          }
+          if (detail.state === 'failed') {
+            stop();
             return;
           }
         } catch (err) {
           if (controller.signal.aborted) return;
           setError(describeAdminError(err));
-          setPolling(false);
+          stop();
           return;
         }
 
         if (Date.now() >= deadline) {
           setError('试跑等待超时，请稍后刷新查看结果');
-          setPolling(false);
+          stop();
           return;
         }
         timerRef.current = setTimeout(() => void poll(), 1200);
@@ -123,7 +135,7 @@ export function useWorkflowPreviewPolling(
     [pollExistingPreview, stop, workflowId],
   );
 
-  return { preview, polling, error, start, stop };
+  return { preview, polling, trackedPreviewId, error, start, stop };
 }
 
 export function useWorkflowRunPolling(

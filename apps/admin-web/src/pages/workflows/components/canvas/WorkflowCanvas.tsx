@@ -28,6 +28,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type {
+  AdminWorkflowPreviewItem,
   WorkflowEditorDraft,
   WorkflowEditorLayout,
   WorkflowNodeCapabilityInfo,
@@ -68,7 +69,10 @@ import {
   WorkflowNodePalette,
 } from './WorkflowNodePalette';
 import { WorkflowNodePicker } from './WorkflowNodePicker';
-import { shouldIgnoreCanvasShortcut } from './workflowCanvasHelpers';
+import {
+  getWorkflowEdgeTransfer,
+  shouldIgnoreCanvasShortcut,
+} from './workflowCanvasHelpers';
 import './workflowCanvas.css';
 
 const NODE_TYPES = {
@@ -94,6 +98,10 @@ export interface WorkflowCanvasProps {
   hotSourceTitleMap: ReadonlyMap<string, string>;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  canvasPreview?: Pick<
+    AdminWorkflowPreviewItem,
+    'inputMode' | 'nodeSteps'
+  > | null;
   inspectorDocked?: boolean;
   focusTarget?: WorkflowCanvasFocusTarget | null;
   onSelectNode: (nodeId: string | null) => void;
@@ -152,6 +160,7 @@ function WorkflowCanvasInner({
   hotSourceTitleMap,
   selectedNodeId,
   selectedEdgeId,
+  canvasPreview,
   inspectorDocked,
   focusTarget,
   onSelectNode,
@@ -192,16 +201,25 @@ function WorkflowCanvasInner({
     [derived.nodes, dragPositions, selectedNodeId],
   );
 
-  const displayEdges = useMemo(
-    () =>
-      derived.edges.map((edge) => ({
+  const displayEdges = useMemo(() => {
+    const steps = new Map(
+      canvasPreview?.nodeSteps?.map((step) => [step.nodeId, step]),
+    );
+    return derived.edges.map((edge) => {
+      const transfer = getWorkflowEdgeTransfer(
+        steps.get(edge.source),
+        steps.get(edge.target),
+        canvasPreview?.inputMode === 'replay',
+      );
+      return {
         ...edge,
         selected:
           edge.id === selectedEdgeId ||
           edge.data?.canonicalEdgeId === selectedEdgeId,
-      })),
-    [derived.edges, selectedEdgeId],
-  );
+        data: edge.data && transfer ? { ...edge.data, transfer } : edge.data,
+      };
+    });
+  }, [canvasPreview, derived.edges, selectedEdgeId]);
 
   const nodeDisplayNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -843,6 +861,7 @@ export interface WorkflowCanvasWorkspaceProps {
   onResetPendingDraft?: () => void;
   onOpenSettings?: () => void;
   previewRunning?: boolean;
+  canvasPreview?: WorkflowCanvasProps['canvasPreview'];
   publishing?: boolean;
   inspectorOpen: boolean;
   onInspectorOpenChange: (open: boolean) => void;
@@ -881,6 +900,7 @@ export function WorkflowCanvasWorkspace({
   onResetPendingDraft,
   onOpenSettings,
   previewRunning,
+  canvasPreview,
   publishing,
   inspectorOpen,
   onInspectorOpenChange,
@@ -1079,6 +1099,7 @@ export function WorkflowCanvasWorkspace({
                 hotSourceTitleMap={hotSourceTitleMap}
                 selectedNodeId={selectedNodeId}
                 selectedEdgeId={selectedEdgeId}
+                canvasPreview={canvasPreview}
                 inspectorDocked={
                   viewMode === 'canvas' &&
                   inspectorVisible &&
