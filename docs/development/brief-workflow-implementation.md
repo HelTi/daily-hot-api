@@ -326,7 +326,7 @@ npm pack --dry-run
 | **T2** 编辑草稿、独立布局与管理接口 | T1 | `workflows` 编辑态与布局字段、容量与只读旧节点校验、`editor-draft` / `editor-layout` / `reset` / `validate` 接口及待修复草稿守卫 | 断连半成品可跨刷新恢复且自动拦截试跑与发布；仅移动节点不递增 `editRevision`、不刷新业务 `updatedAt`、不使试跑过期 |
 | **T3** 图数据适配、拓扑操作与编辑器状态机 | T2 | `@xyflow/react` + `@dagrejs/dagre` 接入、`workflowGraphAdapter`、`workflowGraphOperations`、`useWorkflowEditor` | 四套内置模板往返转换零 `draftHash` 漂移；边上插入、删点留痕、自动排版保序、撤销重做与请求序号防覆盖通过纯函数与 Hook 单测 |
 | **T4** 画布视图、节点卡片与连线交互 | T3 | 懒加载 `WorkflowCanvas`、左侧节点库、节点卡、带“+”自定义边、上下游过滤选择器、键盘与窄屏交互 | 拖拽与纯点击/键盘均可完成增删连插与自动排版；非工作流路由首屏包体积零增长 |
-| **T5** 属性面板、字段引用选择与调试联动 | T2、T4 | `WorkflowNodeInspector`、`WorkflowOutputInspector`、动态上游字段选择器、底部校验定位与试跑/证据联动面板 | 断开上游或删改 AI 字段即时高亮失效引用；点击校验问题定位画布节点；自然语言编译建议作为单步撤销事务应用并保留已有节点坐标 |
+| **T5** 属性面板、字段引用选择与调试联动 | T2、T4 | `WorkflowNodeInspector`、`WorkflowOutputInspector`、动态上游字段选择器、校验与调试抽屉 | 断开上游或删改 AI 字段即时高亮失效引用；点击校验问题定位画布节点；自然语言编译建议作为单步撤销事务应用并保留已有节点坐标 |
 | **T6** 存量兼容、端到端回归与打包验收 | T1–T5 | 工作台与新建页收口、画布 E2E 用例、全量构建/测试/文档/CLI 打包检查 | 无 `editor*` 字段的旧栏目免迁移打开并自动生成初始布局；全套 CI 检查与 `npm pack --dry-run` 零回归通过 |
 
 ### T1 试跑不可变快照与执行器采集收口
@@ -371,13 +371,13 @@ npm pack --dry-run
    - `WorkflowOutputInspector`：选中 `__output__` 时编辑交付方式（`reader_and_api` / `api_only`）、输出字段绑定、语义声明、阅读卡片映射及可折叠的高级 JSON Schema / Shape 视图。
    - 流程设置与计划：独立抽屉/面板编辑时间窗口、必查来源、空结果/部分覆盖容错策略及单次预算；执行计划继续复用 `TaskSchedulePicker`、IANA 时区选择器与 `schedule-preview`。
 2. **上游字段选择器（`WorkflowFieldPicker`）**：根据当前图拓扑计算目标节点或 `__output__` 可达上游输出的 `row.*` 与 `evidence.*` 字段，以“节点显示名 → 中文字段名（类型）”呈现并写入标准引用路径；当上游断开、节点删除或字段改名/改类型时，立即标记失效引用。
-3. **底部校验与试跑调试面板**：
+3. **校验与调试抽屉（`WorkflowDebugDrawer`）**。从工具栏按需打开，测试运行直接进入结果页签。
    - `WorkflowValidationPanel`：汇总前端即时约束与服务端 `validate` / `editor-draft` 返回的 `issues`，点击带 `nodeId` / `edgeId` 的问题自动平移视口、选中对应元素并打开右侧面板。
    - `WorkflowPreviewPanel`：分栏展示读者卡片预览（复用 `WorkflowReaderPreview` 点击摘要联动高亮证据）、返回 JSON、来源漏斗诊断与证据快照；严格绑定 `previewId / draftHash`，当存在待修复草稿或本地业务内容变更时显示“对应较早版本”，仅拖动布局不显示过期；自然语言编译确认后作为单次编辑事务写入画布，复用同名节点已有坐标并为新增节点补位；画布有未生效改动但触发正式出刊时弹窗提示本次使用已发布版本。
 
 ### T6 存量兼容、端到端回归与打包验收
 
-1. **页面收口与操作流贯通**：将 `WorkflowCreateView`（模板创建/版本复制后直接进入画布）与 `WorkflowDetailEditorView` 切换至画布工作台，保留列表/JSON 辅助检视且共享唯一 `WorkflowEditorDraft` 状态；贯通试跑免配额晋升（`fromPreviewId`）、一站式上线向导、快照回放对比与撤回期快照更正稿。
+1. **页面收口与操作流贯通**。模板创建和版本复制后直接进入画布。工作台内的画布、列表、表单和 JSON 共享 `WorkflowEditorDraft`，切换时保留画布视口与待应用的 JSON 文本。试跑结果中提供免配额晋升入口（`fromPreviewId`），并接通上线向导、快照回放对比和撤回期快照更正稿。
 2. **自动化测试矩阵**：
    - **后端单测与真库集成**：覆盖采集出口归一化（双 `web.search → official.read → ai.extract` 无 `evidence.select`）、`specSnapshot` 排队期间改稿隔离、`fromPreviewId` 固化窗口、`editorDraft` 半成品保存/晋升/重置、旧记录缺省 `0` 的首次 CAS 写入、布局更新不改 `updatedAt`、`413` 超限与只读旧节点防篡改。
    - **前端单测**：覆盖 `workflowGraphAdapter` 四模板往返零哈希变化、自动布局不改 `inputs` 顺序、`workflowGraphOperations` 连线验证与边上插入、`useWorkflowEditor` 撤销栈与异步保存序号竞态。

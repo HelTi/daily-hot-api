@@ -430,6 +430,32 @@ export function collectInstantDraftIssues(
   return issues;
 }
 
+export type WorkflowEditorIssue = WorkflowValidationIssue & {
+  origin: 'local' | 'server';
+};
+
+export function mergeWorkflowValidationIssues(
+  local: readonly WorkflowValidationIssue[],
+  server: readonly WorkflowValidationIssue[],
+): WorkflowEditorIssue[] {
+  const seen = new Set<string>();
+  const combined = [
+    ...local.map((issue) => ({ ...issue, origin: 'local' as const })),
+    ...server.map((issue) => ({ ...issue, origin: 'server' as const })),
+  ];
+  return combined.filter((issue) => {
+    const key = JSON.stringify([
+      issue.code,
+      issue.path,
+      issue.nodeId ?? '',
+      issue.edgeId ?? '',
+    ]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export interface EditableOutputBindingRow {
   outputKey: string;
   sourceRef: string;

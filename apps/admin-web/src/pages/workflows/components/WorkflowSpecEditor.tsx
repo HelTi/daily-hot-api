@@ -143,6 +143,7 @@ function buildScalarFieldSchema(
 export function WorkflowSpecEditor({
   workflowId,
   baseRevision,
+  mode,
   spec,
   capabilities,
   disabled,
@@ -151,6 +152,7 @@ export function WorkflowSpecEditor({
 }: {
   workflowId: string;
   baseRevision: number;
+  mode: 'form' | 'json' | null;
   spec: WorkflowSpecV1;
   capabilities: AdminWorkflowCapabilitiesResponse | null;
   disabled?: boolean;
@@ -637,6 +639,52 @@ export function WorkflowSpecEditor({
   const windowMode =
     spec.window.mode === 'previous_slot' ? 'previous_slot' : 'fixed';
 
+  if (mode === null) return null;
+  if (mode === 'json') {
+    return (
+      <Flex vertical gap={12}>
+        <Flex justify="space-between" align="center" wrap gap={8}>
+          <Typography.Text strong>工作流定义</Typography.Text>
+          {!disabled && (
+            <Flex wrap gap={8}>
+              <Button
+                size="small"
+                disabled={rawJsonText === null}
+                onClick={() => {
+                  setRawJsonText(null);
+                  setRawJsonError(null);
+                }}
+              >
+                恢复草稿内容
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                disabled={rawJsonText === null}
+                onClick={applyRawJson}
+              >
+                应用到草稿
+              </Button>
+            </Flex>
+          )}
+        </Flex>
+        {rawJsonError && <Alert type="error" showIcon message={rawJsonError} />}
+        <Input.TextArea
+          aria-label="工作流定义 JSON"
+          className="wf-spec-json"
+          rows={20}
+          readOnly={disabled}
+          spellCheck={false}
+          value={rawJsonText ?? JSON.stringify(spec, null, 2)}
+          onChange={(event) => {
+            setRawJsonText(event.target.value);
+            setRawJsonError(null);
+          }}
+        />
+      </Flex>
+    );
+  }
+
   return (
     <Flex vertical gap={14}>
       <Collapse
@@ -644,14 +692,7 @@ export function WorkflowSpecEditor({
         items={[
           {
             key: 'nl-assistant',
-            label: (
-              <Space>
-                <Typography.Text strong>
-                  用一句话让 AI 帮你改配置（自然语言编译助手）
-                </Typography.Text>
-                <Tag color="blue">支持一键撤销</Tag>
-              </Space>
-            ),
+            label: <Typography.Text strong>AI 生成草稿配置</Typography.Text>,
             children: (
               <Flex vertical gap={10}>
                 <Input.TextArea
@@ -703,7 +744,7 @@ export function WorkflowSpecEditor({
                     message={
                       compileResult.issues.length > 0
                         ? 'AI 编译存在未通过静态校验的细节，已保留原草稿'
-                        : '已将 AI 编译结果填入下方表单（点击右侧「保存并试跑」即可验证）'
+                        : '已将 AI 编译结果应用到草稿，可用「测试运行」验证'
                     }
                     description={
                       <Flex vertical gap={6}>
@@ -817,7 +858,11 @@ export function WorkflowSpecEditor({
                       />
                     )}
                     <Flex gap={12} wrap>
-                      <Flex vertical gap={4} style={{ flex: 1, minWidth: 240 }}>
+                      <Flex
+                        vertical
+                        gap={4}
+                        style={{ flex: 1, minWidth: 'min(240px, 100%)' }}
+                      >
                         <Typography.Text strong>
                           授权官网白名单组
                         </Typography.Text>
@@ -841,7 +886,11 @@ export function WorkflowSpecEditor({
                           </Typography.Text>
                         )}
                       </Flex>
-                      <Flex vertical gap={4} style={{ width: 150 }}>
+                      <Flex
+                        vertical
+                        gap={4}
+                        style={{ width: 'min(150px, 100%)' }}
+                      >
                         <Typography.Text strong>最多精读篇数</Typography.Text>
                         <InputNumber
                           disabled={disabled}
@@ -877,7 +926,11 @@ export function WorkflowSpecEditor({
 
                 {(node.kind === 'hot.list' || node.kind === 'history.read') && (
                   <Flex gap={12} wrap>
-                    <Flex vertical gap={4} style={{ flex: 1, minWidth: 260 }}>
+                    <Flex
+                      vertical
+                      gap={4}
+                      style={{ flex: 1, minWidth: 'min(260px, 100%)' }}
+                    >
                       <Typography.Text strong>
                         选择热榜平台（支持中文名或英文代码搜索）
                       </Typography.Text>
@@ -898,7 +951,11 @@ export function WorkflowSpecEditor({
                         }
                       />
                     </Flex>
-                    <Flex vertical gap={4} style={{ width: 140 }}>
+                    <Flex
+                      vertical
+                      gap={4}
+                      style={{ width: 'min(140px, 100%)' }}
+                    >
                       <Typography.Text strong>每平台取前 N 条</Typography.Text>
                       <InputNumber
                         disabled={disabled}
@@ -913,7 +970,11 @@ export function WorkflowSpecEditor({
                       />
                     </Flex>
                     {node.kind === 'hot.list' && (
-                      <Flex vertical gap={4} style={{ width: 170 }}>
+                      <Flex
+                        vertical
+                        gap={4}
+                        style={{ width: 'min(170px, 100%)' }}
+                      >
                         <Typography.Text strong>采样模式</Typography.Text>
                         <Select
                           disabled={disabled}
@@ -938,6 +999,7 @@ export function WorkflowSpecEditor({
                         搜索关键词（每行一条查询词）
                       </Typography.Text>
                       <Input.TextArea
+                        aria-label="搜索关键词"
                         rows={2}
                         disabled={disabled}
                         value={arrayToLines(node.params.queries)}
@@ -949,7 +1011,11 @@ export function WorkflowSpecEditor({
                       />
                     </Flex>
                     <Flex gap={12} wrap>
-                      <Flex vertical gap={4} style={{ minWidth: 220 }}>
+                      <Flex
+                        vertical
+                        gap={4}
+                        style={{ minWidth: 'min(220px, 100%)' }}
+                      >
                         <Typography.Text strong>搜索引擎</Typography.Text>
                         <Select
                           mode="multiple"
@@ -970,7 +1036,11 @@ export function WorkflowSpecEditor({
                           }}
                         />
                       </Flex>
-                      <Flex vertical gap={4} style={{ width: 150 }}>
+                      <Flex
+                        vertical
+                        gap={4}
+                        style={{ width: 'min(150px, 100%)' }}
+                      >
                         <Typography.Text strong>
                           每条搜索结果上限
                         </Typography.Text>
@@ -994,7 +1064,11 @@ export function WorkflowSpecEditor({
 
                 {node.kind === 'evidence.select' && (
                   <Flex gap={14} wrap align="flex-end">
-                    <Flex vertical gap={4} style={{ width: 180 }}>
+                    <Flex
+                      vertical
+                      gap={4}
+                      style={{ width: 'min(180px, 100%)' }}
+                    >
                       <Typography.Text strong>
                         最多保留候选证据数
                       </Typography.Text>
@@ -1010,7 +1084,11 @@ export function WorkflowSpecEditor({
                         }}
                       />
                     </Flex>
-                    <Flex vertical gap={4} style={{ width: 220 }}>
+                    <Flex
+                      vertical
+                      gap={4}
+                      style={{ width: 'min(220px, 100%)' }}
+                    >
                       <Typography.Text strong>链接去重方式</Typography.Text>
                       <Select
                         disabled={disabled}
@@ -1051,7 +1129,11 @@ export function WorkflowSpecEditor({
 
                 {node.kind === 'rows.select' && (
                   <Flex gap={12} wrap>
-                    <Flex vertical gap={4} style={{ width: 150 }}>
+                    <Flex
+                      vertical
+                      gap={4}
+                      style={{ width: 'min(150px, 100%)' }}
+                    >
                       <Typography.Text strong>每期最多输出条数</Typography.Text>
                       <InputNumber
                         disabled={disabled}
@@ -1065,7 +1147,11 @@ export function WorkflowSpecEditor({
                         }}
                       />
                     </Flex>
-                    <Flex vertical gap={4} style={{ minWidth: 230, flex: 1 }}>
+                    <Flex
+                      vertical
+                      gap={4}
+                      style={{ minWidth: 'min(230px, 100%)', flex: 1 }}
+                    >
                       <Typography.Text strong>排序依据</Typography.Text>
                       <Select
                         disabled={disabled}
@@ -1079,7 +1165,11 @@ export function WorkflowSpecEditor({
                         }
                       />
                     </Flex>
-                    <Flex vertical gap={4} style={{ width: 150 }}>
+                    <Flex
+                      vertical
+                      gap={4}
+                      style={{ width: 'min(150px, 100%)' }}
+                    >
                       <Typography.Text strong>排序方向</Typography.Text>
                       <Select
                         disabled={disabled}
@@ -1097,7 +1187,11 @@ export function WorkflowSpecEditor({
                         }
                       />
                     </Flex>
-                    <Flex vertical gap={4} style={{ minWidth: 220, flex: 1 }}>
+                    <Flex
+                      vertical
+                      gap={4}
+                      style={{ minWidth: 'min(220px, 100%)', flex: 1 }}
+                    >
                       <Typography.Text strong>同类内容去重</Typography.Text>
                       <Select
                         disabled={disabled}
@@ -1152,13 +1246,16 @@ export function WorkflowSpecEditor({
                         border: '1px solid #f0f0f0',
                       }}
                     >
-                      <Typography.Text code style={{ minWidth: 96 }}>
+                      <Typography.Text
+                        code
+                        style={{ minWidth: 'min(96px, 100%)' }}
+                      >
                         {fieldKey}
                       </Typography.Text>
                       <Input
                         size="small"
                         disabled={disabled}
-                        style={{ width: 160 }}
+                        style={{ width: 'min(160px, 100%)' }}
                         value={curLabel}
                         placeholder="中文显示名称"
                         onChange={(e) =>
@@ -1170,7 +1267,7 @@ export function WorkflowSpecEditor({
                       <Select<WorkflowExtractFieldType>
                         size="small"
                         disabled={disabled}
-                        style={{ width: 130 }}
+                        style={{ width: 'min(130px, 100%)' }}
                         value={fieldType}
                         options={[
                           { value: 'string', label: '文本 (string)' },
@@ -1205,7 +1302,7 @@ export function WorkflowSpecEditor({
               <Input
                 size="small"
                 disabled={disabled}
-                style={{ width: 150 }}
+                style={{ width: 'min(150px, 100%)' }}
                 value={newFieldKey}
                 placeholder="新字段英文名 (如 tag)"
                 onChange={(e) => setNewFieldKey(e.target.value)}
@@ -1213,7 +1310,7 @@ export function WorkflowSpecEditor({
               <Input
                 size="small"
                 disabled={disabled}
-                style={{ width: 150 }}
+                style={{ width: 'min(150px, 100%)' }}
                 value={newFieldLabel}
                 placeholder="中文名 (如 领域标签)"
                 onChange={(e) => setNewFieldLabel(e.target.value)}
@@ -1221,7 +1318,7 @@ export function WorkflowSpecEditor({
               <Select<WorkflowExtractFieldType>
                 size="small"
                 disabled={disabled}
-                style={{ width: 130 }}
+                style={{ width: 'min(130px, 100%)' }}
                 value={newFieldType}
                 options={[
                   { value: 'string', label: '文本 (string)' },
@@ -1250,7 +1347,7 @@ export function WorkflowSpecEditor({
               wrap
               style={{ paddingTop: 6, borderTop: '1px solid #f0f0f0' }}
             >
-              <Flex vertical gap={4} style={{ minWidth: 200 }}>
+              <Flex vertical gap={4} style={{ minWidth: 'min(200px, 100%)' }}>
                 <Typography.Text strong>默认对外交付形式</Typography.Text>
                 <Select<WorkflowDeliveryMode>
                   disabled={disabled}
@@ -1270,7 +1367,11 @@ export function WorkflowSpecEditor({
 
               {spec.output.readerView?.layout === 'list' && (
                 <>
-                  <Flex vertical gap={4} style={{ minWidth: 160 }}>
+                  <Flex
+                    vertical
+                    gap={4}
+                    style={{ minWidth: 'min(160px, 100%)' }}
+                  >
                     <Typography.Text strong>阅读卡片主标题字段</Typography.Text>
                     <Select
                       disabled={disabled}
@@ -1290,7 +1391,11 @@ export function WorkflowSpecEditor({
                       }}
                     />
                   </Flex>
-                  <Flex vertical gap={4} style={{ minWidth: 160 }}>
+                  <Flex
+                    vertical
+                    gap={4}
+                    style={{ minWidth: 'min(160px, 100%)' }}
+                  >
                     <Typography.Text strong>阅读卡片摘要字段</Typography.Text>
                     <Select
                       allowClear
@@ -1324,7 +1429,7 @@ export function WorkflowSpecEditor({
 
       <Card size="small" title="3. 时间窗口、容错策略与单次上限">
         <Flex gap={14} wrap>
-          <Flex vertical gap={4} style={{ minWidth: 175 }}>
+          <Flex vertical gap={4} style={{ minWidth: 'min(175px, 100%)' }}>
             <Typography.Text strong>统计窗口模式</Typography.Text>
             <Select
               disabled={disabled}
@@ -1360,7 +1465,7 @@ export function WorkflowSpecEditor({
 
           {spec.window.mode === 'previous_slot' ? (
             <>
-              <Flex vertical gap={4} style={{ width: 135 }}>
+              <Flex vertical gap={4} style={{ width: 'min(135px, 100%)' }}>
                 <Typography.Text strong>首期回看（小时）</Typography.Text>
                 <InputNumber
                   disabled={disabled}
@@ -1380,7 +1485,7 @@ export function WorkflowSpecEditor({
                   }}
                 />
               </Flex>
-              <Flex vertical gap={4} style={{ width: 150 }}>
+              <Flex vertical gap={4} style={{ width: 'min(150px, 100%)' }}>
                 <Typography.Text strong>最长衔接上限（≤336h）</Typography.Text>
                 <InputNumber
                   disabled={disabled}
@@ -1405,7 +1510,7 @@ export function WorkflowSpecEditor({
               </Flex>
             </>
           ) : (
-            <Flex vertical gap={4} style={{ width: 135 }}>
+            <Flex vertical gap={4} style={{ width: 'min(135px, 100%)' }}>
               <Typography.Text strong>回看时长（小时）</Typography.Text>
               <InputNumber
                 disabled={disabled}
@@ -1427,7 +1532,7 @@ export function WorkflowSpecEditor({
             </Flex>
           )}
 
-          <Flex vertical gap={4} style={{ minWidth: 180 }}>
+          <Flex vertical gap={4} style={{ minWidth: 'min(180px, 100%)' }}>
             <Typography.Text strong>时间判定基准</Typography.Text>
             <Select<WorkflowWindowBasis>
               disabled={disabled}
@@ -1442,7 +1547,7 @@ export function WorkflowSpecEditor({
             />
           </Flex>
 
-          <Flex vertical gap={4} style={{ minWidth: 185 }}>
+          <Flex vertical gap={4} style={{ minWidth: 'min(185px, 100%)' }}>
             <Typography.Text strong>窗口内无新内容时</Typography.Text>
             <Select<WorkflowEmptyPolicy>
               disabled={disabled}
@@ -1457,7 +1562,7 @@ export function WorkflowSpecEditor({
             />
           </Flex>
 
-          <Flex vertical gap={4} style={{ minWidth: 185 }}>
+          <Flex vertical gap={4} style={{ minWidth: 'min(185px, 100%)' }}>
             <Typography.Text strong>部分来源异常时</Typography.Text>
             <Select<WorkflowIncompletePolicy>
               disabled={disabled}
@@ -1573,56 +1678,6 @@ export function WorkflowSpecEditor({
           </Flex>
         </Flex>
       </Card>
-
-      <Collapse
-        size="small"
-        items={[
-          {
-            key: 'advanced-json',
-            label: '高级开发者视图：完整 WorkflowSpecV1 JSON 检查与手写编辑',
-            children: (
-              <Flex vertical gap={10}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  仅当你需要自定义复杂分组计数（groupBy/count）或嵌套 JSON
-                  结构时才需编辑下方原始定义；普通列表型简报直接在上方可视化面板配置即可。
-                </Typography.Text>
-                <Input.TextArea
-                  rows={14}
-                  disabled={disabled}
-                  style={{ fontFamily: 'monospace', fontSize: 12 }}
-                  value={rawJsonText ?? JSON.stringify(spec, null, 2)}
-                  onChange={(e) => {
-                    setRawJsonText(e.target.value);
-                    setRawJsonError(null);
-                  }}
-                />
-                {rawJsonError && (
-                  <Alert type="error" showIcon message={rawJsonError} />
-                )}
-                <Flex gap={8}>
-                  <Button
-                    type="primary"
-                    ghost
-                    disabled={disabled || rawJsonText === null}
-                    onClick={applyRawJson}
-                  >
-                    应用 JSON 到表单
-                  </Button>
-                  <Button
-                    disabled={rawJsonText === null}
-                    onClick={() => {
-                      setRawJsonText(null);
-                      setRawJsonError(null);
-                    }}
-                  >
-                    放弃未应用的 JSON 改动
-                  </Button>
-                </Flex>
-              </Flex>
-            ),
-          },
-        ]}
-      />
     </Flex>
   );
 }

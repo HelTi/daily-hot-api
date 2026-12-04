@@ -7,7 +7,7 @@ export {
   type WorkflowCanvasWorkspaceProps,
 } from './WorkflowCanvas';
 export { WorkflowCanvasListAssist } from './WorkflowCanvasListAssist';
-export { WorkflowDebugDock } from './WorkflowDebugDock';
+export { WorkflowDebugDrawer } from './WorkflowDebugDrawer';
 export { WorkflowFieldPicker } from './WorkflowFieldPicker';
 export { WorkflowKindIcon } from './WorkflowKindIcon';
 export { WorkflowNodeInspector } from './WorkflowNodeInspector';

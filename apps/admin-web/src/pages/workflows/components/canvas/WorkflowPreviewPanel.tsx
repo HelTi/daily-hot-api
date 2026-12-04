@@ -36,6 +36,7 @@ import {
   DIAGNOSTIC_STATUS_META,
   formatInTimezone,
   formatNodeKind,
+  formatRunState,
 } from '../../utils/workflowLabels';
 import { WorkflowReaderPreview } from '../WorkflowReaderPreview';
 
@@ -171,7 +172,7 @@ export function WorkflowPreviewPanel({
       children: !preview ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="尚无试跑记录，点击上方「测试运行」查看最新运行效果"
+          description={previewRunning ? '正在等待试跑结果' : '尚无试跑记录'}
         />
       ) : preview.state === 'failed' ? (
         <Alert
@@ -487,21 +488,18 @@ export function WorkflowPreviewPanel({
     <div className="wf-preview-panel">
       <div className="wf-preview-meta-bar">
         <Space wrap size={8}>
-          {preview ? (
+          {preview && (
             <>
               <Tag color="blue">试跑 {preview.previewId.slice(-8)}</Tag>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 定义摘要：<code>{preview.draftHash.slice(0, 12)}</code>
               </Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                状态：{preview.state}
+                状态：{formatRunState(preview.state)}
               </Typography.Text>
             </>
-          ) : (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              暂无试跑快照
-            </Typography.Text>
           )}
+          {previewRunning && <Tag color="processing">试跑进行中</Tag>}
         </Space>
         {onTriggerLivePreview ? (
           <Button

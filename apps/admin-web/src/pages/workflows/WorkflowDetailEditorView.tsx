@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   App as AntdApp,
+  Badge,
   Button,
   Card,
   Collapse,
@@ -20,11 +21,13 @@ import {
 import {
   ArrowLeftOutlined,
   CopyOutlined,
+  ExperimentOutlined,
   ExportOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   RocketOutlined,
   SaveOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import type {
   AdminWorkflowCapabilitiesResponse,
@@ -62,7 +65,11 @@ import {
 import { WorkflowSpecEditor } from './components/WorkflowSpecEditor';
 import { LazyWorkflowCanvasWorkspace } from './components/canvas/LazyWorkflowCanvas';
 import type { WorkflowCanvasFocusTarget } from './components/canvas/WorkflowCanvas';
-import { WorkflowDebugDock } from './components/canvas/WorkflowDebugDock';
+import type { WorkflowEditorViewMode } from './components/canvas/WorkflowCanvasToolbar';
+import {
+  WorkflowDebugDrawer,
+  type WorkflowDebugTab,
+} from './components/canvas/WorkflowDebugDrawer';
 import { WorkflowNodeInspector } from './components/canvas/WorkflowNodeInspector';
 import { WorkflowOutputInspector } from './components/canvas/WorkflowOutputInspector';
 import { DRAFT_PENDING_FORMAL_RUN_WARNING } from './components/canvas/WorkflowPreviewPanel';
@@ -73,6 +80,10 @@ import {
   useWorkflowRunPolling,
 } from './hooks/useWorkflowRunPolling';
 import { workflowRunDetailPath, WORKFLOWS_PATH } from './navigation';
+import {
+  collectInstantDraftIssues,
+  mergeWorkflowValidationIssues,
+} from './utils/workflowFieldResolver';
 import {
   WORKFLOW_OUTPUT_NODE_ID,
   toWorkflowEditorDraft,
@@ -128,6 +139,9 @@ export function WorkflowDetailEditorView({
   );
 
   const [activeTab, setActiveTab] = useState<string>('workbench');
+  const [viewMode, setViewMode] = useState<WorkflowEditorViewMode>('canvas');
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [debugTab, setDebugTab] = useState<WorkflowDebugTab>('validation');
   const [capabilities, setCapabilities] =
     useState<AdminWorkflowCapabilitiesResponse | null>(null);
   const [runs, setRuns] = useState<AdminWorkflowRunItem[]>([]);
@@ -194,6 +208,9 @@ export function WorkflowDetailEditorView({
     handleSelectNode(null);
     setSelectedEdgeId(null);
     setFocusTarget(null);
+    setViewMode('canvas');
+    setDebugOpen(false);
+    setDebugTab('validation');
     void (async () => {
       try {
         const cap = await getWorkflowCapabilities();
@@ -230,6 +247,20 @@ export function WorkflowDetailEditorView({
   const knownCapabilityKinds = useMemo(
     () => new Set((capabilities?.nodes ?? []).map((n) => n.kind as string)),
     [capabilities],
+  );
+  const debugIssues = useMemo(
+    () =>
+      mergeWorkflowValidationIssues(
+        editor.draft && capabilities
+          ? collectInstantDraftIssues(
+              editor.draft,
+              editor.layout,
+              capabilities.nodes,
+            )
+          : [],
+        editor.validationIssues,
+      ),
+    [capabilities, editor.draft, editor.layout, editor.validationIssues],
   );
 
   if (editor.status === 'loading') {
@@ -280,12 +311,20 @@ export function WorkflowDetailEditorView({
     (editor.isPreviewStale || currentPreview.draftHash !== server.draftHash),
   );
   const isSavingAny = editor.savingDraft || editor.savingLayout;
+  const canPublishPreview =
+    !previewPoll.polling &&
+    currentPreview?.state === 'success' &&
+    currentPreview.payload !== null &&
+    !isPreviewStale &&
+    !server.visible &&
+    !archived;
 
   const canUseAuxiliarySpecForm =
     currentDraft.output.rows !== null &&
     !currentDraft.nodes.some(
       (n) => knownCapabilityKinds.size > 0 && !knownCapabilityKinds.has(n.kind),
     );
+  const specMode = viewMode === 'form' || viewMode === 'json' ? viewMode : null;
 
   const copyText = (text: string, label: string) => {
     const full = text.startsWith('/')
@@ -327,19 +366,24 @@ export function WorkflowDetailEditorView({
 
   /** 保存并通过校验后触发实时试跑 / 快照回放。 */
   const handleSaveAndPreview = async (inputMode: 'live' | 'replay') => {
+    setDebugTab('preview');
+    setDebugOpen(true);
     let latestWorkflow = editor.server ?? server;
 
     if (editor.isDraftDirty) {
       const saved = await editor.saveDraft();
-      if (!saved) return;
+      if (!saved) {
+        setDebugTab('validation');
+        return;
+      }
       latestWorkflow = saved.workflow;
       if (!saved.valid || latestWorkflow.editorDraft !== null) {
-        message.warning(
-          '当前草稿仍有待修复问题，请根据底部校验面板修复后再试跑',
-        );
+        setDebugTab('validation');
+        message.warning('当前草稿仍有待修复问题，请修复后再试跑');
         return;
       }
     } else if (hasPendingEditorDraft) {
+      setDebugTab('validation');
       message.warning('存在待修复的画布编辑草稿，请先修复保存或放弃后再试跑');
       return;
     } else if (editor.isLayoutDirty) {
@@ -472,17 +516,27 @@ export function WorkflowDetailEditorView({
   };
 
   const handleLocateIssue = (target: { nodeId?: string; edgeId?: string }) => {
+    setDebugOpen(false);
+    setActiveTab('workbench');
+    setViewMode('canvas');
     if (target.nodeId) {
       handleSelectNode(target.nodeId);
     } else if (target.edgeId) {
       handleSelectNode(null);
       setSelectedEdgeId(target.edgeId);
     }
-    setFocusTarget({
-      nodeId: target.nodeId,
-      edgeId: target.edgeId,
-      nonce: Date.now(),
-    });
+    setFocusTarget(target);
+  };
+
+  const handleApplyScheduleSuggestion = (
+    plan: TaskSchedulePlan,
+    tz: string,
+  ) => {
+    if (plan.frequency && plan.frequency !== 'minutes') setSchedPlan(plan);
+    setSchedTimezone(tz);
+    setDebugOpen(false);
+    setActiveTab('settings');
+    message.info('已填入推荐排期，请确认后保存');
   };
 
   const handleDeleteNodeFromInspector = (nodeId: string) => {
@@ -780,7 +834,7 @@ export function WorkflowDetailEditorView({
       {editor.saveError && (
         <Alert type="error" showIcon message={editor.saveError} />
       )}
-      {previewPoll.error && (
+      {!debugOpen && previewPoll.error && (
         <Alert
           type="error"
           showIcon
@@ -795,23 +849,19 @@ export function WorkflowDetailEditorView({
         items={[
           {
             key: 'workbench',
-            label: '画布编排与试跑工作台',
+            label: '工作台',
             children: (
-              <Flex vertical gap={14} style={{ minWidth: 0 }}>
+              <Flex vertical style={{ minWidth: 0 }}>
                 <LazyWorkflowCanvasWorkspace
-                  workflowName={server.name}
-                  workflowSlug={server.slug}
+                  viewMode={viewMode}
+                  onChangeViewMode={setViewMode}
                   draft={currentDraft}
                   layout={editor.layout}
                   capabilities={capabilities?.nodes ?? []}
                   limits={capabilities?.graphLimits}
                   issues={editor.validationIssues}
                   hotSourceTitleMap={sourceTitleMap}
-                  editorStatus={editor.effectiveEditorStatus}
                   hasPendingEditorDraft={hasPendingEditorDraft}
-                  isDraftDirty={editor.isDraftDirty}
-                  isLayoutDirty={editor.isLayoutDirty}
-                  validating={editor.validating}
                   savingDraft={editor.savingDraft}
                   savingLayout={editor.savingLayout}
                   canUndo={editor.canUndo}
@@ -832,13 +882,39 @@ export function WorkflowDetailEditorView({
                   onRedo={editor.redo}
                   onAutoLayout={() => editor.applyAutoLayout()}
                   onSaveDraft={() => void handleSaveCanvas()}
-                  onValidateNow={() => void editor.validateNow()}
                   onOpenSettings={() => setSettingsDrawerOpen(true)}
-                  onRunPreview={() => void handleSaveAndPreview('live')}
+                  onRunPreview={
+                    archived
+                      ? undefined
+                      : () => void handleSaveAndPreview('live')
+                  }
                   onSaveVersion={() => void handleOpenPublishWizard()}
                   onResetPendingDraft={() => void handleResetPendingDraft()}
-                  previewRunning={previewPoll.polling}
+                  previewRunning={isSavingAny || previewPoll.polling}
                   publishing={actionBusy}
+                  debugControl={
+                    <Button
+                      size="small"
+                      icon={
+                        previewPoll.polling ? (
+                          <SyncOutlined spin />
+                        ) : (
+                          <ExperimentOutlined />
+                        )
+                      }
+                      aria-haspopup="dialog"
+                      aria-expanded={debugOpen}
+                      danger={
+                        !previewPoll.polling &&
+                        (Boolean(previewPoll.error) ||
+                          currentPreview?.state === 'failed')
+                      }
+                      onClick={() => setDebugOpen(true)}
+                    >
+                      校验与调试
+                      <Badge count={debugIssues.length} size="small" />
+                    </Button>
+                  }
                   inspectorOpen={inspectorOpen}
                   onInspectorOpenChange={setInspectorOpen}
                   inspectorPanel={
@@ -881,103 +957,50 @@ export function WorkflowDetailEditorView({
                       />
                     ) : undefined
                   }
-                  bottomPanel={
-                    <WorkflowDebugDock
-                      workflowId={workflowId}
-                      server={server}
-                      draft={currentDraft}
-                      layout={editor.layout}
-                      capabilities={capabilities?.nodes ?? []}
-                      hotSourceTitleMap={sourceTitleMap}
-                      serverIssues={editor.validationIssues}
-                      preview={currentPreview}
-                      isPreviewStale={isPreviewStale}
-                      previewRunning={previewPoll.polling}
-                      onLocateIssue={handleLocateIssue}
-                      onTriggerLivePreview={() =>
-                        void handleSaveAndPreview('live')
-                      }
-                      onApplyCompiledSuggestion={(spec) =>
-                        editor.applyCompiledSuggestion(spec)
-                      }
-                      onApplyScheduleSuggestion={(plan, tz) => {
-                        if (plan.frequency && plan.frequency !== 'minutes') {
-                          setSchedPlan(plan as TaskSchedulePlan);
+                  auxiliaryView={
+                    canUseAuxiliarySpecForm ? (
+                      <WorkflowSpecEditor
+                        workflowId={workflowId}
+                        baseRevision={server.editRevision}
+                        mode={specMode}
+                        spec={currentDraft as WorkflowSpecV1}
+                        capabilities={capabilities}
+                        disabled={archived}
+                        onChange={(nextSpec) =>
+                          editor.applyDraftChange(
+                            toWorkflowEditorDraft(nextSpec),
+                          )
                         }
-                        setSchedTimezone(tz);
-                        setSettingsDrawerOpen(true);
-                        message.info(
-                          '已填入 AI 推荐排期，请在「流程设置与执行计划」抽屉确认保存',
-                        );
-                      }}
-                    />
-                  }
-                />
-
-                {!previewPoll.polling &&
-                  currentPreview?.state === 'success' &&
-                  currentPreview.payload !== null &&
-                  !isPreviewStale &&
-                  !server.visible &&
-                  !archived && (
-                    <Alert
-                      type="success"
-                      showIcon
-                      message="试跑结果核验通过！可直接免配额上线"
-                      description="上线向导支持直接将本次试跑结果晋升为公开首期，无需重复调用 AI 模型。"
-                      action={
-                        <Button
-                          size="small"
-                          type="primary"
-                          icon={<RocketOutlined />}
-                          onClick={() => void handleOpenPublishWizard()}
-                        >
-                          一键上线公开
-                        </Button>
-                      }
-                    />
-                  )}
-
-                <Collapse
-                  size="small"
-                  items={[
-                    {
-                      key: 'auxiliary-form',
-                      label:
-                        '辅助表单 / JSON 检视视图（与上方画布共享同一草稿）',
-                      children: canUseAuxiliarySpecForm ? (
-                        <WorkflowSpecEditor
-                          workflowId={workflowId}
-                          baseRevision={server.editRevision}
-                          spec={currentDraft as WorkflowSpecV1}
-                          capabilities={capabilities}
-                          disabled={archived}
-                          onChange={(nextSpec) =>
-                            editor.applyDraftChange(
-                              toWorkflowEditorDraft(nextSpec),
-                            )
-                          }
-                          onApplyScheduleSuggestion={(plan, tz) => {
-                            if (plan.frequency !== 'minutes') {
-                              setSchedPlan(plan);
+                        onApplyScheduleSuggestion={
+                          handleApplyScheduleSuggestion
+                        }
+                      />
+                    ) : (
+                      specMode && (
+                        <Flex vertical gap={12}>
+                          <Alert
+                            type="info"
+                            showIcon
+                            message={
+                              specMode === 'json'
+                                ? 'JSON 只读'
+                                : '辅助表单暂不可用'
                             }
-                            setSchedTimezone(tz);
-                            setSettingsDrawerOpen(true);
-                            message.info(
-                              '已填入推荐排期，请在设置抽屉中确认并保存',
-                            );
-                          }}
-                        />
-                      ) : (
-                        <Alert
-                          type="info"
-                          showIcon
-                          message="传统表单视图暂不可用"
-                          description="当前画布尚未连接输出终点或包含只读历史节点，请直接在上方画布或列表辅助视图中完成连线修复。"
-                        />
-                      ),
-                    },
-                  ]}
+                            description="请在画布或列表中检查输出连线和只读历史节点。"
+                          />
+                          {specMode === 'json' && (
+                            <Input.TextArea
+                              aria-label="工作流定义 JSON"
+                              className="wf-spec-json"
+                              rows={20}
+                              readOnly
+                              value={JSON.stringify(currentDraft, null, 2)}
+                            />
+                          )}
+                        </Flex>
+                      )
+                    )
+                  }
                 />
               </Flex>
             ),
@@ -1610,6 +1633,63 @@ export function WorkflowDetailEditorView({
             ),
           },
         ]}
+      />
+
+      <WorkflowDebugDrawer
+        open={debugOpen}
+        activeTab={debugTab}
+        onChangeTab={setDebugTab}
+        onClose={() => setDebugOpen(false)}
+        workflowId={workflowId}
+        server={server}
+        draft={currentDraft}
+        layout={editor.layout}
+        capabilities={capabilities?.nodes ?? []}
+        hotSourceTitleMap={sourceTitleMap}
+        issues={debugIssues}
+        validating={editor.validating}
+        validationError={
+          editor.validateError ??
+          editor.saveError ??
+          editor.conflict?.message ??
+          null
+        }
+        onValidateNow={() => void editor.validateNow()}
+        preview={currentPreview}
+        isPreviewStale={isPreviewStale}
+        previewRunning={isSavingAny || previewPoll.polling}
+        previewError={previewPoll.error}
+        onLocateIssue={handleLocateIssue}
+        onTriggerLivePreview={
+          archived ? undefined : () => void handleSaveAndPreview('live')
+        }
+        onApplyCompiledSuggestion={editor.applyCompiledSuggestion}
+        onApplyScheduleSuggestion={(plan, tz) =>
+          handleApplyScheduleSuggestion(plan as TaskSchedulePlan, tz)
+        }
+        previewActions={
+          canPublishPreview && (
+            <Alert
+              type="success"
+              showIcon
+              message="试跑通过，可免配额上线"
+              description="可将本次试跑结果直接用作公开首期。"
+              action={
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<RocketOutlined />}
+                  onClick={() => {
+                    setDebugOpen(false);
+                    void handleOpenPublishWizard();
+                  }}
+                >
+                  一键上线公开
+                </Button>
+              }
+            />
+          )
+        }
       />
 
       <PublishChannelModal

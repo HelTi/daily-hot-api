@@ -30,7 +30,6 @@ import '@xyflow/react/dist/style.css';
 import type {
   WorkflowEditorDraft,
   WorkflowEditorLayout,
-  WorkflowEditorStatus,
   WorkflowNodeCapabilityInfo,
   WorkflowNodeKind,
   WorkflowValidationIssue,
@@ -84,7 +83,6 @@ const EDGE_TYPES = {
 export interface WorkflowCanvasFocusTarget {
   nodeId?: string;
   edgeId?: string;
-  nonce: number;
 }
 
 export interface WorkflowCanvasProps {
@@ -174,7 +172,6 @@ function WorkflowCanvasInner({
     { x: number; y: number }
   > | null>(null);
   const dragStartLayoutRef = useRef<WorkflowEditorLayout | null>(null);
-  const lastFocusedNonceRef = useRef<number | null>(null);
   const [picker, setPicker] = useState<PickerState>(CLOSED_PICKER);
 
   const derived = useMemo(
@@ -356,32 +353,37 @@ function WorkflowCanvasInner({
     return () => observer.disconnect();
   }, [inspectorDocked, selectedNodeId]);
 
-  // 聚焦校验错误或选定节点/连线（每个 nonce 只聚焦一次，避免后续编辑重复触发视角跳转）
+  const focusCanvasTarget = useEffectEvent(
+    (target: WorkflowCanvasFocusTarget) => {
+      let targetNodeId = target.nodeId;
+      if (!targetNodeId && target.edgeId) {
+        const edge = derived.edges.find(
+          (e) =>
+            e.id === target.edgeId || e.data?.canonicalEdgeId === target.edgeId,
+        );
+        targetNodeId = edge?.target;
+      }
+      if (!targetNodeId) return;
+
+      const stage = stageRef.current;
+      const node = derived.nodes.find((n) => n.id === targetNodeId);
+      if (!node || !stage?.clientWidth || !stage.clientHeight) return;
+
+      const zoom = Math.max(reactFlow.getZoom(), 0.9);
+      void reactFlow.setViewport({
+        x: stage.clientWidth / 2 - (node.position.x + 120) * zoom,
+        y: stage.clientHeight / 2 - (node.position.y + 48) * zoom,
+        zoom,
+      });
+    },
+  );
+
+  // 从其他页签切回时，等画布恢复尺寸再定位。
   useEffect(() => {
     if (!focusTarget) return;
-    if (lastFocusedNonceRef.current === focusTarget.nonce) return;
-    lastFocusedNonceRef.current = focusTarget.nonce;
-
-    let targetNodeId = focusTarget.nodeId;
-    if (!targetNodeId && focusTarget.edgeId) {
-      const edge = derived.edges.find(
-        (e) =>
-          e.id === focusTarget.edgeId ||
-          e.data?.canonicalEdgeId === focusTarget.edgeId,
-      );
-      if (edge) {
-        targetNodeId = edge.target;
-      }
-    }
-    if (!targetNodeId) return;
-    const node = derived.nodes.find((n) => n.id === targetNodeId);
-    if (!node) return;
-    const currentZoom = reactFlow.getZoom();
-    void reactFlow.setCenter(node.position.x + 120, node.position.y + 48, {
-      zoom: Math.max(currentZoom, 0.9),
-      duration: 280,
-    });
-  }, [derived.edges, derived.nodes, focusTarget, reactFlow]);
+    const frame = requestAnimationFrame(() => focusCanvasTarget(focusTarget));
+    return () => cancelAnimationFrame(frame);
+  }, [focusTarget]);
 
   // 画布键盘快捷键（输入框聚焦时自动退让）
   useEffect(() => {
@@ -805,19 +807,15 @@ export function WorkflowCanvas(props: WorkflowCanvasProps) {
 }
 
 export interface WorkflowCanvasWorkspaceProps {
-  workflowName: string;
-  workflowSlug?: string;
+  viewMode: WorkflowEditorViewMode;
+  onChangeViewMode: (mode: WorkflowEditorViewMode) => void;
   draft: WorkflowEditorDraft;
   layout: WorkflowEditorLayout | null;
   capabilities: readonly WorkflowNodeCapabilityInfo[];
   limits?: Partial<WorkflowGraphLimits>;
   issues: readonly WorkflowValidationIssue[];
   hotSourceTitleMap: ReadonlyMap<string, string>;
-  editorStatus: WorkflowEditorStatus;
   hasPendingEditorDraft: boolean;
-  isDraftDirty: boolean;
-  isLayoutDirty: boolean;
-  validating: boolean;
   savingDraft: boolean;
   savingLayout: boolean;
   canUndo: boolean;
@@ -840,35 +838,29 @@ export interface WorkflowCanvasWorkspaceProps {
   onRedo: () => void;
   onAutoLayout: () => void;
   onSaveDraft: () => void;
-  onValidateNow: () => void;
   onRunPreview?: () => void;
   onSaveVersion?: () => void;
   onResetPendingDraft?: () => void;
   onOpenSettings?: () => void;
-  onBack?: () => void;
   previewRunning?: boolean;
   publishing?: boolean;
   inspectorOpen: boolean;
   onInspectorOpenChange: (open: boolean) => void;
   inspectorPanel?: ReactNode;
-  /** T5 底部校验与试跑面板插槽 */
-  bottomPanel?: ReactNode;
+  auxiliaryView: ReactNode;
+  debugControl: ReactNode;
 }
 
 export function WorkflowCanvasWorkspace({
-  workflowName,
-  workflowSlug,
+  viewMode,
+  onChangeViewMode,
   draft,
   layout,
   capabilities,
   limits,
   issues,
   hotSourceTitleMap,
-  editorStatus,
   hasPendingEditorDraft,
-  isDraftDirty,
-  isLayoutDirty,
-  validating,
   savingDraft,
   savingLayout,
   canUndo,
@@ -884,21 +876,19 @@ export function WorkflowCanvasWorkspace({
   onRedo,
   onAutoLayout,
   onSaveDraft,
-  onValidateNow,
   onRunPreview,
   onSaveVersion,
   onResetPendingDraft,
   onOpenSettings,
-  onBack,
   previewRunning,
   publishing,
   inspectorOpen,
   onInspectorOpenChange,
   inspectorPanel,
-  bottomPanel,
+  auxiliaryView,
+  debugControl,
 }: WorkflowCanvasWorkspaceProps) {
   const { message } = AntdApp.useApp();
-  const [viewMode, setViewMode] = useState<WorkflowEditorViewMode>('canvas');
   const [paletteCollapsed, setPaletteCollapsed] = useState(false);
   const [paletteDrawerOpen, setPaletteDrawerOpen] = useState(false);
   const [isCompactViewport, setIsCompactViewport] = useState(() =>
@@ -906,8 +896,9 @@ export function WorkflowCanvasWorkspace({
   );
   const inspectorId = useId();
   const inspectorButtonRef = useRef<HTMLButtonElement>(null);
+  const isGraphView = viewMode === 'canvas' || viewMode === 'list';
   const hasInspector = Boolean(selectedNodeId && inspectorPanel);
-  const inspectorVisible = hasInspector && inspectorOpen;
+  const inspectorVisible = isGraphView && hasInspector && inspectorOpen;
   const inspectorTitle =
     selectedNodeId === WORKFLOW_OUTPUT_NODE_ID ? '输出属性' : '节点属性';
 
@@ -1026,23 +1017,20 @@ export function WorkflowCanvasWorkspace({
   return (
     <section className="wf-workspace" aria-label="工作流可视化编排工作台">
       <WorkflowCanvasToolbar
-        workflowName={workflowName}
-        workflowSlug={workflowSlug}
-        editorStatus={editorStatus}
         hasPendingEditorDraft={hasPendingEditorDraft}
-        isDraftDirty={isDraftDirty}
-        isLayoutDirty={isLayoutDirty}
-        validating={validating}
         savingDraft={savingDraft}
         savingLayout={savingLayout}
         canUndo={canUndo}
         canRedo={canRedo}
         viewMode={viewMode}
-        isCompactViewport={isCompactViewport}
-        onBack={onBack}
-        onChangeViewMode={setViewMode}
-        onOpenPaletteDrawer={() => setPaletteDrawerOpen(true)}
+        onChangeViewMode={onChangeViewMode}
+        onOpenPaletteDrawer={
+          isCompactViewport && isGraphView
+            ? () => setPaletteDrawerOpen(true)
+            : undefined
+        }
         inspectorToggle={
+          isGraphView &&
           hasInspector && (
             <Button
               ref={inspectorButtonRef}
@@ -1059,9 +1047,9 @@ export function WorkflowCanvasWorkspace({
         onOpenSettings={onOpenSettings}
         onUndo={onUndo}
         onRedo={onRedo}
-        onAutoLayout={onAutoLayout}
+        onAutoLayout={isGraphView ? onAutoLayout : undefined}
         onSaveDraft={onSaveDraft}
-        onValidateNow={onValidateNow}
+        debugControl={debugControl}
         onRunPreview={onRunPreview}
         onSaveVersion={onSaveVersion}
         onResetPendingDraft={onResetPendingDraft}
@@ -1069,91 +1057,108 @@ export function WorkflowCanvasWorkspace({
         publishing={publishing}
       />
 
-      <div className="wf-workspace-main">
-        <WorkflowNodePalette
-          draft={draft}
-          capabilities={capabilities}
-          limits={limits}
-          collapsed={paletteCollapsed}
-          onToggleCollapse={() => setPaletteCollapsed((prev) => !prev)}
-          onAddNode={handleAddNode}
-        />
-
-        {viewMode === 'canvas' ? (
-          <WorkflowCanvas
+      <div className="wf-workspace-body">
+        <div className="wf-workspace-main" inert={!isGraphView}>
+          <WorkflowNodePalette
             draft={draft}
-            layout={layout}
             capabilities={capabilities}
             limits={limits}
-            issues={issues}
-            hotSourceTitleMap={hotSourceTitleMap}
-            selectedNodeId={selectedNodeId}
-            selectedEdgeId={selectedEdgeId}
-            inspectorDocked={inspectorVisible && !isCompactViewport}
-            focusTarget={focusTarget}
-            onSelectNode={onSelectNode}
-            onSelectEdge={onSelectEdge}
-            onApplyDraftAndLayout={onApplyDraftAndLayout}
-            onCommitDragEnd={onCommitDragEnd}
-            onUndo={onUndo}
-            onRedo={onRedo}
-            onSaveDraft={onSaveDraft}
-          />
-        ) : (
-          <WorkflowCanvasListAssist
-            draft={draft}
-            layout={layout}
-            capabilities={capabilities}
-            limits={limits}
-            issues={issues}
-            hotSourceTitleMap={hotSourceTitleMap}
-            selectedNodeId={selectedNodeId}
-            onSelectNode={onSelectNode}
+            collapsed={paletteCollapsed}
+            onToggleCollapse={() => setPaletteCollapsed((prev) => !prev)}
             onAddNode={handleAddNode}
-            onConnectEdge={handleListConnectEdge}
-            onDisconnectEdge={handleListDisconnectEdge}
-            onInsertNodeOnEdge={handleListInsertNodeOnEdge}
-            onDeleteNode={handleListDeleteNode}
           />
-        )}
 
-        {hasInspector && !isCompactViewport && (
-          <aside
-            id={inspectorId}
-            className="wf-inspector-slot"
-            aria-label={inspectorTitle}
-            hidden={!inspectorVisible}
-          >
-            <header className="wf-inspector-bar">
-              <strong>{inspectorTitle}</strong>
-              <Button
-                type="text"
-                size="small"
-                icon={<CloseOutlined />}
-                aria-label="收起属性面板"
-                title="收起属性面板"
-                onClick={() => {
-                  onInspectorOpenChange(false);
-                  inspectorButtonRef.current?.focus();
-                }}
+          <div className="wf-canvas-views">
+            <div className="wf-canvas-view" inert={viewMode !== 'canvas'}>
+              <WorkflowCanvas
+                draft={draft}
+                layout={layout}
+                capabilities={capabilities}
+                limits={limits}
+                issues={issues}
+                hotSourceTitleMap={hotSourceTitleMap}
+                selectedNodeId={selectedNodeId}
+                selectedEdgeId={selectedEdgeId}
+                inspectorDocked={
+                  viewMode === 'canvas' &&
+                  inspectorVisible &&
+                  !isCompactViewport
+                }
+                focusTarget={focusTarget}
+                onSelectNode={onSelectNode}
+                onSelectEdge={onSelectEdge}
+                onApplyDraftAndLayout={onApplyDraftAndLayout}
+                onCommitDragEnd={onCommitDragEnd}
+                onUndo={onUndo}
+                onRedo={onRedo}
+                onSaveDraft={onSaveDraft}
               />
-            </header>
-            <div className="wf-inspector-scroll" key={selectedNodeId}>
-              {inspectorPanel}
             </div>
-          </aside>
-        )}
-      </div>
 
-      {bottomPanel ? <div className="wf-bottom-slot">{bottomPanel}</div> : null}
+            {viewMode === 'list' && (
+              <WorkflowCanvasListAssist
+                draft={draft}
+                layout={layout}
+                capabilities={capabilities}
+                limits={limits}
+                issues={issues}
+                hotSourceTitleMap={hotSourceTitleMap}
+                selectedNodeId={selectedNodeId}
+                onSelectNode={onSelectNode}
+                onAddNode={handleAddNode}
+                onConnectEdge={handleListConnectEdge}
+                onDisconnectEdge={handleListDisconnectEdge}
+                onInsertNodeOnEdge={handleListInsertNodeOnEdge}
+                onDeleteNode={handleListDeleteNode}
+              />
+            )}
+          </div>
+
+          {hasInspector && !isCompactViewport && (
+            <aside
+              id={inspectorId}
+              className="wf-inspector-slot"
+              aria-label={inspectorTitle}
+              hidden={!inspectorVisible}
+            >
+              <header className="wf-inspector-bar">
+                <strong>{inspectorTitle}</strong>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<CloseOutlined />}
+                  aria-label="收起属性面板"
+                  title="收起属性面板"
+                  onClick={() => {
+                    onInspectorOpenChange(false);
+                    inspectorButtonRef.current?.focus();
+                  }}
+                />
+              </header>
+              <div className="wf-inspector-scroll" key={selectedNodeId}>
+                {inspectorPanel}
+              </div>
+            </aside>
+          )}
+        </div>
+
+        <section
+          className="wf-workspace-spec"
+          aria-label={viewMode === 'json' ? 'JSON 定义' : '辅助表单'}
+          hidden={isGraphView}
+        >
+          {auxiliaryView}
+        </section>
+      </div>
 
       <Drawer
         title="节点库"
         placement="left"
-        width={280}
-        open={paletteDrawerOpen}
+        size="min(280px, 100vw)"
+        open={isCompactViewport && isGraphView && paletteDrawerOpen}
         onClose={() => setPaletteDrawerOpen(false)}
         styles={{ body: { padding: 0 } }}
+        classNames={{ body: 'wf-palette-drawer' }}
       >
         <WorkflowNodePalette
           draft={draft}

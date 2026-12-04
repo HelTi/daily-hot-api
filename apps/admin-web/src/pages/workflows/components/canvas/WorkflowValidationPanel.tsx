@@ -9,16 +9,15 @@ import type {
   WorkflowEditorDraft,
   WorkflowEditorLayout,
   WorkflowNodeCapabilityInfo,
-  WorkflowValidationIssue,
 } from '@contracts';
-import { collectInstantDraftIssues } from '../../utils/workflowFieldResolver';
+import type { WorkflowEditorIssue } from '../../utils/workflowFieldResolver';
 import { WORKFLOW_OUTPUT_NODE_ID } from '../../utils/workflowGraphAdapter';
 
 export interface WorkflowValidationPanelProps {
   draft: WorkflowEditorDraft;
   layout: WorkflowEditorLayout | null;
   capabilities: readonly WorkflowNodeCapabilityInfo[];
-  serverIssues: readonly WorkflowValidationIssue[];
+  issues: readonly WorkflowEditorIssue[];
   onLocateIssue?: (target: { nodeId?: string; edgeId?: string }) => void;
 }
 
@@ -26,7 +25,7 @@ export function WorkflowValidationPanel({
   draft,
   layout,
   capabilities,
-  serverIssues,
+  issues,
   onLocateIssue,
 }: WorkflowValidationPanelProps) {
   const nodeLabelMap = useMemo(() => {
@@ -49,38 +48,13 @@ export function WorkflowValidationPanel({
     return map;
   }, [capabilities, draft.nodes, layout]);
 
-  const mergedIssues = useMemo(() => {
-    const instant = collectInstantDraftIssues(draft, layout, capabilities);
-    const seen = new Set<string>();
-    const combined: Array<
-      WorkflowValidationIssue & { origin: 'local' | 'server' }
-    > = [];
-
-    for (const issue of instant) {
-      const key = `${issue.code}::${issue.path}::${issue.nodeId ?? ''}::${issue.edgeId ?? ''}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      combined.push({ ...issue, origin: 'local' });
-    }
-
-    for (const issue of serverIssues) {
-      const key = `${issue.code}::${issue.path}::${issue.nodeId ?? ''}::${issue.edgeId ?? ''}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      combined.push({ ...issue, origin: 'server' });
-    }
-
-    return combined;
-  }, [capabilities, draft, layout, serverIssues]);
-
-  if (mergedIssues.length === 0) {
+  if (issues.length === 0) {
     return (
       <Alert
         type="success"
         showIcon
         icon={<CheckCircleOutlined />}
         message="当前草稿未发现结构或绑定问题"
-        description="所有节点输入、上游字段引用与输出终点连接均就绪。"
       />
     );
   }
@@ -91,7 +65,7 @@ export function WorkflowValidationPanel({
       role="list"
       aria-label="工作流校验问题列表"
     >
-      {mergedIssues.map((issue, index) => {
+      {issues.map((issue, index) => {
         const targetLabel = issue.nodeId
           ? (nodeLabelMap.get(issue.nodeId) ?? issue.nodeId)
           : issue.edgeId
@@ -136,7 +110,7 @@ export function WorkflowValidationPanel({
                   })
                 }
               >
-                定位节点
+                {issue.nodeId ? '定位节点' : '定位连线'}
               </Button>
             ) : null}
           </div>
