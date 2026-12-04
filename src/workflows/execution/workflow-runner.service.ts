@@ -18,6 +18,7 @@ import type { WorkflowSpecV1 } from '../workflow.types';
 import { WorkflowsConfigService } from '../workflows.config';
 import { computeWorkflowWindow } from './window';
 import { WorkflowExecutorService } from './workflow-executor.service';
+import { WorkflowPreviewTraceRecorder } from './workflow-preview-trace';
 
 export const WORKFLOW_LEASE_MS = 60_000;
 export const WORKFLOW_HEARTBEAT_MS = 15_000;
@@ -435,6 +436,13 @@ export class WorkflowRunnerService
     }
 
     const now = nowFn();
+    const trace = new WorkflowPreviewTraceRecorder(nowFn, (update) =>
+      this.previews.recordTraceProgress(
+        preview._id,
+        update.steps,
+        update.details,
+      ),
+    );
     try {
       if (preview.inputMode === 'replay' && preview.sourceSnapshotId) {
         const previousPreview = await this.previews.findLatestSuccessBySnapshot(
@@ -454,12 +462,14 @@ export class WorkflowRunnerService
           dailyLimits: workflow.dailyLimits,
           signal: this.shutdownController.signal,
           now: nowFn,
+          trace,
         });
 
         if (!replayRes.ok) {
           return await this.previews.completePreview({
             previewId: preview._id,
             state: 'failed',
+            nodeTrace: trace.finish(),
             errorCode: replayRes.code,
             errorMessage: replayRes.message,
             now: nowFn(),
@@ -469,6 +479,7 @@ export class WorkflowRunnerService
         return await this.previews.completePreview({
           previewId: preview._id,
           state: replayRes.execution.state,
+          nodeTrace: trace.finish(),
           payload: replayRes.execution.payload,
           provenance: replayRes.execution.provenance,
           diff: replayRes.diff,
@@ -501,11 +512,13 @@ export class WorkflowRunnerService
         saveEvidenceSnapshot: true,
         signal: this.shutdownController.signal,
         now: nowFn,
+        trace,
       });
 
       return await this.previews.completePreview({
         previewId: preview._id,
         state: execRes.state,
+        nodeTrace: trace.finish(),
         payload: execRes.payload,
         provenance: execRes.provenance,
         snapshotId: execRes.snapshotId,
@@ -519,6 +532,7 @@ export class WorkflowRunnerService
       return this.previews.completePreview({
         previewId: preview._id,
         state: 'failed',
+        nodeTrace: trace.finish(),
         errorCode: 'preview_unexpected_error',
         errorMessage: error instanceof Error ? error.message : String(error),
         now: nowFn(),

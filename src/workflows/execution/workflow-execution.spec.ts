@@ -19,6 +19,8 @@ import {
   OFFICIAL_ANNOUNCEMENTS_SPEC,
   OFFICIAL_EMPTY_PAYLOAD,
   OFFICIAL_SAMPLE_PAYLOAD,
+  SEARCH_DISCOVERY_SPEC,
+  compileWorkflowSpec,
   type WorkflowSpecV1,
 } from '../definition';
 import {
@@ -31,6 +33,10 @@ import {
   WorkflowExecutorService,
   diffJsonPayloads,
 } from './workflow-executor.service';
+import {
+  WORKFLOW_TRACE_SAMPLE_BYTES,
+  WorkflowPreviewTraceRecorder,
+} from './workflow-preview-trace';
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -493,6 +499,67 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
       };
     }
 
+    it.each(['evidence.select', 'the acquisition exit'])(
+      'keeps web search results acquired after asOf through %s',
+      async (filterStage) => {
+        const asOf = new Date('2026-12-01T08:30:00+08:00');
+        const windowStart = new Date('2026-11-30T08:30:00+08:00');
+        const observedAt = new Date(asOf.getTime() + 2_000);
+        const spec = clone(SEARCH_DISCOVERY_SPEC);
+        if (filterStage === 'the acquisition exit') {
+          spec.nodes = spec.nodes
+            .filter((node) => node.kind !== 'evidence.select')
+            .map((node) =>
+              node.kind === 'ai.extract'
+                ? { ...node, inputs: ['search'] }
+                : node,
+            );
+        }
+        const fields = {
+          headline: '示例工具更新',
+          summary: '新增批量导出功能',
+        };
+        const harness = buildHarness({
+          aiComplete: jest.fn().mockResolvedValue({
+            content: JSON.stringify({
+              rows: [{ primaryRef: 'E1', refs: ['E1'], fields }],
+            }),
+            promptTokens: 40,
+            completionTokens: 20,
+          }),
+        });
+
+        const result = await harness.executor.execute({
+          workflowId: randomUUID(),
+          runId: randomUUID(),
+          attemptSeq: 1,
+          spec,
+          windowStart,
+          asOf,
+          dailyLimits: { searchCalls: 10, articleReads: 0, modelCalls: 10 },
+          now: () => observedAt,
+        });
+
+        expect(result.state).toBe('success');
+        expect(result.outcome).toBe('edition');
+        expect(result.usage.modelCalls).toBe(1);
+        expect(result.observedThrough).toEqual(observedAt);
+        expect(result.payload).toEqual({
+          items: [
+            {
+              ...fields,
+              observedAt: observedAt.toISOString(),
+              sourceName: 'tavily',
+              sourceUrl: 'https://releases.example.org/notes/2-1',
+            },
+          ],
+        });
+        expect(harness.savedSnapshots.get(result.snapshotId!)?.asOf).toEqual(
+          asOf,
+        );
+      },
+    );
+
     it('falls back to provider B when provider A times out, excludes left boundary, picks latest per product, and replays with zero search/fetch', async () => {
       const asOf = new Date('2026-12-01T08:30:00+08:00');
       const windowStart = new Date('2026-11-30T08:30:00+08:00');
@@ -612,6 +679,10 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
 
       const replaySpec = clone(OFFICIAL_ANNOUNCEMENTS_SPEC);
       replaySpec.nodes[3].params.instruction = '用更简洁的中文总结更新。';
+      const replayTrace = new WorkflowPreviewTraceRecorder(
+        () => asOf,
+        jest.fn().mockResolvedValue(undefined),
+      );
 
       const replay = await harness.executor.replayFromSnapshot({
         workflowId: wfId,
@@ -622,6 +693,7 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
         previousPayload: res.payload,
         dailyLimits: { searchCalls: 10, articleReads: 20, modelCalls: 10 },
         now: () => asOf,
+        trace: replayTrace,
       });
 
       expect(replay.ok).toBe(true);
@@ -631,6 +703,22 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
       expect(replay.execution.usage.searchCalls).toBe(0);
       expect(replay.execution.usage.articleReads).toBe(0);
       expect(replay.execution.usage.modelCalls).toBe(1);
+      const trace = replayTrace.finish();
+      expect(trace.steps.map(({ nodeId, status }) => [nodeId, status])).toEqual(
+        [
+          ['search', 'skipped'],
+          ['official', 'skipped'],
+          ['selected', 'skipped'],
+          ['rows', 'ok'],
+          ['final', 'ok'],
+          ['__output__', 'ok'],
+        ],
+      );
+      expect(trace.data?.search).toBeUndefined();
+      expect(trace.data?.rows.input.upstream[0].sample.json).toContain('"E1"');
+      expect(JSON.parse(trace.data!.__output__.output!.json)).toEqual(
+        replay.execution.payload,
+      );
       expect(replay.diff).toEqual([
         {
           path: '/updates/0/change',
@@ -871,6 +959,10 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
           }),
         }),
       });
+      const failedTrace = new WorkflowPreviewTraceRecorder(
+        () => asOf,
+        jest.fn().mockResolvedValue(undefined),
+      );
       const exhausted = await budgetHarness.executor.execute({
         workflowId: 'wf-tight',
         runId: randomUUID(),
@@ -880,9 +972,45 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
         asOf,
         dailyLimits: { searchCalls: 10, articleReads: 20, modelCalls: 10 },
         now: () => asOf,
+        trace: failedTrace,
       });
       expect(exhausted.state).toBe('failed');
       expect(exhausted.errorCode).toBe('budget_exhausted');
+      const trace = failedTrace.finish();
+      expect(trace.steps).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            nodeId: 'rows',
+            status: 'failed',
+            attempt: 2,
+            inputCount: 1,
+          }),
+          expect.objectContaining({ nodeId: '__output__', status: 'skipped' }),
+        ]),
+      );
+      expect(trace.data?.search.output).not.toBeNull();
+      expect(trace.data?.rows.output).toBeNull();
+    });
+
+    it('bounds UTF-8 node samples while keeping the actual output count', () => {
+      const res = compileWorkflowSpec(OFFICIAL_ANNOUNCEMENTS_SPEC);
+      if (!res.ok) throw new Error('fixture should compile');
+      const trace = new WorkflowPreviewTraceRecorder(
+        () => new Date(0),
+        jest.fn().mockResolvedValue(undefined),
+      );
+      trace.plan(res.compiled);
+      trace.begin('search', { queries: ['示例'] });
+      trace.end('search', 'ok', { data: ['证'.repeat(30_000)], count: 1 });
+      const finished = trace.finish();
+      const output = finished.data!.search.output!;
+
+      expect(output.truncated).toBe(true);
+      expect(Buffer.byteLength(output.json)).toBeLessThanOrEqual(
+        WORKFLOW_TRACE_SAMPLE_BYTES,
+      );
+      expect(output.json).toMatch(/证…$/u);
+      expect(finished.steps[0].outputCount).toBe(1);
     });
 
     it('runs hot list + history deduplication into bare array and grouped count with zero AI calls', async () => {

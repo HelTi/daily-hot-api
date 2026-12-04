@@ -26,6 +26,7 @@ import type {
   WorkflowReaderViewModel,
   WorkflowSpecV1,
   WorkflowTemplateDefinition,
+  WorkflowTraceStep,
   WorkflowValidationIssue,
 } from '../workflows/workflow.types';
 export type {
@@ -69,6 +70,10 @@ export type {
   WorkflowSpecV1,
   WorkflowStepArtifact,
   WorkflowTemplateDefinition,
+  WorkflowTraceDetails,
+  WorkflowTraceSample,
+  WorkflowTraceStatus,
+  WorkflowTraceStep,
   WorkflowValidationIssue,
   WorkflowWindowBasis,
   WorkflowWindowSpec,
@@ -707,6 +712,7 @@ export interface AdminWorkflowPreviewItem {
   readerPreviewUnavailableReason?: string | null;
   evidenceMap: Record<string, AdminWorkflowEvidenceBrief> | null;
   diagnostics: AdminWorkflowDiagnosticItem[];
+  nodeSteps?: WorkflowTraceStep[] | null;
   usage: AdminWorkflowRunItem['usage'];
   usedModel?: string | null;
   errorCode: string | null;

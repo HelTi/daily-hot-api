@@ -21,6 +21,7 @@ import {
 import {
   type CompiledWorkflowSpec,
   WORKFLOW_HARD_LIMITS,
+  WORKFLOW_OUTPUT_NODE_ID,
   compileWorkflowSpec,
   evidenceItemsToRows,
   projectOutput,
@@ -38,6 +39,7 @@ import {
 } from '../workflows.config';
 import { AiWorkflowClient, WorkflowAiOutputError } from './ai-workflow.client';
 import { QuotaLedgerService, RunBudgetTracker } from './quota-ledger.service';
+import type { WorkflowPreviewTraceRecorder } from './workflow-preview-trace';
 
 export interface ExecuteWorkflowInput {
   workflowId: string;
@@ -55,6 +57,7 @@ export interface ExecuteWorkflowInput {
   signal?: AbortSignal;
   now?: () => Date;
   modelSnapshot?: WorkflowRuntimeModelSnapshot;
+  trace?: WorkflowPreviewTraceRecorder;
 }
 
 export interface ExecuteWorkflowResult {
@@ -284,6 +287,7 @@ export class WorkflowExecutorService {
       });
     }
     const compiled = compiledRes.compiled;
+    input.trace?.plan(compiled);
 
     const budget = this.quotaLedger.createRunBudget({
       workflowId: input.workflowId,
@@ -307,6 +311,22 @@ export class WorkflowExecutorService {
     let completionTokens = 0;
     let usedModel: string | undefined;
     let modelCallSeq = 0;
+    const recordAcquisition = (
+      items: WorkflowEvidenceItem[],
+      diagnostic: WorkflowSourceDiagnostic & {
+        status: Exclude<WorkflowSourceDiagnostic['status'], 'disabled'>;
+      },
+    ) => {
+      const { nodeId, status, detail } = diagnostic;
+      artifacts.set(nodeId, { port: 'evidence', items });
+      diagnostics.push(diagnostic);
+      input.trace?.end(
+        nodeId,
+        status,
+        { data: items, count: items.length },
+        detail,
+      );
+    };
 
     // 0. 若携带 resumeSnapshotId（例如已撤回期次的快照更正稿），直接校验并复用原快照证据与诊断，跳过实时采集
     if (input.resumeSnapshotId) {
@@ -372,6 +392,7 @@ export class WorkflowExecutorService {
         }
       }
 
+      input.trace?.reuseAcquisition();
       return this.runDownstreamPipeline({
         compiled,
         selectedEvidence: rawSnapshot.items,
@@ -385,6 +406,7 @@ export class WorkflowExecutorService {
         nowFn,
         signal: input.signal,
         modelSnapshot: input.modelSnapshot,
+        trace: input.trace,
         getNextModelCallSeq: () => {
           modelCallSeq += 1;
           return modelCallSeq;
@@ -411,6 +433,23 @@ export class WorkflowExecutorService {
 
     for (const nodeId of acquisitionOrder) {
       const node = nodeMap.get(nodeId)!;
+      input.trace?.begin(
+        nodeId,
+        node.kind === 'history.read' || node.kind === 'evidence.select'
+          ? {
+              ...node.params,
+              windowStart: input.windowStart.toISOString(),
+              asOf: input.asOf.toISOString(),
+              ...(node.kind === 'evidence.select'
+                ? { basis: compiled.spec.window.basis }
+                : {}),
+            }
+          : node.params,
+        node.inputs.flatMap((id) => {
+          const artifact = artifacts.get(id);
+          return artifact ? [{ nodeId: id, artifact }] : [];
+        }),
+      );
       if (node.kind === 'web.search') {
         const params = node.params as {
           queries: string[];
@@ -430,6 +469,7 @@ export class WorkflowExecutorService {
               )
             : undefined;
 
+        const searchObservedAt = nowFn();
         let searchCallSeq = 0;
         const searchOut = await this.searchConnector.execute({
           queries: params.queries,
@@ -442,7 +482,7 @@ export class WorkflowExecutorService {
                 maxQueries: params.followUp.maxQueries,
               }
             : undefined,
-          now: nowFn(),
+          now: searchObservedAt,
           signal: input.signal,
           reserveSearchCall: async () => {
             searchCallSeq += 1;
@@ -453,12 +493,18 @@ export class WorkflowExecutorService {
         });
 
         nodeAvailability.set(nodeId, searchOut.available);
+        if (
+          compiled.spec.window.basis === 'observedAt' &&
+          searchOut.items.length > 0 &&
+          (!observedThrough || searchObservedAt > observedThrough)
+        ) {
+          observedThrough = searchObservedAt;
+        }
         if (searchOut.budgetTruncated) {
           partialReasonSet.add('candidate_budget_truncated');
         }
         for (const p of params.providers) checkedSourceNames.add(p);
-        artifacts.set(nodeId, { port: 'evidence', items: searchOut.items });
-        diagnostics.push({
+        recordAcquisition(searchOut.items, {
           nodeId,
           kind: node.kind,
           status: !searchOut.available
@@ -485,8 +531,7 @@ export class WorkflowExecutorService {
 
         if (allowedPrefixes.length === 0) {
           nodeAvailability.set(nodeId, false);
-          artifacts.set(nodeId, { port: 'evidence', items: [] });
-          diagnostics.push({
+          recordAcquisition([], {
             nodeId,
             kind: node.kind,
             status: 'failed',
@@ -510,8 +555,7 @@ export class WorkflowExecutorService {
         // 上游搜索成功零命中时，原文节点以“无待核验条目”正常完成
         if (upstreamAllAvailable && upstreamCandidates.length === 0) {
           nodeAvailability.set(nodeId, true);
-          artifacts.set(nodeId, { port: 'evidence', items: [] });
-          diagnostics.push({
+          recordAcquisition([], {
             nodeId,
             kind: node.kind,
             status: 'empty',
@@ -557,8 +601,7 @@ export class WorkflowExecutorService {
           partialReasonSet.add('optional_source_unavailable');
         }
 
-        artifacts.set(nodeId, { port: 'evidence', items: officialOut.items });
-        diagnostics.push({
+        recordAcquisition(officialOut.items, {
           nodeId,
           kind: node.kind,
           status: allAttemptedFailed
@@ -595,11 +638,13 @@ export class WorkflowExecutorService {
         if (hotOut.partialSourceFailure) {
           partialReasonSet.add('optional_source_unavailable');
         }
-        if (hotOut.observedThrough) {
+        if (
+          hotOut.observedThrough &&
+          (!observedThrough || hotOut.observedThrough > observedThrough)
+        ) {
           observedThrough = hotOut.observedThrough;
         }
-        artifacts.set(nodeId, { port: 'evidence', items: hotOut.items });
-        diagnostics.push({
+        recordAcquisition(hotOut.items, {
           nodeId,
           kind: node.kind,
           status: !hotOut.available
@@ -632,8 +677,7 @@ export class WorkflowExecutorService {
         if (histOut.partialSourceFailure) {
           partialReasonSet.add('optional_source_unavailable');
         }
-        artifacts.set(nodeId, { port: 'evidence', items: histOut.items });
-        diagnostics.push({
+        recordAcquisition(histOut.items, {
           nodeId,
           kind: node.kind,
           status: !histOut.available
@@ -679,7 +723,7 @@ export class WorkflowExecutorService {
                 item.canonicalUrl);
           if (seenKeys.has(key)) continue;
 
-          // 按窗口严格左开右闭 `(windowStart, asOf]` 过滤
+          // 发布窗口以 asOf 截止，采集窗口可延长至实际观测时间。
           const rawTime =
             basis === 'publishedAt' ? item.publishedAt : item.observedAt;
           if (!rawTime) {
@@ -703,8 +747,7 @@ export class WorkflowExecutorService {
 
         const finalEvidence = deduped.slice(0, params.maxItems);
         nodeAvailability.set(nodeId, true);
-        artifacts.set(nodeId, { port: 'evidence', items: finalEvidence });
-        diagnostics.push({
+        recordAcquisition(finalEvidence, {
           nodeId,
           kind: node.kind,
           status: finalEvidence.length > 0 ? 'ok' : 'empty',
@@ -803,6 +846,7 @@ export class WorkflowExecutorService {
       nowFn,
       signal: input.signal,
       modelSnapshot: input.modelSnapshot,
+      trace: input.trace,
       getNextModelCallSeq: () => {
         modelCallSeq += 1;
         return modelCallSeq;
@@ -831,6 +875,7 @@ export class WorkflowExecutorService {
     signal?: AbortSignal;
     now?: () => Date;
     modelSnapshot?: WorkflowRuntimeModelSnapshot;
+    trace?: WorkflowPreviewTraceRecorder;
   }): Promise<ReplayWorkflowResult> {
     const nowFn = input.now ?? (() => new Date());
     const startMs = nowFn().getTime();
@@ -849,6 +894,7 @@ export class WorkflowExecutorService {
       };
     }
     const compiled = compiledRes.compiled;
+    input.trace?.plan(compiled);
 
     const rawSnapshot = await this.evidenceRepo.findRawByWorkflowAndId(
       input.workflowId,
@@ -919,6 +965,7 @@ export class WorkflowExecutorService {
     let completionTokens = 0;
     let usedModel: string | undefined;
 
+    input.trace?.reuseAcquisition();
     const execution = await this.runDownstreamPipeline({
       compiled,
       selectedEvidence: rawSnapshot.items,
@@ -932,6 +979,7 @@ export class WorkflowExecutorService {
       nowFn,
       signal: input.signal,
       modelSnapshot: input.modelSnapshot,
+      trace: input.trace,
       getNextModelCallSeq: () => {
         modelCallSeq += 1;
         return modelCallSeq;
@@ -965,6 +1013,7 @@ export class WorkflowExecutorService {
     nowFn: () => Date;
     signal?: AbortSignal;
     modelSnapshot?: WorkflowRuntimeModelSnapshot;
+    trace?: WorkflowPreviewTraceRecorder;
     getNextModelCallSeq: () => number;
     onUsage: (prompt?: number, completion?: number, model?: string) => void;
     getUsageExtras: () => {
@@ -984,6 +1033,42 @@ export class WorkflowExecutorService {
 
     const evidenceByRef: Record<string, WorkflowEvidenceItem> =
       Object.fromEntries(selectedEvidence.map((item) => [item.ref, item]));
+    const projectAndValidate = (
+      rows: WorkflowExtractedRow[],
+      attempt: number,
+    ) => {
+      ctx.trace?.begin(
+        WORKFLOW_OUTPUT_NODE_ID,
+        compiled.spec.output,
+        [
+          {
+            nodeId: compiled.spec.output.rows,
+            artifact: { port: 'rows', rows, evidenceByRef },
+          },
+        ],
+        attempt,
+      );
+      const projected = projectOutput(
+        compiled.spec.output.shape,
+        rows,
+        evidenceByRef,
+      );
+      const issues = compiled.validatePayload(projected.payload);
+      ctx.trace?.end(
+        WORKFLOW_OUTPUT_NODE_ID,
+        issues.length > 0 ? 'failed' : rows.length > 0 ? 'ok' : 'empty',
+        {
+          data: projected.payload,
+          count: Array.isArray(projected.payload)
+            ? projected.payload.length
+            : null,
+        },
+        issues.length > 0
+          ? '输出未通过契约校验，请查看本次试跑错误'
+          : undefined,
+      );
+      return { projected, issues };
+    };
 
     // 情况 A：上游无任何有效证据 -> 无需调用模型，直接做空结果覆盖判定
     if (selectedEvidence.length === 0) {
@@ -1027,8 +1112,8 @@ export class WorkflowExecutorService {
         };
       }
 
-      const emptyProjected = projectOutput(compiled.spec.output.shape, [], {});
-      const emptyIssues = compiled.validatePayload(emptyProjected.payload);
+      const { projected: emptyProjected, issues: emptyIssues } =
+        projectAndValidate([], 1);
       if (emptyIssues.length > 0) {
         return this.failedResult({
           errorCode: 'output_invalid',
@@ -1078,11 +1163,28 @@ export class WorkflowExecutorService {
       let currentRows: WorkflowExtractedRow[];
 
       if (extractNode) {
+        ctx.trace?.begin(
+          extractNode.id,
+          extractNode.params,
+          [
+            {
+              nodeId: extractNode.inputs[0],
+              artifact: { port: 'evidence', items: selectedEvidence },
+            },
+          ],
+          attempt + 1,
+        );
         const reservation = await ctx.budget.reserve(
           'model',
           ctx.getNextModelCallSeq(),
         );
         if (!reservation.allowed) {
+          ctx.trace?.end(
+            extractNode.id,
+            'failed',
+            undefined,
+            '模型调用额度已用完',
+          );
           return this.failedResult({
             errorCode: 'budget_exhausted',
             errorMessage:
@@ -1118,7 +1220,19 @@ export class WorkflowExecutorService {
           });
           ctx.onUsage(aiRes.promptTokens, aiRes.completionTokens, aiRes.model);
           currentRows = aiRes.rows;
+          ctx.trace?.end(extractNode.id, currentRows.length ? 'ok' : 'empty', {
+            data: currentRows,
+            count: currentRows.length,
+          });
         } catch (err) {
+          ctx.trace?.end(
+            extractNode.id,
+            'failed',
+            undefined,
+            err instanceof WorkflowAiOutputError
+              ? `模型提取失败（${err.code}）`
+              : '模型提取失败，请查看本次试跑错误',
+          );
           if (
             err instanceof WorkflowAiOutputError &&
             err.code === 'ai_not_configured'
@@ -1174,15 +1288,28 @@ export class WorkflowExecutorService {
           distinctBy?: string;
           take: number;
         };
+        ctx.trace?.begin(
+          selectNode.id,
+          params,
+          [
+            {
+              nodeId: selectNode.inputs[0],
+              artifact: { port: 'rows', rows: currentRows, evidenceByRef },
+            },
+          ],
+          attempt + 1,
+        );
         currentRows = applyRowsSelect(currentRows, evidenceByRef, params);
+        ctx.trace?.end(selectNode.id, currentRows.length ? 'ok' : 'empty', {
+          data: currentRows,
+          count: currentRows.length,
+        });
       }
 
-      const projected = projectOutput(
-        compiled.spec.output.shape,
+      const { projected, issues: schemaIssues } = projectAndValidate(
         currentRows,
-        evidenceByRef,
+        attempt + 1,
       );
-      const schemaIssues = compiled.validatePayload(projected.payload);
       if (schemaIssues.length > 0) {
         if (extractNode && !hasAttemptedRepair) {
           hasAttemptedRepair = true;

@@ -276,6 +276,16 @@ export class AdminWorkflowsController {
     return this.service.getPreview(id, previewId);
   }
 
+  @Get(':id/previews/:previewId/nodes/:nodeId')
+  @UseGuards(AdminModeGuard, AdminSessionGuard)
+  getPreviewNode(
+    @Param('id') id: string,
+    @Param('previewId') previewId: string,
+    @Param('nodeId') nodeId: string,
+  ) {
+    return this.service.getPreviewNode(id, previewId, nodeId);
+  }
+
   @Post(':id/publish')
   @HttpCode(HttpStatus.OK)
   @UseGuards(

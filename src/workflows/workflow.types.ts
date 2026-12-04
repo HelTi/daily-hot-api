@@ -232,6 +232,43 @@ export type WorkflowStepArtifact =
       evidenceByRef: Record<string, WorkflowEvidenceItem>;
     };
 
+export type WorkflowTraceStatus =
+  'pending' | 'running' | 'ok' | 'empty' | 'partial' | 'failed' | 'skipped';
+
+export interface WorkflowTraceStep {
+  nodeId: string;
+  kind: WorkflowNodeKind | 'output';
+  status: WorkflowTraceStatus;
+  attempt: number;
+  durationMs: number | null;
+  inputCount: number | null;
+  outputCount: number | null;
+  message?: string;
+}
+
+export interface WorkflowTraceSample {
+  json: string;
+  truncated: boolean;
+}
+
+export interface WorkflowTraceDetails {
+  input: {
+    params: WorkflowTraceSample;
+    upstream: Array<{
+      nodeId: string;
+      port: WorkflowPortType;
+      count: number;
+      sample: WorkflowTraceSample;
+    }>;
+  };
+  output: WorkflowTraceSample | null;
+}
+
+export interface WorkflowPreviewTrace {
+  steps: WorkflowTraceStep[];
+  data?: Record<string, WorkflowTraceDetails>;
+}
+
 export interface WorkflowValidationIssue {
   /** JSON Pointer 或字段路径，如 `/nodes/0/id`、`/updates/0/publishedAt`。 */
   path: string;

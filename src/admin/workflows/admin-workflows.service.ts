@@ -40,10 +40,12 @@ import {
   WORKFLOW_MAX_FIELDS,
   WORKFLOW_MAX_NODES,
   WORKFLOW_MAX_SCHEMA_BYTES,
+  WORKFLOW_NODE_ID_PATTERN,
   WORKFLOW_OUTPUT_NODE_ID,
   compileWorkflowSpec,
   computeWorkflowHashes,
   getWorkflowTemplate,
+  isSafePropertyName,
   isValidWorkflowSlug,
   listNodeCapabilities,
   pruneEditorLayout,
@@ -68,6 +70,7 @@ import type {
   WorkflowEditorStatus,
   WorkflowReaderViewModel,
   WorkflowSpecV1,
+  WorkflowTraceDetails,
   WorkflowValidationIssue,
   WorkflowWindowSpec,
 } from '../../workflows/workflow.types';
@@ -1106,6 +1109,34 @@ export class AdminWorkflowsService {
     return this.buildPreviewDto(wf, preview);
   }
 
+  async getPreviewNode(
+    id: string,
+    previewId: string,
+    nodeId: string,
+  ): Promise<WorkflowTraceDetails> {
+    this.assertManageEnabled();
+    const wf = await this.requireWorkflow(id);
+    if (
+      nodeId !== WORKFLOW_OUTPUT_NODE_ID &&
+      (!WORKFLOW_NODE_ID_PATTERN.test(nodeId) || !isSafePropertyName(nodeId))
+    ) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '节点 ID 无效',
+      });
+    }
+    const details = await this.withStorage(() =>
+      this.previews.findNodeTraceDetails(wf._id, previewId, nodeId),
+    );
+    if (!details) {
+      throw new NotFoundException({
+        code: 'not_found',
+        message: '该节点没有试跑数据',
+      });
+    }
+    return details;
+  }
+
   async publishVersion(
     id: string,
     input: {
@@ -2078,6 +2109,7 @@ export class AdminWorkflowsService {
       readerPreviewUnavailableReason,
       evidenceMap: snapCtx.evidenceMap,
       diagnostics: snapCtx.diagnostics,
+      nodeSteps: preview.nodeTrace?.steps ?? null,
       usage: preview.usage,
       usedModel: preview.usedModel ?? null,
       errorCode: preview.errorCode,

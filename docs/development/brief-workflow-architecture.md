@@ -32,7 +32,7 @@
 | 参考项目 | 解决的同类问题 | 本文借鉴的机制 | 首版有意舍弃的复杂度 |
 | --- | --- | --- | --- |
 | **Activepieces** (`activepieces/activepieces`) | 节点连接器生态、前端动态表单、草稿与发布版本隔离 | 服务端注册强类型节点能力清单与参数描述符（`paramsSchema`），管理端据此渲染中文表单；`editRevision` 草稿与不可变 `releaseId` 发布版本分离 | 独立沙箱代码执行器、第三方插件市场动态打包 |
-| **Dify** (`langgenius/dify`) | 节点画布、上下文添加、属性配置、变量选择与运行调试 | 画布作为采集与处理的默认入口；紧凑节点卡片配右侧表单；连线插入按上下游能力过滤；结果与诊断分开展示，详见[画布设计](#工作流画布设计) | 多人协作、通用插件市场和完整通用执行引擎；条件分支与节点轨迹按画布二期交付 |
+| **Dify** (`langgenius/dify`) | 节点画布、上下文添加、属性配置、变量选择与运行调试 | 画布作为采集与处理的默认入口；紧凑节点卡片配右侧表单；连线插入按上下游能力过滤；结果、来源诊断与试跑节点数据分开展示，详见[画布设计](#工作流画布设计) | 多人协作、通用插件市场和完整通用执行引擎；条件分支与正式运行轨迹按画布二期交付 |
 | **Mastra** (`mastra-ai/mastra`) 与 **n8n** | TypeScript 步级契约、执行历史抓取与节点重跑 | 用 Zod 强约束节点端口与中间行类型（`EvidenceSet` / `RowSet`）；保存执行期证据快照用于私有回放（Replay）与新旧结果对比 | 通用 Turing-complete 控制流（循环/任意脚本节点），首版保持有向无环图 |
 | **Temporal / Trigger.dev / BullMQ** | 定时触发、多实例互斥、进程崩溃续跑与预算控制 | 借鉴检查点与持久化租约思想，但基于仓库已有 MongoDB 6.0 落地 `pendingSlot` 二阶段预留 + `leaseToken` 租约心跳，不强依赖 Redis 持久化或新增编排服务器 | 通用事件溯源（Event Sourcing）重放、长周期人工挂起等待 |
 | **changedetection.io** / **RSSHub** | 官网变更监控、正文抽取、规范 URL 去重 | `<link rel="canonical">` 与查询参数清洗归一化；`cheerio` 正文去噪与发布时间识别；内容摘要去重 | 无头浏览器（Playwright）渲染重型 SPA（首版官网节点仅走受限静态 HTTP） |
@@ -189,7 +189,7 @@ export interface WorkflowNodeDefinition<TParams = unknown> {
 
 固定窗口为 `(asOf − lookback, asOf]`。定时任务以计划时刻为 `asOf`，立即出刊以受理时刻为准。另一种可选定义 `{"mode":"previous_slot","initialHours":24,"maxHours":96,"basis":"publishedAt"}` 取同一有效计划中严格早于 `asOf` 的上一档为左界。首档、换计划后的首档或无可用计划时使用 `initialHours`。最大回看长度受 `maxHours` 限制，若被截短则记录覆盖缺口。计划预览用同一算法展示未来三档。周一至周五按星期匹配，界面明确显示所用时区。错过的计划与实际执行区分记录。晚到的搜索也保留真实采集时间。要求“截至 08:30 已观察到”的栏目用 `history.read` 按首次入库的 `createdAt` 查历史。缺少可靠时间的旧记录计入质量统计。
 
-要求“当次榜单加上近 24 小时历史”的栏目可显式开启 `hot.list` 的 `sampling=live`。历史分支使用上述窗口，实时分支以实际抓取时刻采样。输出按规范链接去重，同时记录 `observedThrough`。编辑器在采用实时采样时显示这项差异，补跑期间也能看见真实的采样时间。
+要求“当次榜单加上近 24 小时历史”的栏目可显式开启 `hot.list` 的 `sampling=live`。历史查询使用上述窗口，实时分支以实际抓取时刻采样。以 `observedAt` 为时间依据时，当次网页搜索也计入 `observedThrough`，使受理后采集的线索进入筛选。`publishedAt` 窗口仍以 `asOf` 为截止。输出按规范链接去重，补跑期间也能看见真实的采样时间。
 
 | 情况 | 官方公告示例的处理 |
 | --- | --- |
@@ -323,7 +323,7 @@ export interface WorkflowNodeDefinition<TParams = unknown> {
 | 分期 | 交付能力 | 执行定义 |
 | --- | --- | --- |
 | 画布一期 | 现有七类节点、添加与删除、连线及插入、属性与字段选择、撤销重做、布局、校验、草稿恢复、固定定义的完整试跑 | 仍为 `WorkflowSpecV1`；多个采集来源可汇合，AI 提取最多一个，下游按单链选择结果 |
-| 画布二期 | IF/ELSE、命名端口、分支汇合、多路 AI、节点轨迹与受约束的节点重跑 | 引入 `WorkflowSpecV2` 与按依赖执行的节点调度器 |
+| 画布二期 | IF/ELSE、命名端口、分支汇合、多路 AI、正式运行轨迹与受约束的节点重跑 | 引入 `WorkflowSpecV2` 与按依赖执行的节点调度器 |
 | 后续按需扩展 | 更多来源、文件处理、指标计算等已登记能力 | 分别定义产物、预算与失败语义后再加入节点目录 |
 
 一期保留现有 16 个业务节点、64 个字段、6 层输出嵌套及单次调用硬上限。画布输出终点不计入业务节点数。编译器显式校验全图至多包含 1 个 `ai.extract` 节点（`dag_multiple_ai_extract`），便于在未连完输出终点的校验阶段提前定位。
@@ -345,7 +345,7 @@ export interface WorkflowNodeDefinition<TParams = unknown> {
 | [连线插入](https://github.com/langgenius/dify/blob/1193ded2a3474846a7ed66cb4bebc6780a043ccf/web/app/components/workflow/custom-edge.tsx) | 悬浮或聚焦连线出现添加入口，候选同时满足上下游类型 | `WorkflowEdge`、`WorkflowNodePicker` |
 | [节点面板](https://github.com/langgenius/dify/blob/1193ded2a3474846a7ed66cb4bebc6780a043ccf/web/app/components/workflow/nodes/panel.tsx) | 节点卡片与按类型加载的属性面板分离 | 通用参数描述符与少量专用编辑组件 |
 | [变量引用选择](https://github.com/langgenius/dify/blob/1193ded2a3474846a7ed66cb4bebc6780a043ccf/web/app/components/workflow/nodes/_base/components/variable/var-reference-picker.tsx) | 从可用节点与字段中选择，按类型过滤并定位来源 | 仅选择当前上游有效的 `row.*` 与 `evidence.*` 字段 |
-| [运行结果](https://github.com/langgenius/dify/blob/1193ded2a3474846a7ed66cb4bebc6780a043ccf/web/app/components/workflow/run/index.tsx) | 结果、详情和轨迹分开展示，按运行标识管理请求 | 一期接入简报预览、JSON、来源诊断和证据，二期补节点轨迹 |
+| [运行结果](https://github.com/langgenius/dify/blob/1193ded2a3474846a7ed66cb4bebc6780a043ccf/web/app/components/workflow/run/index.tsx) | 结果、详情和轨迹分开展示，按运行标识管理请求 | 简报预览、JSON、来源诊断、证据及逐节点试跑数据均绑定试跑标识 |
 
 Dify 此提交使用 `reactflow` 包及其自身 UI、状态和服务层。本项目在现有 React 19、antd 6、Vite 与 Hash 路由中独立实现，新增 `@xyflow/react` 和 `@dagrejs/dagre`；版本以实施时的兼容验证结果锁定。图组件只承担交互和渲染，业务定义及执行仍归本项目。连接验证和自动布局分别参考 [React Flow 连接验证](https://reactflow.dev/examples/interaction/validation)与[布局文档](https://reactflow.dev/learn/layouting/layouting)。
 
@@ -497,7 +497,11 @@ interface WorkflowEditorLayout {
 
 执行开始时一次性捕获模型配置，凭据只留在运行上下文；试跑记录可以保存实际模型标识，不能直接持久化含 `apiKey` 的 `WorkflowRuntimeModelSnapshot`。授权撤销、当日额度和单次预算仍有效；“固定定义”不冻结已撤销权限。运行截止与中断控制继续作用于所有外呼。
 
-管理详情按快照中的 `readerView` 渲染，图状态也绑定本次 `previewId/draftHash`。一期只显示已有整体状态、来源诊断和最终产物；没有记录的 AI 节点耗时或逐步状态显示为未提供，不推测节点正在执行。
+管理详情按快照中的 `readerView` 渲染，节点数据也绑定本次 `previewId/draftHash`。测试运行打开「节点数据」，按实际执行顺序展示节点、状态和耗时，可查看配置参数、分来源的上游数据及出参。输出终点同样记录投影后的 JSON。空结果、失败和跳过分别显示。快照回放的采集节点显示跳过，下游显示本次回放的数据。
+
+`GET /:id/previews/:previewId` 的 `nodeSteps` 只返回摘要。管理端选中节点后通过 `GET /:id/previews/:previewId/nodes/:nodeId` 加载详情。参数、上游样本合计和出参各使用 16 KiB 的 JSON 文本预算，条数按实际数据计算，截断时页面会标明。每个节点保留最近一次尝试的记录。执行中尝试更新进度，终态和最终节点数据原子写入 `workflow_previews`，与试跑记录一并保留 7 天。样本来自工作流参数和业务产物，模型凭据、HTTP 请求头和外呼客户端配置留在执行上下文。
+
+历史试跑缺少节点记录时显示重跑入口。正式出刊和公开 Feed 继续使用原有产物契约。
 
 新字段沿用预览集合现有 7 天保留期，不改变证据快照和正式期次的生命周期。旧预览缺少定义快照时，仅从摘要完全匹配的已保存版本或有效稿恢复；无法匹配的排队预览以 `workflow_preview_definition_unavailable` 结束并提示重试。已完成旧预览保留原 payload，不能拿最新阅读映射套用；映射不可恢复时仅展示返回数据及原因。
 

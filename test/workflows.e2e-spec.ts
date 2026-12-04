@@ -14,6 +14,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { installPathScopedCors } from '../src/admin/admin-http';
 import { prepareAdminRuntime } from '../src/admin/auth/admin-credentials';
+import type { AdminWorkflowPreviewItem } from '../src/admin/contracts';
 import { CacheService } from '../src/cache/cache.service';
 import { configValidationSchema } from '../src/config/validation.schema';
 import { OfficialReadConnector } from '../src/workflows/connectors/official-read.connector';
@@ -139,6 +140,7 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
     let credentialsDir: string;
     let cookie: string;
     let csrfToken: string;
+    let pauseNextExtraction: Promise<void> | undefined;
 
     beforeAll(async () => {
       credentialsDir = await mkdtemp(join(tmpdir(), 'dha-wf-on-'));
@@ -219,24 +221,31 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
 
       const mockAiClient = {
         isConfigured: () => true,
-        extractRows: jest.fn((req: { evidence: Array<{ ref: string }> }) => {
-          const ref = req.evidence[0]?.ref ?? 'ev-1';
-          return Promise.resolve({
-            rows: [
-              {
-                primaryRef: ref,
-                refs: [ref],
-                fields: {
-                  product: 'Cursor <script>alert(1)</script>',
-                  change: '发布 1.5 版本，强化多文件协作能力。',
+        extractRows: jest.fn(
+          async (req: { evidence: Array<{ ref: string }> }) => {
+            if (pauseNextExtraction) {
+              const pause = pauseNextExtraction;
+              pauseNextExtraction = undefined;
+              await pause;
+            }
+            const ref = req.evidence[0]?.ref ?? 'ev-1';
+            return {
+              rows: [
+                {
+                  primaryRef: ref,
+                  refs: [ref],
+                  fields: {
+                    product: 'Cursor <script>alert(1)</script>',
+                    change: '发布 1.5 版本，强化多文件协作能力。',
+                  },
                 },
-              },
-            ],
-            model: 'fixture-model',
-            promptTokens: 120,
-            completionTokens: 60,
-          });
-        }),
+              ],
+              model: 'fixture-model',
+              promptTokens: 120,
+              completionTokens: 60,
+            };
+          },
+        ),
       };
 
       const fixture = await Test.createTestingModule({ imports: [AppModule] })
@@ -380,16 +389,59 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
       const draftHash: string = created.body.draftHash;
 
       // 6. 触发实时试跑并轮询到完成
-      const previewAccepted = await adminWrite('post', `/${wfId}/previews`)
-        .set('Idempotency-Key', randomUUID())
-        .send({ draftHash, inputMode: 'live' })
-        .expect(202);
-      const previewId: string = previewAccepted.body.previewId;
+      let releaseExtraction: () => void = () => undefined;
+      pauseNextExtraction = new Promise<void>((resolve) => {
+        releaseExtraction = resolve;
+      });
+      let previewId: string;
+      try {
+        const previewAccepted = await adminWrite('post', `/${wfId}/previews`)
+          .set('Idempotency-Key', randomUUID())
+          .send({ draftHash, inputMode: 'live' })
+          .expect(202);
+        previewId = previewAccepted.body.previewId;
+        const previewPath = `/${wfId}/previews/${previewId}`;
+        await waitUntil(async () => {
+          const response = await adminRead(previewPath).expect(200);
+          const body = response.body as AdminWorkflowPreviewItem;
+          return Boolean(
+            body.nodeSteps?.some(
+              (step) => step.kind === 'ai.extract' && step.status === 'running',
+            ),
+          );
+        }, 'AI node progress');
+
+        const running = await adminRead(`${previewPath}/nodes/rows`).expect(
+          200,
+        );
+        expect(running.body.output).toBeNull();
+        expect(running.body.input.upstream).toEqual([
+          expect.objectContaining({
+            nodeId: 'selected',
+            count: 1,
+            port: 'evidence',
+          }),
+        ]);
+        expect(JSON.parse(running.body.input.upstream[0].sample.json)).toEqual([
+          expect.objectContaining({
+            ref: 'E1',
+            sourceName: 'Cursor Changelog',
+          }),
+        ]);
+        await api()
+          .get(`/api/admin/workflows${previewPath}/nodes/rows`)
+          .expect(401);
+      } finally {
+        releaseExtraction();
+        pauseNextExtraction = undefined;
+      }
 
       let previewDetail: {
         state: string;
         readerPreview: unknown;
         provenance: Record<string, string[]> | null;
+        nodeSteps?: Array<{ nodeId: string; outputCount: number }>;
+        payload?: unknown;
       } = { state: 'queued', readerPreview: null, provenance: null };
       await waitUntil(async () => {
         const res = await adminRead(`/${wfId}/previews/${previewId}`).expect(
@@ -411,6 +463,21 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
       });
       expect(previewDetail.readerPreview).not.toBeNull();
       expect(previewDetail.provenance).not.toBeNull();
+      expect(previewDetail.nodeSteps?.map((step) => step.nodeId)).toEqual([
+        'search',
+        'official',
+        'selected',
+        'rows',
+        'final',
+        '__output__',
+      ]);
+      expect(previewDetail).not.toHaveProperty('nodeTrace');
+      const projected = await adminRead(
+        `/${wfId}/previews/${previewId}/nodes/__output__`,
+      ).expect(200);
+      expect(JSON.parse(projected.body.output.json)).toEqual(
+        previewDetail.payload,
+      );
 
       // 7. 发布 v1 不可变版本
       const publishedVer = await adminWrite('post', `/${wfId}/publish`)

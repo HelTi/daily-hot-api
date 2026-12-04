@@ -109,6 +109,9 @@ export function useWorkflowPreviewPolling(
         const key = createIdempotencyKey();
         const accepted = await triggerWorkflowPreview(workflowId, input, key);
         hydratedPreviewIdRef.current = accepted.previewId;
+        setPreview((previous) =>
+          previous?.previewId === accepted.previewId ? previous : null,
+        );
         pollExistingPreview(accepted.previewId);
         return accepted.previewId;
       } catch (err) {

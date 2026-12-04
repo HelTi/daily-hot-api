@@ -374,6 +374,7 @@ npm pack --dry-run
 3. **校验与调试抽屉（`WorkflowDebugDrawer`）**。从工具栏按需打开，测试运行直接进入结果页签。
    - `WorkflowValidationPanel`：汇总前端即时约束与服务端 `validate` / `editor-draft` 返回的 `issues`，点击带 `nodeId` / `edgeId` 的问题自动平移视口、选中对应元素并打开右侧面板。
    - `WorkflowPreviewPanel`：分栏展示读者卡片预览（复用 `WorkflowReaderPreview` 点击摘要联动高亮证据）、返回 JSON、来源漏斗诊断与证据快照；严格绑定 `previewId / draftHash`，当存在待修复草稿或本地业务内容变更时显示“对应较早版本”，仅拖动布局不显示过期；自然语言编译确认后作为单次编辑事务写入画布，复用同名节点已有坐标并为新增节点补位；画布有未生效改动但触发正式出刊时弹窗提示本次使用已发布版本。
+   - `WorkflowPreviewNodeData`：测试运行默认展示节点状态、用时、入参与出参。执行器的 `WorkflowPreviewTraceRecorder` 为私有试跑收集有界样本，轮询响应携带摘要，选中节点时加载对应详情。验收覆盖运行中读入参、完成后读出参、失败节点、回放跳过采集、旧记录兼容与管理会话鉴权。
 
 ### T6 存量兼容、端到端回归与打包验收
 

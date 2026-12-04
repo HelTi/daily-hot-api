@@ -43,6 +43,7 @@ import type {
   WorkflowEditorDraft,
   WorkflowEditorLayout,
   WorkflowSpecV1,
+  WorkflowTraceDetails,
   WorkflowWindowSpec,
   XPostsPage,
 } from '@contracts';
@@ -707,6 +708,18 @@ export function getWorkflowPreview(
 ): Promise<AdminWorkflowPreviewItem> {
   return request<AdminWorkflowPreviewItem>(
     `${workflowPath(id)}/previews/${encodeURIComponent(previewId)}`,
+    { signal },
+  );
+}
+
+export function getWorkflowPreviewNode(
+  id: string,
+  previewId: string,
+  nodeId: string,
+  signal?: AbortSignal,
+): Promise<WorkflowTraceDetails> {
+  return request(
+    `${workflowPath(id)}/previews/${encodeURIComponent(previewId)}/nodes/${encodeURIComponent(nodeId)}`,
     { signal },
   );
 }

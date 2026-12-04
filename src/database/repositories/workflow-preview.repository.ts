@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import type { WorkflowSpecV1 } from '../../workflows/workflow.types';
+import type {
+  WorkflowPreviewTrace,
+  WorkflowSpecV1,
+  WorkflowTraceDetails,
+  WorkflowTraceStep,
+} from '../../workflows/workflow.types';
 import { isMongoDuplicate } from '../mongo-error';
 import {
   WorkflowPreview,
@@ -37,6 +42,7 @@ export interface CompleteWorkflowPreviewInput {
   payload?: unknown;
   provenance?: Record<string, string[]> | null;
   diff?: unknown;
+  nodeTrace?: WorkflowPreviewTrace;
   snapshotId?: string | null;
   usage?: WorkflowRunUsage | null;
   usedModel?: string | null;
@@ -133,13 +139,28 @@ export class WorkflowPreviewRepository {
   ): Promise<WorkflowPreview | null> {
     return this.model
       .findOne({ _id: previewId, workflowId })
+      .select('-nodeTrace.data')
       .lean<WorkflowPreview>()
       .exec();
+  }
+
+  async findNodeTraceDetails(
+    workflowId: string,
+    previewId: string,
+    nodeId: string,
+  ): Promise<WorkflowTraceDetails | null> {
+    const preview = await this.model
+      .findOne({ _id: previewId, workflowId })
+      .select({ [`nodeTrace.data.${nodeId}`]: 1 })
+      .lean<Pick<WorkflowPreview, 'nodeTrace'>>()
+      .exec();
+    return preview?.nodeTrace?.data?.[nodeId] ?? null;
   }
 
   findLatestByWorkflow(workflowId: string): Promise<WorkflowPreview | null> {
     return this.model
       .findOne({ workflowId })
+      .select('-nodeTrace.data')
       .sort({ createdAt: -1, _id: -1 })
       .lean<WorkflowPreview>()
       .exec();
@@ -151,6 +172,7 @@ export class WorkflowPreviewRepository {
   ): Promise<WorkflowPreview | null> {
     return this.model
       .findOne({ workflowId, state: 'success', snapshotId })
+      .select('-nodeTrace.data')
       .sort({ createdAt: -1, _id: -1 })
       .lean<WorkflowPreview>()
       .exec();
@@ -160,10 +182,30 @@ export class WorkflowPreviewRepository {
     return this.model
       .findOneAndUpdate(
         { state: 'queued' },
-        { $set: { state: 'running' } },
+        { $set: { state: 'running', nodeTrace: { steps: [] } } },
         { new: true, sort: { createdAt: 1, _id: 1 } },
       )
       .lean<WorkflowPreview>()
+      .exec();
+  }
+
+  async recordTraceProgress(
+    previewId: string,
+    steps: WorkflowTraceStep[],
+    details?: { nodeId: string; value: WorkflowTraceDetails },
+  ): Promise<void> {
+    await this.model
+      .updateOne(
+        { _id: previewId, state: 'running' },
+        {
+          $set: {
+            'nodeTrace.steps': steps,
+            ...(details
+              ? { [`nodeTrace.data.${details.nodeId}`]: details.value }
+              : {}),
+          },
+        },
+      )
       .exec();
   }
 
@@ -180,6 +222,7 @@ export class WorkflowPreviewRepository {
             payload: input.payload ?? null,
             provenance: input.provenance ?? null,
             diff: input.diff ?? null,
+            nodeTrace: input.nodeTrace ?? null,
             snapshotId: input.snapshotId ?? null,
             usage: input.usage ?? null,
             usedModel: input.usedModel ?? null,

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AimOutlined,
   CheckOutlined,
@@ -39,6 +39,7 @@ import {
   formatRunState,
 } from '../../utils/workflowLabels';
 import { WorkflowReaderPreview } from '../WorkflowReaderPreview';
+import { WorkflowPreviewNodeData } from './WorkflowPreviewNodeData';
 
 /** 当画布存在待修复草稿或未生效改动时，正式运行确认弹窗使用的统一提示语。 */
 export const DRAFT_PENDING_FORMAL_RUN_WARNING =
@@ -89,6 +90,10 @@ export function WorkflowPreviewPanel({
   onApplyScheduleSuggestion,
   onLocateNode,
 }: WorkflowPreviewPanelProps) {
+  const [activeTab, setActiveTab] = useState('nodes');
+  useEffect(() => {
+    if (previewRunning) setActiveTab('nodes');
+  }, [previewRunning]);
   const { message } = AntdApp.useApp();
   const [instruction, setInstruction] = useState('');
   const [compiling, setCompiling] = useState(false);
@@ -166,6 +171,20 @@ export function WorkflowPreviewPanel({
   const timezone = server?.timezone ?? 'Asia/Shanghai';
 
   const previewTabs = [
+    {
+      key: 'nodes',
+      label: '节点数据',
+      children: (
+        <WorkflowPreviewNodeData
+          key={preview?.previewId ?? 'waiting'}
+          workflowId={workflowId}
+          preview={preview}
+          previewRunning={previewRunning}
+          nodeDisplayNames={nodeDisplayNameMap}
+          onLocateNode={onLocateNode}
+        />
+      ),
+    },
     {
       key: 'reader',
       label: '简报预览',
@@ -526,7 +545,12 @@ export function WorkflowPreviewPanel({
         />
       ) : null}
 
-      <Tabs size="small" items={previewTabs} />
+      <Tabs
+        size="small"
+        items={previewTabs}
+        activeKey={activeTab}
+        onChange={setActiveTab}
+      />
     </div>
   );
 }
