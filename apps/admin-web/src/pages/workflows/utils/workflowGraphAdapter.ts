@@ -544,6 +544,30 @@ function isBusinessCanvasNode(
   );
 }
 
+/** 同步草稿时保留 React Flow 对现有节点的测量和拖动进度。 */
+export function reconcileWorkflowCanvasNodes(
+  nodes: readonly WorkflowCanvasNode[],
+  currentNodes: readonly WorkflowCanvasNode[],
+): WorkflowCanvasNode[] {
+  const currentById = new Map(currentNodes.map((node) => [node.id, node]));
+  return nodes.map((node) => {
+    const current = currentById.get(node.id);
+    if (!current) return node;
+
+    const hadTarget =
+      !isBusinessCanvasNode(current) || current.data.maxInputs > 0;
+    const hasTarget = !isBusinessCanvasNode(node) || node.data.maxInputs > 0;
+    const sameHandles = current.type === node.type && hadTarget === hasTarget;
+    return {
+      ...node,
+      measured: sameHandles ? current.measured : undefined,
+      ...(current.dragging
+        ? { position: current.position, dragging: true }
+        : {}),
+    };
+  });
+}
+
 /**
  * 从画布节点与边无损导出 `WorkflowEditorDraft` 和干净的 `WorkflowEditorLayout`。
  *

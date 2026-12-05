@@ -42,7 +42,7 @@ import {
   type WorkflowCanvasNode,
   clampLayoutCoord,
   draftToGraph,
-  pruneEditorLayout,
+  reconcileWorkflowCanvasNodes,
 } from '../../utils/workflowGraphAdapter';
 import {
   type WorkflowGraphLimits,
@@ -176,10 +176,6 @@ function WorkflowCanvasInner({
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const stageRef = useRef<HTMLDivElement>(null);
 
-  const [dragPositions, setDragPositions] = useState<Record<
-    string,
-    { x: number; y: number }
-  > | null>(null);
   const dragStartLayoutRef = useRef<WorkflowEditorLayout | null>(null);
   const [picker, setPicker] = useState<PickerState>(CLOSED_PICKER);
 
@@ -190,16 +186,24 @@ function WorkflowCanvasInner({
 
   const displayNodes = useMemo(
     () =>
-      derived.nodes.map((node) => {
-        const overridden = dragPositions?.[node.id];
-        return {
-          ...node,
-          position: overridden ?? node.position,
-          selected: node.id === selectedNodeId,
-        };
-      }),
-    [derived.nodes, dragPositions, selectedNodeId],
+      derived.nodes.map((node) => ({
+        ...node,
+        selected: node.id === selectedNodeId,
+      })),
+    [derived.nodes, selectedNodeId],
   );
+  const [initialNodes] = useState(displayNodes);
+
+  // React Flow 管理每一帧的坐标与测量，编辑器只在模型变化时同步。
+  const syncCanvasNodes = useEffectEvent((nodes: WorkflowCanvasNode[]) => {
+    reactFlow.setNodes((current) =>
+      reconcileWorkflowCanvasNodes(nodes, current),
+    );
+  });
+
+  useLayoutEffect(() => {
+    if (displayNodes !== initialNodes) syncCanvasNodes(displayNodes);
+  }, [displayNodes, initialNodes]);
 
   const displayEdges = useMemo(() => {
     const steps = new Map(
@@ -472,13 +476,13 @@ function WorkflowCanvasInner({
   const handleNodesChange = useCallback(
     (changes: NodeChangeset<WorkflowCanvasNode>) => {
       let nextSelection: string | null | undefined;
-      const nextPositions: Record<string, { x: number; y: number }> = {};
-      let hasDragPosition = false;
+      let nextLayoutNodes: WorkflowEditorLayout['nodes'] | undefined;
 
       for (const change of changes) {
-        if (change.type === 'position' && change.position) {
-          hasDragPosition = true;
-          nextPositions[change.id] = {
+        if (change.type === 'position' && change.position && !change.dragging) {
+          nextLayoutNodes ??= { ...derived.layout.nodes };
+          nextLayoutNodes[change.id] = {
+            ...nextLayoutNodes[change.id],
             x: clampLayoutCoord(change.position.x),
             y: clampLayoutCoord(change.position.y),
           };
@@ -493,47 +497,37 @@ function WorkflowCanvasInner({
         }
       }
 
-      if (hasDragPosition) {
-        setDragPositions((prev) => ({ ...(prev ?? {}), ...nextPositions }));
+      if (nextLayoutNodes) {
+        const before = dragStartLayoutRef.current ?? derived.layout;
+        dragStartLayoutRef.current = null;
+        onCommitDragEnd({ ...derived.layout, nodes: nextLayoutNodes }, before);
       }
-      if (nextSelection !== undefined) {
+
+      if (nextSelection === null) {
+        // React Flow 在通知拖动开始前先清除选中，等本次事件结束再判断。
+        queueMicrotask(() => {
+          if (!dragStartLayoutRef.current) onSelectNode(null);
+        });
+      } else if (nextSelection !== undefined) {
         onSelectNode(nextSelection);
       }
     },
-    [onSelectNode, selectedNodeId],
+    [derived.layout, onCommitDragEnd, onSelectNode, selectedNodeId],
   );
 
   const handleNodeDragStart = useCallback(() => {
     dragStartLayoutRef.current = derived.layout;
-  }, [derived.layout]);
+    if (
+      selectedNodeId &&
+      reactFlow.getNode(selectedNodeId)?.selected === false
+    ) {
+      reactFlow.updateNode(selectedNodeId, { selected: true });
+    }
+  }, [derived.layout, reactFlow, selectedNodeId]);
 
-  const handleNodeDragStop = useCallback(
-    (
-      _event: unknown,
-      draggedNode: WorkflowCanvasNode,
-      allNodes: WorkflowCanvasNode[],
-    ) => {
-      const mergedNodes = { ...derived.layout.nodes };
-      for (const node of allNodes) {
-        const pos =
-          node.id === draggedNode.id ? draggedNode.position : node.position;
-        mergedNodes[node.id] = {
-          ...(mergedNodes[node.id] ?? { x: 0, y: 0 }),
-          x: clampLayoutCoord(pos.x),
-          y: clampLayoutCoord(pos.y),
-        };
-      }
-      const nextLayout = pruneEditorLayout(draft, {
-        ...derived.layout,
-        nodes: mergedNodes,
-      });
-      const snapshotBeforeDrag = dragStartLayoutRef.current ?? derived.layout;
-      dragStartLayoutRef.current = null;
-      setDragPositions(null);
-      onCommitDragEnd(nextLayout, snapshotBeforeDrag);
-    },
-    [derived.layout, draft, onCommitDragEnd],
-  );
+  const handleNodeDragStop = useCallback(() => {
+    dragStartLayoutRef.current = null;
+  }, []);
 
   const checkValidConnection = useCallback(
     (connection: Connection | WorkflowCanvasEdge): boolean => {
@@ -755,7 +749,7 @@ function WorkflowCanvasInner({
         onDrop={handleDrop}
       >
         <ReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>
-          nodes={displayNodes}
+          defaultNodes={initialNodes}
           edges={displayEdges}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
@@ -836,6 +830,7 @@ export interface WorkflowCanvasWorkspaceProps {
   hasPendingEditorDraft: boolean;
   savingDraft: boolean;
   savingLayout: boolean;
+  layoutDirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
   selectedNodeId: string | null;
@@ -882,6 +877,7 @@ export function WorkflowCanvasWorkspace({
   hasPendingEditorDraft,
   savingDraft,
   savingLayout,
+  layoutDirty,
   canUndo,
   canRedo,
   selectedNodeId,
@@ -1040,6 +1036,7 @@ export function WorkflowCanvasWorkspace({
         hasPendingEditorDraft={hasPendingEditorDraft}
         savingDraft={savingDraft}
         savingLayout={savingLayout}
+        layoutDirty={layoutDirty}
         canUndo={canUndo}
         canRedo={canRedo}
         viewMode={viewMode}

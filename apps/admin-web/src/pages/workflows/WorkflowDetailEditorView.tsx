@@ -306,6 +306,8 @@ export function WorkflowDetailEditorView({
   const hasPendingEditorDraft = server.editorDraft !== null;
   const hasUnappliedCanvasChanges =
     hasPendingEditorDraft || editor.isDraftDirty;
+  const showLayoutChangesInHeader =
+    activeTab !== 'workbench' && !editor.isDraftDirty && editor.isLayoutDirty;
   const canvasPreview =
     currentPreview?.workflowId === workflowId &&
     currentPreview.previewId === previewPoll.trackedPreviewId &&
@@ -726,7 +728,7 @@ export function WorkflowDetailEditorView({
           {archived && <Tag color="default">已归档</Tag>}
           {hasPendingEditorDraft && <Tag color="warning">存在待修复草稿</Tag>}
           {editor.isDraftDirty && <Tag color="orange">业务有未保存改动</Tag>}
-          {!editor.isDraftDirty && editor.isLayoutDirty && (
+          {showLayoutChangesInHeader && (
             <Tag color="default">布局有未保存改动</Tag>
           )}
         </Space>
@@ -751,7 +753,7 @@ export function WorkflowDetailEditorView({
           >
             刷新
           </Button>
-          {!archived && editor.isDirty && (
+          {!archived && (editor.isDraftDirty || showLayoutChangesInHeader) && (
             <Button
               icon={<SaveOutlined />}
               loading={isSavingAny}
@@ -873,6 +875,7 @@ export function WorkflowDetailEditorView({
                   hasPendingEditorDraft={hasPendingEditorDraft}
                   savingDraft={editor.savingDraft}
                   savingLayout={editor.savingLayout}
+                  layoutDirty={editor.isLayoutDirty}
                   canUndo={editor.canUndo}
                   canRedo={editor.canRedo}
                   selectedNodeId={canvasSelectedNodeId}

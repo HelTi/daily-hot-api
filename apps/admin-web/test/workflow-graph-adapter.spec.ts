@@ -7,6 +7,7 @@ import type {
 import {
   BUILTIN_WORKFLOW_TEMPLATES,
   HOT_LIST_GROUPED_COUNT_SPEC,
+  SEARCH_DISCOVERY_SPEC,
   computeWorkflowHashes,
   listNodeCapabilities,
 } from 'src/workflows/definition';
@@ -16,11 +17,50 @@ import {
   draftToGraph,
   graphToDraftAndLayout,
   makeWorkflowEdgeId,
+  reconcileWorkflowCanvasNodes,
   toWorkflowEditorDraft,
 } from '../src/pages/workflows/utils/workflowGraphAdapter';
 
 describe('workflowGraphAdapter', () => {
   const capabilities = listNodeCapabilities();
+
+  it('keeps measurements and live drag coordinates when the canvas model changes', () => {
+    const { nodes } = draftToGraph(
+      toWorkflowEditorDraft(SEARCH_DISCOVERY_SPEC),
+      null,
+      capabilities,
+    );
+    const [source, receiver, added] = nodes;
+    const measured = { width: 240, height: 132 };
+    const position = { x: 125, y: 53 };
+    const current = [
+      { ...source, measured, position, dragging: true },
+      { ...receiver, measured },
+    ];
+    const movedReceiver = { ...receiver, position: { x: 600, y: 35 } };
+    const next = reconcileWorkflowCanvasNodes(
+      [{ ...source, selected: true }, movedReceiver, added],
+      current,
+    );
+
+    expect(next[0]).toMatchObject({
+      measured,
+      position,
+      dragging: true,
+      selected: true,
+    });
+    expect(next[1]).toMatchObject({
+      measured,
+      position: movedReceiver.position,
+    });
+    expect(next[2]).toBe(added);
+
+    const [rewired] = reconcileWorkflowCanvasNodes(
+      [{ ...receiver, id: source.id }],
+      current,
+    );
+    expect(rewired.measured).toBeUndefined();
+  });
 
   it.each([
     ...BUILTIN_WORKFLOW_TEMPLATES.map((tpl) => ({

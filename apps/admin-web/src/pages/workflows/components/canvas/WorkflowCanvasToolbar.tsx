@@ -10,7 +10,7 @@ import {
   SettingOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
-import { Button, Popconfirm, Segmented, Tooltip } from 'antd';
+import { Badge, Button, Popconfirm, Segmented, Tooltip } from 'antd';
 
 export type WorkflowEditorViewMode = 'canvas' | 'list' | 'form' | 'json';
 
@@ -18,6 +18,7 @@ export interface WorkflowCanvasToolbarProps {
   hasPendingEditorDraft: boolean;
   savingDraft: boolean;
   savingLayout: boolean;
+  layoutDirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
   viewMode: WorkflowEditorViewMode;
@@ -41,6 +42,7 @@ export function WorkflowCanvasToolbar({
   hasPendingEditorDraft,
   savingDraft,
   savingLayout,
+  layoutDirty,
   canUndo,
   canRedo,
   viewMode,
@@ -126,15 +128,19 @@ export function WorkflowCanvasToolbar({
             流程设置
           </Button>
         )}
-        <Button
-          type="primary"
-          size="small"
-          icon={<SaveOutlined />}
-          loading={savingDraft || savingLayout}
-          onClick={onSaveDraft}
-        >
-          保存草稿
-        </Button>
+        <Badge dot={layoutDirty} color="orange">
+          <Button
+            type="primary"
+            size="small"
+            icon={<SaveOutlined />}
+            loading={savingDraft || savingLayout}
+            aria-label={layoutDirty ? '保存草稿，布局有未保存改动' : undefined}
+            title={layoutDirty ? '布局有未保存改动' : undefined}
+            onClick={onSaveDraft}
+          >
+            保存草稿
+          </Button>
+        </Badge>
         {onRunPreview && (
           <Button
             size="small"
