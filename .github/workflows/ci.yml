@@ -9,8 +9,14 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # job 级变量让所有步骤（含 `pnpm exec jest`）都能拿到测试库地址。
+    # workflows 与 x-posts 的 e2e 都需要真实 MongoDB；没有变量时相关用例会整组 skip。
+    env:
+      WORKFLOWS_TEST_MONGO_URI: mongodb://127.0.0.1:27017
+      X_POSTS_TEST_MONGO_URI: mongodb://127.0.0.1:27017
     services:
-      # X 帖子 e2e 需要一个真实 MongoDB 6.0（测试会建随机库并在结束时 drop）。
+      # 自定义简报工作流 e2e（workflows.e2e-spec.ts）与 X 帖子 e2e（x-posts.e2e-spec.ts）
+      # 都依赖这个 MongoDB 6.0：测试会建随机库并在结束时 drop，CI 必须提供真实实例。
       mongo:
         image: mongo:6.0
         ports:
@@ -34,12 +40,14 @@ jobs:
       - run: pnpm run build
       - run: pnpm exec tsc --noEmit --incremental false
       - run: pnpm run lint
+      # 纯前端 Jest 用例（apps/admin-web），不依赖 Mongo。
+      - run: pnpm run test:admin
       - run: pnpm exec jest --runInBand
       # 没有该变量时 x-posts.e2e-spec.ts 会整组 skip，新增的调度/删除
-      # 链路就没有 CI 门禁；这里必须指向下面的 mongo service。
+      # 链路就没有 CI 门禁；变量在 job 级 env，指向上面的 mongo service。
       - run: pnpm run test:e2e --runInBand
-        env:
-          X_POSTS_TEST_MONGO_URI: mongodb://127.0.0.1:27017
       # CLI 的派生后台进程、状态文件与健康轮询只有真实跑一遍才能覆盖。
       - run: pnpm run test:cli
       - run: pnpm run test:package
+      # PR 阶段就校验文档能构建（VitePress 死链/语法错误在这里暴露）。
+      - run: pnpm run docs:build

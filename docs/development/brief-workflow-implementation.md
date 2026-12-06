@@ -3,10 +3,10 @@
 **实施与演进计划 · 更新于 2026-12-03 · 面向后端、前端、测试与运维**
 
 > [!NOTE]
-> **实施进展（2026-12-03 · 分支 `ai-workflow`）**
-> 基础工作流阶段 1–5 已在代码中落地并通过构建、Lint、单元测试及真实 MongoDB 6.0.5 集成与端到端测试；剩余阶段 6（试点上线与运维演练），详细记录见文末[实施进度与问题记录](#实施进度与问题记录)。管理后台编辑器向可视化画布升级的 **T1–T6 待实施任务**见[工作流画布实施计划](#工作流画布实施计划)。交付分档（**首批试点最小闭环** vs **完整运营能力**）与[产品与体验评审](./brief-workflow-product#版本分档与关键产品决策)保持一致。
+> **实施进展（2026-12-06 · 分支 `ai-workflow`）**
+> 基础工作流阶段 1–5 与可视化画布 **T1–T6** 均已落地，并通过构建、Lint、单元测试、`test:admin`、真实 MongoDB 6.0 集成与端到端测试；发版前的一批 P0 修复也已合并。当前唯一未完成项是阶段 6「试点上线与运维演练」，详细记录见文末[实施进度与问题记录](#实施进度与问题记录)。交付分档（**首批试点最小闭环** vs **完整运营能力**）与[产品与体验评审](./brief-workflow-product#版本分档与关键产品决策)保持一致。
 
-首版由三类任务验收。读者能从首页找到公告栏目，看懂哪一期在更新、根据什么材料写成并分享这一期。接入方能使用约定的 JSON，并能识别覆盖缺口和延迟。管理员能在同一个后端构建上开出官方公告、热榜摘要两个结构不同的栏目，私下验证样刊，选定首期上线，处理漏刊或错稿并把栏目交给下一位维护者。下列页面、文件与工作流路由均为拟实施内容。[产品与体验评审](./brief-workflow-product) · [技术架构与完整示例](./brief-workflow-architecture)
+首版由三类任务验收。读者能从首页找到公告栏目，看懂哪一期在更新、根据什么材料写成并分享这一期。接入方能使用约定的 JSON，并能识别覆盖缺口和延迟。管理员能在同一个后端构建上开出官方公告、热榜摘要两个结构不同的栏目，私下验证样刊，选定首期上线，处理漏刊或错稿并把栏目交给下一位维护者。下列页面、文件与工作流路由均已在仓库中实现。[产品与体验评审](./brief-workflow-product) · [技术架构与完整示例](./brief-workflow-architecture)
 
 ## 迭代顺序
 
@@ -34,7 +34,7 @@
 | `src/admin/workflows/`、`src/workflows/feeds.controller.ts` | 草稿、试跑、执行、版本、计划和只读数据接口 | `src/admin/admin.module.ts`、`src/admin/auth/`、`src/admin/admin-exception.filter.ts` |
 | `src/workflows/feed-reader.controller.ts`、`views/feeds*.hbs` | 公开栏目目录、阅读页、固定期次，和 API 共用发行、状态查询 | `src/x-posts/x-posts.controller.ts` 的公开页模式，`src/app.service.ts`、`views/home.hbs` 的首页入口，`src/admin/admin-http.ts` 的分路径 CORS |
 | `apps/admin-web/src/pages/workflows/` | 栏目列表、模板、能力目录、编辑、读者预览、开栏、运行详情与接入地址 | `routes.tsx`、`router.tsx`、`api/admin.ts`、`useLeaveGuard`、`TaskSchedulePicker` |
-| `test/workflows.e2e-spec.ts`、`test/fixtures/workflows/` | 隔离数据库、受控时钟、供应商与模型替身、故障用例 | 复用 `test/x-posts.e2e-spec.ts` 装配测试模块及替换外部依赖的方式 |
+| `test/workflows.e2e-spec.ts`（用例内联夹具） | 隔离数据库、受控时钟、供应商与模型替身、故障用例 | 复用 `test/x-posts.e2e-spec.ts` 装配测试模块及替换外部依赖的方式 |
 
 ```text
 src/workflows/
@@ -129,7 +129,7 @@ views/
 
 **搜索与热榜。** 搜索节点调用 `TavilySearchClient` 和 `DeepseekSearchClient` 的底层客户端，记录每个查询及备选的结果。供应商出错、响应无效、成功空、被缓存命中可区分。向现有客户端增添可选的第二个参数（`options?: { signal?: AbortSignal; maxResults?: number }`），内部使用 `AbortSignal.any` 合并任务总超时与单次超时，确保原 `search(query)` 单参调用方式继续通过现有测试。空数组只有在适配器能确认上游成功且确实零命中时才算正常空。记录因格式缺失过滤掉的上游条数。缓存键纳入供应商、连接器版本、查询及其约束，故障不得写成零命中缓存。若配置 `followUp`，零条允许的官网线索才触发一次定向补搜。来源禁用时，热榜节点返回带来源的原因。
 
-**历史与实时采样。** 新增 `HotItemRepository.getFirstSeenByTimeRange`，按 `source` 及 `createdAt` 的 `$gt/$lte` 范围过滤，按 `createdAt`、`_id` 倒序并传入每来源 `limit`。`{source:1, createdAt:-1, _id:-1}` 索引**不在 `HotItemSchema` 无条件自动建索引**，而是仅在 `WORKFLOWS_ENABLED=true && ADMIN_MODE !== 'off'` 的工作流索引初始化阶段按需创建，避免未启用工作流的老部署在历史大表上被动建索引。既有 `getDataByTimeRange` 继续按 `timestamp` 服务旧调用方。严格历史窗口只接受时间可核实的记录。实时榜单显式采用 `sampling=live`，记录 `observedThrough`，与历史头部重复的链接按归并规则只保留一条。
+**历史与实时采样。** 新增 `HotItemRepository.getFirstSeenByTimeRange`，按 `source` 及 `createdAt` 的 `$gt/$lte` 范围过滤，按 `createdAt`、`_id` 倒序并传入每来源 `limit`。`{source:1, createdAt:-1, _id:-1}` 索引**不在 `HotItemSchema` 无条件自动建索引**，而是仅在 `WORKFLOWS_ENABLED=true && ADMIN_MODE !== 'off'` 的工作流索引初始化阶段按需创建，避免未启用工作流的老部署在历史大表上被动建索引。既有 `getDataByTimeRange` 继续按 `timestamp` 服务旧调用方。严格历史窗口只接受时间可核实的记录。实时榜单显式采用 `sampling=live`，记录 `observedThrough`，与历史头部重复的链接按归并规则只保留一条。`sampling=window` 时抓取发生在 `asOf` 之后，条目的观测时间按窗口截止 `asOf` 归一，保证当前榜单进入 `(windowStart, asOf]` 窗口而不是被整体丢弃。
 
 **官网识别。** `WORKFLOWS_OFFICIAL_SOURCES` 在启动配置中解析为 HTTPS 主机及路径前缀集合。官方原文节点基于 Node.js 内置 `node:https` 实现独立受限 HTTP 客户端（零新增 `undici` 依赖），校验 IP 字面量、自定义 `lookup` DNS Pinning（含 `0.0.0.0/8`、`::/128`、组播/保留段及 NAT64 等完整屏蔽清单）、TLS SNI、最多 3 跳手动重定向、响应类型及 2 MiB 流式截断，并使用仓库已有 `iconv-lite` 解码页面后再以 `cheerio` 提取正文摘录、公开标题、规范 URL 和发布时间，确认最终规范链接仍属于该策略。相同页面内存在相互冲突的发布时间时产生“时间待核验”结果。未知域名仅作为搜索线索。
 
@@ -224,7 +224,7 @@ views/
 | `src/workflows/feeds.controller.ts` | `/method`、`/issues` | 现有公开读控制器 |
 | `test/workflows-metric.e2e-spec.ts` | 固定夹具、受控时钟、模型替身 | 参考 `test/x-posts.e2e-spec.ts` 的装配方式 |
 
-**独立模块备选（当前仓库没有 `src/workflows`，固定口径建议先走这里）：** `src/sentiment-index/`，包含 `sentiment_indexes` 集合（唯一 `{ indexDate, period }`）、仓储、AI 客户端、调度器、公开控制器；任务键 `sentiment-index`，通过 `TaskSchedulesService` 注册、`TaskRunsService` 记录；状态机沿用两类简报的 claim / generationId / 宽限超时 / 失败保留上期成功内容；手动生成默认关闭。配置复用 `X_POSTS_*` / `OPENAI_*`，新增开关按项目规则同步 `src/config/validation.schema.ts`、`.env.example`、`docs/reference/environment-variables.md`。
+**独立模块备选（指标型输出不属于本次交付，若未来要做可考虑先走这里）：** `src/sentiment-index/`，包含 `sentiment_indexes` 集合（唯一 `{ indexDate, period }`）、仓储、AI 客户端、调度器、公开控制器；任务键 `sentiment-index`，通过 `TaskSchedulesService` 注册、`TaskRunsService` 记录；状态机沿用两类简报的 claim / generationId / 宽限超时 / 失败保留上期成功内容；手动生成默认关闭。配置复用 `X_POSTS_*` / `OPENAI_*`，新增开关按项目规则同步 `src/config/validation.schema.ts`、`.env.example`、`docs/reference/environment-variables.md`。
 
 ### 验收样本
 
@@ -295,15 +295,21 @@ curl -i http://127.0.0.1:6699/feeds/ai-tool-updates
 ```bash
 pnpm exec jest --runInBand src/workflows
 pnpm exec jest --runInBand src/database/repositories/mongo-compatibility.spec.ts
+pnpm run test:admin
 pnpm run build
 pnpm exec jest --runInBand
-pnpm run test:e2e
+# e2e 必须显式给测试库；缺变量时 workflows / x-posts 用例整组 skip
+WORKFLOWS_TEST_MONGO_URI=mongodb://127.0.0.1:27017 \
+  X_POSTS_TEST_MONGO_URI=mongodb://127.0.0.1:27017 \
+  pnpm run test:e2e --runInBand
 pnpm run test:cli
 pnpm run test:skill
 pnpm run lint
 pnpm run docs:build
 npm pack --dry-run
 ```
+
+CI（`.github/workflows/ci.yml`）用 job 级 env 把两个 `*_TEST_MONGO_URI` 指向 `mongo:6.0` service，并在 `pnpm exec jest` 之外单独跑 `test:e2e --runInBand` 与 `test:admin`；发布 workflow 在 build 后重复这些门禁再 `npm publish`。`pnpm run test:package` 会实际安装候选 tarball，校验 `views/feeds-*.hbs` 与 `WorkflowsPage-*.js` / `WorkflowCanvas-*.js` 分包资源是否在包内。
 
 新增的两个启动变量一起更新 `src/config/validation.schema.ts`、`.env.example` 和 `docs/reference/environment-variables.md`。公开读接口上线时补 `docs/reference/api.md`，同步维护 Agent Skill 的 API 参考、使用及开发指南，写入口归管理后台。既有每日简报和新闻简报的 API 快照、失败保留旧成功、来源禁用及调度回归一起验证。
 
@@ -318,7 +324,7 @@ npm pack --dry-run
 
 ## 工作流画布实施计划
 
-本节对应[技术架构 · 工作流画布设计](./brief-workflow-architecture#工作流画布设计)的画布一期落地拆解，与基础工作流原阶段 1–6 分开编号为 **T1–T6**。各任务按“先锁死后端正确性边界、再搭纯前端图模型、最后接画布 UI 与全量回归”的依赖顺序推进，每一步均可独立构建与测试。
+本节对应[技术架构 · 工作流画布设计](./brief-workflow-architecture#工作流画布设计)的画布一期落地拆解，与基础工作流原阶段 1–6 分开编号为 **T1–T6**。各任务按“先锁死后端正确性边界、再搭纯前端图模型、最后接画布 UI 与全量回归”的依赖顺序推进，每一步均可独立构建与测试。**T1–T6 已全部完成**（提交与修正记录见文末[实施进度与问题记录](#实施进度与问题记录)），下表保留为交付范围与验收口径。
 
 | 任务 | 依赖 | 核心交付物 | 可独立验证的结果 |
 | --- | --- | --- | --- |
@@ -401,3 +407,4 @@ npm pack --dry-run
 | 画布改造 T4 | 已完成 | `caae77b` | ① 实现 `WorkflowCanvas`（按路由懒加载拆分独立 chunk）、`WorkflowNodePalette`（可折叠分类节点库 + 拖拽/点击双入口 + 16 节点/单 AI 上限禁用说明）、`WorkflowBusinessNodeCard` / `WorkflowOutputNodeCard`（图标/中文名/摘要/图标+文字状态/只读旧节点锁标/键盘快捷按钮）、`WorkflowEdge`（悬停与聚焦“+”插入及断开）与 `WorkflowNodePicker`（端口拖空白/追加/边插入统一过滤与键盘导航）；② 补齐 `WorkflowCanvasListAssist` 列表辅助视图与窄屏抽屉降级，画布内部平移防整页横向滚动，快捷键在表单控件聚焦时自动退让；③ 实现 `WorkflowCanvasToolbar` 统一状态与编辑操作入口并补充 T4 纯辅助单测 |
 | 画布改造 T5 | 已完成 | `dcd869b` | ① 实现纯前端上游字段解析与即时校验器 `workflowFieldResolver.ts`（支持 `row.*` / `evidence.*` 推导、类型校验、失效引用捕获与标准列表输出绑定同步）；② 实现 `WorkflowFieldPicker`、`WorkflowNodeInspector`（覆盖 7 类节点专用表单、`evidence.select` 来源优先级排序、未知旧节点只读保护与显示名编辑）、`WorkflowOutputInspector`（交付方式、字段映射表、阅读卡片映射与高级 JSON 折叠视图）与 `WorkflowSettingsDrawer`（窗口/覆盖策略/预算 + `TaskSchedulePicker`/IANA 时区/触发槽位预览）；③ 实现 `WorkflowValidationPanel`（即时+服务端去重问题与一键定位节点）、`WorkflowPreviewPanel`（绑定 `draftHash` 区分业务过期与布局拖动、`WorkflowReaderPreview` 联动与 AI 辅助单事务应用）及 `WorkflowDebugDock`，并补齐 T5 单测 |
 | 画布改造 T6 | 已完成 | 本阶段提交 | ① 抽出零 `@xyflow/react` 依赖的 `WorkflowKindIcon.tsx`，保证 Vite 构建将 `WorkflowCanvas` 与 `@xyflow/react` 拆分为独立异步 chunk；② 将 `WorkflowCreateView` 与 `WorkflowDetailEditorView` 全面接入 `useWorkflowEditor` + `LazyWorkflowCanvasWorkspace` + 属性面板 + 调试底座 + `WorkflowSettingsDrawer`，保留可折叠 `WorkflowSpecEditor` 辅助视图并打通试跑晋升与正式出刊前置提示；③ 在 `test/workflows.e2e-spec.ts` 补齐存量旧文档免迁移打开、半成品保存与 `409` 拦截、独立布局更新不改 `updatedAt`、修复解锁及排队改画布不漂移试跑/晋升快照的端到端回归用例 |
+| 发版前 P0 修复 | 已完成 | 本次提交 | ① **热榜窗口采样空刊**：`hot.list` 在 `sampling=window` 时把 `observedAt` 归一为运行窗口截止 `asOf`（`windowAsOf`），执行晚于 `asOf` 不再丢弃全部条目，旗舰模板 `hot-ai-brief` / `hot-list-digest` 恢复出刊；② **官网抓取 100% 失败**：`ssrf-http-client` 的 DNS Pinning `lookup` 适配 Node 20+ `autoSelectFamily` 的 `{ all: true }` 回调契约（返回地址数组），修复 `ERR_INVALID_IP_ADDRESS`，`official.read` 恢复真实抓取；③ **管理端排期保存必 409**：`admin-web` 统一用 `editRevision` 构造 `PATCH /:id/schedule` 的 `baseRevision`（新增 `workflowSchedule.ts` 纯函数与测试），不再误用 `scheduleRevision`；④ **上一档档期扫描截断**：`findPreviousScheduledSlot` 改为按计划频率估算最大间隔后定位**真实上一档**并在几步内完成（hourly/monthly 不再返回 4–5 小时前或 `maxHours` 下界），`maxHours` 仅用于窗口夹紧与截断标记，公开 `/status` 的 `expectedFor` 与耗时（约 200–360ms → 毫秒级）同时修复；⑤ **契约类型交叉校验**：新增 `contract-consistency.ts`，编译期校验 shape ↔ JSON Schema ↔ `ai.extract` 字段类型、`evidence.publishedAt` 可空绑定（按 `requirePublishedAt` 判定）、必填字段生产与 readerView 字段类型/通配符路径，拒绝“编译通过但运行必然失败”的同主版修订。对应回归测试：`contract-consistency.spec.ts`、`ssrf-http-client.spec.ts`、`hot-history.connector.spec.ts`、`workflow-schedule-update.spec.ts` 及窗口/阅读状态/`hot.list` 执行器用例 |

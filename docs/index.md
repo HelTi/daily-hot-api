@@ -34,9 +34,14 @@ features:
     details: 按财经、综合新闻、科技、体育板块生成统一结构的新闻简报，支持多板块聚合读取与历史分页查询，可选搜索增强（默认关闭）。与 AI 每日简报并列，不做产业链和股票关联。
     link: /guide/news-brief
     linkText: 查看新闻简报
+  - icon: 🧭
+    title: 自定义简报工作流
+    details: 用内置模板与可视化画布编排「取数 → 筛选 → AI 提炼 → 投影」，按栏目自己的计划生成结构化简报，并交付公开阅读页（/feeds）与版本化 JSON API（/api/feeds）；默认关闭，需要 MongoDB 与 ADMIN_MODE=read|manage。
+    link: /guide/brief-workflow
+    linkText: 了解工作流
   - icon: ⏱️
     title: 动态调度
-    details: 在管理后台为热榜抓取、两类简报与 X 帖子扫描设置自动执行计划；也保留运行时启动、停止、触发和重新配置热点抓取及每日简报任务的运维接口。
+    details: 在管理后台为热榜抓取、两类简报与 X 帖子扫描设置自动执行计划；启用自定义简报工作流后还会新增第五个系统任务「自定义简报调度」。也保留运行时启动、停止、触发和重新配置热点抓取及每日简报任务的运维接口。
     link: /guide/scheduler
     linkText: 管理任务
   - icon: 🧩

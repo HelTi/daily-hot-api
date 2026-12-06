@@ -214,12 +214,33 @@ async function main() {
   console.error(`[smoke] 全部通过（${steps.length} 步）`);
 }
 
+/**
+ * 代理/VPN 的 TUN 网卡（常见 198.18.0.0/15 基准测试段、100.64.0.0/10 CGNAT，
+ * 如 Clash/Surge/Tailscale）会在本机任意端口上伪装成可连接，不能用来判断
+ * 服务是否监听 0.0.0.0。真实 LAN 地址（RFC1918 / 公网）才参与探测。
+ */
+function isProbeableLanAddress(address) {
+  const parts = address.split('.').map(Number);
+  if (
+    parts.length !== 4 ||
+    parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
+  ) {
+    return false;
+  }
+  const [first, second] = parts;
+  if (first === 198 && (second === 18 || second === 19)) return false;
+  if (first === 100 && second >= 64 && second <= 127) return false;
+  if (first === 169 && second === 254) return false;
+  return first !== 0;
+}
+
 /** 用一个非回环的本机地址尝试连接，验证 --host 真的限制了监听范围。 */
 async function isListeningOnAllInterfaces(port) {
   const addresses = Object.values(os.networkInterfaces())
     .flat()
     .filter((info) => info && info.family === 'IPv4' && !info.internal)
-    .map((info) => info.address);
+    .map((info) => info.address)
+    .filter((address) => isProbeableLanAddress(address));
   if (addresses.length === 0) {
     // CI 容器里可能只有回环网卡，这一项无法验证。
     console.error('[smoke] 跳过：没有非回环 IPv4 地址');

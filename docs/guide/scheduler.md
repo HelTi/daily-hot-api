@@ -1,6 +1,6 @@
 # 定时任务
 
-项目有四个可独立控制的定时任务：热点抓取、AI 每日简报、通用新闻简报和 X 帖子扫描。
+项目默认有四个可独立控制的定时任务：热点抓取、AI 每日简报、通用新闻简报和 X 帖子扫描。启用自定义简报工作流（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=read|manage`）后，还会自动注册第五个系统任务 `workflow-dispatch`（展示名「自定义简报调度」），按各个性化简报栏目自己的计划扫描并投递执行，见[自定义简报工作流](/guide/brief-workflow)。
 
 每个任务的自动执行开关与执行计划可以在管理后台「定时任务」页可视化设置（需要 `ADMIN_MODE=read|manage` 和 MongoDB），保存到 `task_schedules` 后立即在本实例生效，其他实例 15 秒内同步。本文档的 `.env` 配置只提供**版本 0 的启动默认值**：某个任务从未在后台保存过计划时使用 `.env`；保存过之后，`.env` 中对应的开关与 Cron 不再生效，需在后台修改（或由运维删除 `task_schedules` 中该任务的文档恢复默认值）。[定时任务中心](/development/admin-console#_7-定时任务中心)
 
@@ -118,6 +118,12 @@ curl -X POST http://localhost:6689/api/news-briefs/scheduler/reconfigure
 新闻简报调度按 `NEWS_BRIEF_CATEGORIES` 的顺序逐个板块生成；默认 `NEWS_BRIEF_CATEGORY_CONCURRENCY=1` 串行执行，避免同时向模型发起多次付费请求。开发环境建议保持 `NEWS_BRIEF_ENABLED=false`。手动生成接口由 `NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 单独控制，默认关闭并返回 403。
 
 与每日简报调度一样，`NEWS_BRIEF_ENABLED` 只提供启动默认开关（未保存计划时生效）；后台保存计划后以计划为准，运维接口的启停只作用于当前进程。
+
+## 自定义简报调度（workflow-dispatch）
+
+启用自定义简报工作流后，系统会自动注册 `workflow-dispatch` 任务：默认每分钟扫描一次到期栏目，按栏目自己的计划（按小时 / 天 / 周 / 月，栏目时区）预留档位并投递执行。它只在 `WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=read|manage` 时存在；`ADMIN_MODE=off` 时整个模块跳过，任务也不会出现在任务中心。
+
+任务中心里可以像其它任务一样查看它的执行记录、修改扫描频率或手动触发；单个栏目的正式运行另有一条 `workflow/<id>` 审计记录，详情见[自定义简报工作流](/guide/brief-workflow#常见问题)与[管理后台](/development/admin-console)。
 
 ## 状态与持久性
 

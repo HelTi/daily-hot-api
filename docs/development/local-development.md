@@ -68,7 +68,8 @@ ADMIN_API_TARGET=http://127.0.0.1:6688 pnpm run dev:admin
 | `pnpm run start:prod` | 运行已构建的生产代码 |
 | `pnpm exec eslint "src/**/*.ts"` | 检查业务源码 |
 | `pnpm test` | 运行 Jest 单元测试 |
-| `pnpm run test:e2e` | 运行端到端测试 |
+| `pnpm run test:e2e` | 运行端到端测试（workflows 与 x-posts 用例需要 `WORKFLOWS_TEST_MONGO_URI` / `X_POSTS_TEST_MONGO_URI` 指向可用 MongoDB，缺变量时整组 skip） |
+| `pnpm run test:admin` | 运行 `apps/admin-web` 的纯前端 Jest 用例（工作流画布辅助函数、排期 revision 等），不需要 MongoDB |
 | `pnpm run docs:dev` | 启动 VitePress 文档开发服务 |
 | `pnpm run docs:build` | 构建静态文档 |
 | `pnpm run docs:preview` | 预览文档构建产物 |
@@ -82,7 +83,17 @@ ADMIN_API_TARGET=http://127.0.0.1:6688 pnpm run dev:admin
 ```bash
 pnpm run build
 pnpm exec eslint "src/**/*.ts"
+pnpm run test:admin
 ```
+
+需要跑真实数据库的端到端测试时，先启动或指向一个 MongoDB 6.0 实例：
+
+```bash
+WORKFLOWS_TEST_MONGO_URI=mongodb://127.0.0.1:27017 X_POSTS_TEST_MONGO_URI=mongodb://127.0.0.1:27017 \
+  pnpm run test:e2e --runInBand
+```
+
+`WORKFLOWS_TEST_MONGO_URI` 缺失时 `test/workflows.e2e-spec.ts` 会整组 skip（不是失败），CI 通过 job 级 env 指向 `mongo:6.0` service。
 
 修改文档后：
 

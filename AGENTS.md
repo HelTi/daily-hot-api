@@ -22,16 +22,27 @@ Core stack:
 bin/
   daily-hot-api.js        npm bin shim (requires dist/cli/index.js)
 apps/admin-web/           Private React + Vite workspace, bundled into dist/admin-web/
+  src/pages/workflows/    自定义简报工作流管理页（列表 / 画布 / 详情 / 运行详情）
+views/
+  home.hbs                服务首页模板
+  x-posts.hbs             X 帖子访客页
+  feeds-directory.hbs     自定义简报公开目录（/feeds）
+  feeds-detail.hbs        自定义简报阅读页（/feeds/:slug 与 ?issue=）
+  feeds-error.hbs         简报不可读时的通用 404 页
 src/
   app.module.ts
   config/                 App configuration and validation
   cache/                  Redis-backed cache service
   database/               Mongoose schemas and repositories
+    schemas/workflow*.schema.ts        6 个工作流集合（自定义简报）
+    repositories/workflow*.repository.ts
   host-lists/             Hot list sources and source registry
   history/                Historical hot item query APIs
   scheduler/              Scheduled hot data fetch tasks
   daily-brief/            AI daily brief module
   news-brief/             Generic multi-category news brief module
+  workflows/              自定义简报工作流：定义 / 执行 / 调度 / 公开 Feed
+  admin/                  Admin console（含 admin/workflows/ 管理 API）
   cli/                    npm CLI: start/stop/status/restart/logs
   http/                   Shared HTTP client for source fetching
   token/                  Token/signature helpers for selected sources
@@ -53,12 +64,17 @@ pnpm exec eslint "src/**/*.ts"
 pnpm run format
 pnpm run start:prod
 pnpm run dev
+pnpm run test:admin
+pnpm run docs:build
 ```
 
 Notes:
 
 - `pnpm run lint` checks the server, tests and React workspace. Use `pnpm exec eslint "src/**/*.ts"` for a server-only check.
 - `pnpm run format` formats all `src/**/*.ts` and `test/**/*.ts`.
+- `pnpm run test:admin` 跑 `apps/admin-web` 的纯前端 Jest 用例（工作流画布辅助函数、排期 revision 等），不依赖 MongoDB，CI 与发布前都跑。
+- `pnpm run test:e2e` 中 `test/workflows.e2e-spec.ts` 与 `test/x-posts.e2e-spec.ts` 需要真实 MongoDB；本地跑要显式给 `WORKFLOWS_TEST_MONGO_URI` / `X_POSTS_TEST_MONGO_URI`（都指向 6.0 测试实例），CI 由 job 级 env 指向 mongo:6.0 service。缺变量时相关用例整组 skip，不要以为“通过”了。
+- 发布前除构建与测试外还要 `pnpm run docs:build`（VitePress 死链/语法校验）和 `npm pack --dry-run`（体积与 `files` 白名单）。
 - If a dev/prod server is already using the configured port, run temporary verification with a different port, for example:
 
 ```bash
@@ -76,7 +92,7 @@ DAILY_HOT_API_HOME=/tmp/dha-home node bin/daily-hot-api.js stop
 
 ## CLI（npm 包）
 
-`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。当前已发布 `0.4.0`（任务中心可视化执行计划、X 监控账号删除）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
+`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。**当前仓库版本是 `0.5.0`（准备发布：自定义简报工作流 + 发版前 P0 修复），npm 上已发布的最新版本是 `0.4.0`**（任务中心可视化执行计划、X 监控账号删除）。0.5.0 真正发布并被 npm 审核通过之前，不要改 Agent Skill 的 `CLI_PIN` / `cli-version`（见下文「`CLI_PIN` 的升级时机」）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
 
 代码结构：
 
@@ -183,6 +199,23 @@ TAVILY_TIMEOUT_MS=10000
 ```
 
 Do not print real API keys from `.env` in final responses or logs.
+
+自定义简报工作流变量（默认关闭）：
+
+```bash
+WORKFLOWS_ENABLED=false
+# 允许 official.read 节点访问的官网策略映射：策略名 -> HTTPS URL 前缀数组
+WORKFLOWS_OFFICIAL_SOURCES={}
+```
+
+- `WORKFLOWS_ENABLED` 默认 `false`。工作流真正生效还要求 `ADMIN_MODE=read|manage`（`off` 时跳过调度、索引与公开入口，启动日志会 warn）。
+- `WORKFLOWS_OFFICIAL_SOURCES` 是 JSON 对象：键为策略名（字母/数字开头，允许 `_`、`-`，≤ 64 字符），值为非空 HTTPS URL 前缀数组。前缀必须 HTTPS、默认端口 443、禁止 IP 字面量 / `localhost` / 凭据 / query / hash，保存为 `origin + pathname` 并去重；JSON 或任一 URL 不合法会让**启动失败**，不会带半截配置运行。示例：
+
+```dotenv
+WORKFLOWS_OFFICIAL_SOURCES={"tool-official":["https://releases.example.org/notes/"],"gov-notice":["https://www.example.gov.cn/notice/"]}
+```
+
+工作流直接复用 `OPENAI_*` / `AI_*` / `TAVILY_*` / `DEEPSEEK_SEARCH_*` 与 Mongo、`ADMIN_MODE`，没有单独的模型或搜索密钥变量。修改这些变量都需要重启（运行时配置白名单不含 `WORKFLOWS_*`）。
 
 ## Daily Brief Module
 
@@ -382,6 +415,26 @@ curl 'http://localhost:6699/api/news-briefs/latest?category=tech'     # 200, emp
 curl -X POST http://localhost:6699/api/news-briefs/generate           # 403 while disabled
 ```
 
+## Workflows Module（自定义简报工作流）
+
+0.5.0 新增，独立于两类简报：自己的模块、6 个集合、公开路由 `/feeds` + `/api/feeds/*`、系统任务键 `workflow-dispatch`。设计见 `docs/development/brief-workflow-architecture.md` / `brief-workflow-implementation.md`，用户指南 `docs/guide/brief-workflow.md`。
+
+关键文件：`src/workflows/`（`workflows.module.ts`、`workflows.config.ts`、纯类型 `workflow.types.ts`、`definition/` 节点与编译器、`connectors/` 搜索/官网 SSRF/热榜/历史、`execution/` 执行器/窗口/额度账本、`persistence/`、`workflow-dispatch.scheduler.ts`、`feeds.controller.ts`、`feed-reader.controller.ts`、`feed-no-store.interceptor.ts`、`feed-presentation.ts`、`feeds-public.service.ts`）；`src/admin/workflows/`（管理 API）；6 个 `src/database/schemas/workflow*.schema.ts` + 对应 repository；`views/feeds-{directory,detail,error}.hbs`；`apps/admin-web/src/pages/workflows/`（列表/画布/运行详情）；`test/workflows.e2e-spec.ts`。
+
+门控：`active = WORKFLOWS_ENABLED && ADMIN_MODE !== 'off'` 才注册 `workflow-dispatch`、按需建索引、挂载 `/feeds` 与 `/api/feeds/*`；`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=off` 只打 warn 并全部跳过；`manageEnabled = WORKFLOWS_ENABLED && ADMIN_MODE === 'manage'` 才开放 `/api/admin/workflows/*`、后台菜单与会话 `workflowsEnabled`。公开入口未启用时统一 `404`。
+
+数据库与索引：`workflows` / `workflow_versions` / `workflow_results` / `workflow_evidence` / `workflow_previews` / `workflow_quota_usage` 全部 `autoCreate: false`、`autoIndex: false`，只有工作流 active 时由 `WorkflowPersistenceService.ensureAllIndexes()`（`WorkflowRunnerService.ensureIndexesReady()` 触发，失败下轮重试）建集合与索引；`workflow_evidence`/`workflow_previews`/`workflow_quota_usage` 分别有 30/7/14 天 TTL。启用时还会在既有 `hotitems` 上按需创建 `{ source: 1, createdAt: -1, _id: -1 }`（名 `workflow_source_createdAt_desc`，供 `getFirstSeenByTimeRange`；大表建索引可能耗时且需 `createIndex` 权限，失败只影响历史查询）。不要把这些索引改回 schema 自动创建。
+
+调度与审计：`workflow-dispatch`（`WORKFLOW_DISPATCH_TASK_KEY`，展示名「自定义简报调度」，`staleAfterMinutes=5`，默认每分钟）先原子预留 `pendingSlot`（固定版本/窗口/批次）再按幂等键 `cron/<ISO>` 入队，成功后才推进 `nextRunAt`；崩溃先恢复预留，停机超 24 小时只补最近一档；单栏目另有 `workflow_results` 的 `workflowId + running` 唯一部分索引 + 租约/心跳。栏目终态补写 `task_runs` 审计行：`taskKey = workflow/<workflowId>`、`_id = runId`、只写终态（严禁 `running`）、`summary` 带 `workflowName`/`runKind`/`attemptSeq`；`AdminTaskRun.taskKey` 支持 `` `workflow/${string}` ``。任务中心只在 manageEnabled 时显示与允许触发该任务。
+
+额度账本：`workflow_quota_usage` 按 `{ workflowId, dateUtc }` 唯一、UTC 日分桶，`reserve`/`release` 以回执键幂等；搜索/原文/模型三类分别受执行版本 `limits` 与栏目 `dailyLimits`（默认 20/40/10）双重限制，平台硬上限 6/12/3 次、40 条证据、180 秒；编译、试跑、正式执行、重试共用日账本，耗尽以 `budget_exhausted` 结束并进入「需要处理」。
+
+公开 Feed 契约：`GET /api/feeds/:slug/v:major/{schema,latest,status}` 与 `GET /feeds`、`GET /feeds/:slug[?issue=]`；`latest` 无期次 `204`、未公开/非法 `404`、存储失败 `503`；全部响应 `Cache-Control: no-store`，`latest` 200 带 `X-Feed-Issue`/`As-Of`/`Release`/`Coverage`/`Observed-Through`（`/api/feeds/*` 经 `Access-Control-Expose-Headers` 暴露；`/api/admin/*` 仍不发 CORS 头）。`reader_and_api` 同时有阅读页与 API，`api_only` 只有 API。公开面无内建鉴权、只读，限流交给网关。
+
+强制约束：曾公开栏目只能下架/归档，不能物理删除（0.5.0 P1 已移除 force 删除与 `?force=true`），slug 永不复用；跨主版变更只能存候选版本并在上线向导切换，旧版 `frozen` 且 `status.migratedTo` 指向新地址；契约结构变更必须升主版（`contract-consistency.ts` 编译期拦截同主版不兼容修订）。
+
+验证：`pnpm exec jest --runInBand src/workflows`；`WORKFLOWS_TEST_MONGO_URI=mongodb://127.0.0.1:27017 pnpm run test:e2e --runInBand`（缺变量整组 skip）；`pnpm run test:admin`；构建后 `curl -i :6699/api/feeds/<slug>/v1/{schema,latest,status}` 与 `/feeds`，关闭时应 404。
+
 ## Admin Console / Runtime Settings
 
 管理后台（`/admin/`）与运行时配置覆盖。设计稿：`docs/development/admin-console-design.md`；操作文档：`docs/development/admin-console.md`。
@@ -409,6 +462,7 @@ src/admin/
                                   POST /api/admin/tasks/:taskKey/run（202 + 进程内异步执行）
   dto/task.dto.ts                 执行记录查询参数与执行计划保存、预览请求体
   deployment-settings/            GET/PATCH /api/admin/deployment-settings、POST .../test；连接测试与重启提示
+  workflows/                      自定义简报工作流管理 API（controller + service），见「Workflows Module」
 src/task-runs/
   task.registry.ts                可管理任务的注册表（键、展示名、staleAfterMinutes）；键不可改名
   task-runs.service.ts            执行记录：抢占（先 reclaimStale 再 insert running）、收尾、分页查询
@@ -417,7 +471,7 @@ src/task-schedules/
   task-schedules.service.ts       统一注册 CronJob，加载和保存每个任务的自动开关、Cron、时区与版本
   task-schedule-plan.ts           校验并编译结构化执行计划，识别可在选择器中表示的旧 Cron
   cron-next-run.ts                nextRunAt 计算（显式传时区；从 src/admin/tasks 迁入）
-  task-schedules.module.ts        只依赖 DatabaseModule，四个调度器与 AdminModule 共用单例
+  task-schedules.module.ts        只依赖 DatabaseModule，各调度器与 AdminModule 共用单例
 src/database/schemas/task-schedule.schema.ts
                                   task_schedules：按任务键保存调度计划，无 TTL
 src/database/repositories/task-schedule.repository.ts
@@ -427,7 +481,8 @@ src/database/schemas/task-run.schema.ts
 src/database/repositories/task-run.repository.ts
                                   insertRunning / finish / list / findLatestByTaskKeys / reclaimStale
 apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router；
-                                  页面：登录 / 运行时配置 / 部署配置 / 变更记录 / 定时任务）
+                                  页面：登录 / 运行时配置 / 部署配置 / 变更记录 / 定时任务 /
+                                  简报工作流（工作流列表、画布编辑、运行详情；仅 workflowsEnabled 时挂菜单与路由））
 ```
 
 三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。`read`/`manage` 依赖 MongoDB（会话、覆盖、执行记录）；没有数据库的 npm 用户应保持 `off`，此时启动日志会提示、前端 503 文案也会说明需要 MongoDB。
@@ -450,6 +505,16 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 - **调度配置**由任务中心保存到 `task_schedules`，通用运行时配置的白名单独立维护。版本 0 继承启动配置。任务中心通过时间选择器提交结构化计划，由服务端生成 Cron 并按进程时区执行。只切换开关时继承已有的 Cron 和时区。本实例立即重建或停用 CronJob。`read` / `manage` 实例启动加载后每 15 秒同步，首次加载失败时暂停自动调度。`off` 只应用启动值。旧运维启停接口作用于当前进程，下一次后台保存或重启会应用持久化计划。**单个任务的坏配置必须与其它任务隔离**：已保存计划不兼容时保留该任务上一份已生效的计划（首次加载退回启动默认值），启动默认值不可用只影响该任务；CronJob 创建失败标记重试，下一轮同步继续尝试；读取失败/任务错误日志按原因去重，避免 15 秒轮询刷屏。
 - **执行记录没有历史回填**。任务概览从实际 CronJob 读取 `nextRunAt`（停用时为 `null`），记录列表可按 `trigger=cron|manual` 筛选。热榜启动默认开关为 `SCHEDULER_AUTO_START=false`。
 - **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。停用自动调度后仍可手动触发，已经开始的任务继续执行。
+- **任务中心门控**：`workflow-dispatch` 只在工作流 `manageEnabled`（`WORKFLOWS_ENABLED=true && ADMIN_MODE=manage`）时出现在 `GET /api/admin/tasks` 和手动触发白名单里；`AdminTasksService` 用 `@Optional()` 注入 `WorkflowDispatchScheduler`，未启用时该任务既不可见也不可触发。前台前端据此显示第五个任务，不要写死任务数量。
+
+### 工作流管理 API（`/api/admin/workflows/*`）鉴权矩阵
+
+实现位于 `src/admin/workflows/`；全部路由只在前端 `session.workflowsEnabled === true`（即 `manageEnabled`）时可达，错误体与任务中心一致（`src/admin/admin-exception.filter.ts`）。Guard 顺序两类：
+
+- **只读**（`AdminModeGuard` → `AdminSessionGuard`）：`GET /capabilities`、`GET /`（列表，支持 `includeArchived` / `sourceDependency`）、`GET /:id`、`GET /:id/versions`、`GET /:id/previews/:previewId`、`GET /:id/previews/:previewId/nodes/:nodeId`、`GET /:id/runs`、`GET /:id/runs/:runId`。
+- **写**（`AdminModeGuard` → `AdminOriginGuard` → `AdminSessionGuard` → `AdminCsrfGuard`）：`POST /`、`POST /schedule-preview`、`PATCH /:id/settings`、`PATCH /:id/draft`、`PATCH /:id/editor-draft`、`PATCH /:id/editor-layout`、`POST /:id/editor-draft/reset`、`POST /:id/validate`、`POST /:id/compile`、`POST /:id/previews`（202）、`POST /:id/publish`、`POST /:id/rollback`、`PATCH /:id/visibility`、`PATCH /:id/schedule`、`PATCH /:id/lifecycle`（archive/restore）、`POST /:id/runs`（202）、`POST /:id/runs/:runId/retry`（202）、`POST /:id/runs/:runId/withdraw`、`POST /:id/runs/:runId/confirm-correction`，以及 `DELETE /:id?baseRevision=`（删除未上线草稿；曾公开栏目返回 `409 workflow_already_published`）。
+
+要点：写请求必须 Origin 与 `ADMIN_ORIGIN` 完全一致、带请求体时 `Content-Type: application/json`、登录后带 `X-CSRF-Token`；公开 Feed 与这里两套门控，不得混用。业务写 `baseRevision = editRevision`，布局写 `baseEditorRevision` / `baseLayoutRevision`，**排期写也用 `editRevision`**（0.5.0 修复：`scheduleRevision` 只标识调度游标）。`previews` / `runs` / `retry` 都接受 `Idempotency-Key`，202 后前端轮询 `GET /:id/runs/:runId`。未知栏目或跨栏目资源 `404`；版本冲突 `409 revision_conflict`（带 `currentRevision`）、草稿冲突 `409 workflow_draft_hash_mismatch` / `workflow_editor_draft_pending`；契约问题 `422 workflow_*`；存储不可用 `503`。
 
 环境变量：
 
@@ -508,6 +573,19 @@ When adding a schema or repository:
 
 Daily brief collection has a unique index on `{ briefDate: 1, period: 1 }`. News brief collection has a unique index on `{ briefDate: 1, period: 1, category: 1 }`.
 
+Workflow collections（6 个，全部 `autoCreate: false` / `autoIndex: false`，启用工作流时按需建索引，规则见「Workflows Module」）：
+
+| 集合 | 用途 | TTL / 关键索引 |
+| --- | --- | --- |
+| `workflows` | 栏目、草稿、编辑器草稿与布局、公开周期批次、`pendingSlot` 预留 | `slug` 唯一；`scheduleEnabled + archivedAt + nextRunAt`；公开可见性组合索引 |
+| `workflow_versions` | 不可变执行版本（spec、契约、阅读映射、版本链） | `{ workflowId, releaseNo }` 唯一；来源/节点依赖索引 |
+| `workflow_results` | 正式运行、期次、试跑晋升、重试与审计补写标记 | `{ workflowId, occurrenceKey }` 唯一；`{ workflowId }` + `state: "running"` 唯一部分索引（单栏目执行锁）；公开期次查询组合索引 |
+| `workflow_evidence` | 证据快照（≤ 1 MiB） | `expiresAt` TTL 30 天 |
+| `workflow_previews` | 私有试跑结果与定义快照 | `{ workflowId, requestKey }` 唯一；`expiresAt` TTL 7 天 |
+| `workflow_quota_usage` | 按 UTC 日的栏目额度账本 | `{ workflowId, dateUtc }` 唯一；`expiresAt` TTL 14 天 |
+
+另：启用工作流时会在既有 `hotitems` 上按需创建 `{ source: 1, createdAt: -1, _id: -1 }`（`workflow_source_createdAt_desc`），见「Workflows Module」。
+
 Aggregation pipelines must stay MongoDB 6.0 compatible: the server and local development both run 6.0, and `docker-compose.yml` pins `mongo:6.0`. `src/database/repositories/mongo-compatibility.spec.ts` extracts every operator the pipelines emit, fails on anything introduced after 6.0, and also fails on any operator missing from its whitelist, so a new operator has to be confirmed as 6.0-available before it lands. Run it after touching any pipeline.
 
 ## Scheduler Notes
@@ -518,6 +596,7 @@ Scheduler modules:
 - `src/daily-brief/daily-brief.scheduler.ts`: AI daily brief generation.
 - `src/news-brief/news-brief.scheduler.ts`: generic news brief generation.
 - `src/x-posts/x-posts.scheduler.ts`: X account polling. It defaults to scanning due accounts every minute and applies each account's sync interval.
+- `src/workflows/workflow-dispatch.scheduler.ts`: 自定义简报工作流的系统调度器，任务键 `workflow-dispatch`，默认每分钟扫描到期栏目并两阶段预留下发（仅工作流 active 时注册）。它只负责扫描与入队，真正的执行由 `WorkflowRunnerService` 的进程内工作池消费；每个栏目的终态另外补写 `workflow/<id>` 审计行到 `task_runs`。详见「Workflows Module」。
 
 All register with `TaskSchedulesService`, which manages their jobs in `SchedulerRegistry`. Each cron entry records runs through
 `TaskRunsService` (`src/task-runs/`) — see the Admin Console section for the lock/stale rules;
@@ -583,6 +662,26 @@ node bin/daily-hot-api.js --help
 pnpm run pack:check
 pnpm run test:package
 ```
+
+For 自定义简报工作流 / docs / 发版工程 changes:
+
+```bash
+# 1) e2e 必须显式给测试库；没有变量时用例整组 skip
+WORKFLOWS_TEST_MONGO_URI=mongodb://127.0.0.1:27017 X_POSTS_TEST_MONGO_URI=mongodb://127.0.0.1:27017 \
+  pnpm run test:e2e --runInBand
+
+# 2) admin-web 纯前端 Jest
+pnpm run test:admin
+
+# 3) 文档构建（死链、VitePress sidebar/链接）
+pnpm run docs:build
+
+# 4) npm 打包（体积、files 白名单、views/feeds-*.hbs 与工作流分包 chunk）
+pnpm run pack:check
+pnpm run test:package
+```
+
+`.github/workflows/ci.yml` 与 `publish.yml` 都必须提供 `WORKFLOWS_TEST_MONGO_URI` / `X_POSTS_TEST_MONGO_URI`（job 级 env 指向 mongo:6.0 service），发布 workflow 在 build 后跑 `test:e2e --runInBand`、`test:admin`、`test:package` 再 `npm publish`；不要把这几道门禁删掉。
 
 For manual CLI lifecycle checks, use an isolated state directory and port so the developer's own instance is not touched:
 

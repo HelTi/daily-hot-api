@@ -198,6 +198,134 @@ curl -X DELETE 'http://localhost:6689/api/news-briefs/history?olderThan=1y&categ
 
 响应结构与字段说明见[数据结构](/reference/data-structures)；前端聚合、分页和状态处理见[新闻简报前端接入](/development/news-brief-frontend)；功能与配置说明见[通用新闻简报](/guide/news-brief)。
 
+## 自定义简报 Feed（公开只读）
+
+自定义简报工作流由运营在管理后台编排，按栏目自己的计划生成结构化简报，并通过公开只读 Feed 交付。只有在 `WORKFLOWS_ENABLED=true` **且** `ADMIN_MODE=read|manage` 时这些地址才存在；`ADMIN_MODE=off` 或功能关闭时统一返回 `404`（不暴露入口）。公开面没有任何写接口，所有写操作都在 `/api/admin/workflows/*`（会话 + Origin + CSRF）。
+
+### 读取接口
+
+`{slug}` 是栏目 slug（2–48 位小写字母、数字与连字符，`new` / `api` / `admin` 等保留词不可用），`{major}` 是契约主版本号（正整数，从 `1` 开始）。两者非法时在查库前直接返回 `404`。
+
+| 方法 | 路径 | 说明 | 成功响应 |
+| --- | --- | --- | --- |
+| `GET` | `/api/feeds/{slug}/v{major}/schema` | 该主版本的公开 JSON 契约（JSON Schema） | `200` + JSON Schema 对象 |
+| `GET` | `/api/feeds/{slug}/v{major}/latest` | 最近一期可读正文（原始 JSON，可能是对象或数组） | `200` + 正文；无期次时 `204` 空响应 |
+| `GET` | `/api/feeds/{slug}/v{major}/status` | 内容、覆盖与更新三轴状态和窗口信息 | `200` + 状态对象（见下表） |
+| `GET` | `/feeds` | 公开栏目目录页（HTML） | `200` + 目录 HTML |
+| `GET` | `/feeds/{slug}` | 栏目阅读页（HTML），展示当前主版最新一期与最近十个可读期次 | `200` + 阅读页 HTML |
+| `GET` | `/feeds/{slug}?issue={issueId}` | 固定期次分享页（HTML），按该期自己的版本渲染 | `200`；期次不可读时 `404` 错误页 |
+
+`/feeds` 只列出 `deliveryMode=reader_and_api`、当前公开且未归档的栏目；`api_only` 栏目只有上表的版本化数据接口，阅读页统一 `404`。已撤回期次、已下架栏目和错误归属的固定链接都返回 `404`。
+
+### 状态码与 `latest` 语义
+
+| 状态码 | 何时出现 | 响应体 |
+| --- | --- | --- |
+| `200` | 栏目公开可读且存在符合当前公开批次的可读期次 | `latest` 返回该期正文；`schema` / `status` 返回对应对象 |
+| `204` | 栏目已公开但尚无任何可读期次（例如首期还没生成） | 空响应体，无 `X-Feed-*` 头 |
+| `404` | slug / major / issueId 非法；栏目未公开、已归档、无公开周期或该主版本没有发行批次；模块未启用或 `ADMIN_MODE=off`；阅读页对应栏目不是 `reader_and_api` | 普通 404 |
+| `503` | 功能已启用但 MongoDB 读取失败 | `{ "message": "简报存储暂不可用，请稍后重试" }` |
+
+不建议用 `204` 判断“栏目是否存在”：栏目不存在同样是 `404`。`204` 只表示“地址合法且栏目公开，但当前没有可读期次”，此时调用方应继续轮询。
+
+### 响应头
+
+`schema` / `latest` / `status` 的响应（含 `204` / `404` / `503`）都带 `Cache-Control: no-store`，防止浏览器或 CDN 缓存已撤回的期次。`latest` 命中 `200` 时额外返回：
+
+| 响应头 | 含义 |
+| --- | --- |
+| `X-Feed-Issue` | 期次 ID（公开 `issueId`），与 `status.issueId` 一致，可作为 `?issue=` 参数 |
+| `X-Feed-As-Of` | 该期的时间窗口截止（UTC ISO 8601） |
+| `X-Feed-Release` | 生成该期的执行版本 ID；同一主版本内修订后可据此追溯 |
+| `X-Feed-Coverage` | 覆盖状态 `complete` / `partial`；仅在该期有覆盖信息时返回 |
+| `X-Feed-Observed-Through` | 实时采样实际观测到的截止时间；仅使用 `sampling=live` 的节点返回 |
+
+`/api/feeds/*` 的跨域响应头沿用 `ALLOWED_DOMAIN`，并通过 `Access-Control-Expose-Headers` 暴露以上五个 `X-Feed-*` 头，浏览器端 `fetch` 可以直接读取期次元数据。`/feeds` 页面是服务端渲染的 HTML，不参与 CORS。`/api/admin/workflows/*` 仍然只允许同源。
+
+### `status` 对象
+
+```jsonc
+{
+  "slug": "demo-daily-digest",
+  "major": 1,
+  "issueId": "0c6f2b6e-8a4f-4a57-9a5e-2f4a7f8f1c11",
+  "windowStart": "2026-12-05T00:30:00.000Z",
+  "asOf": "2026-12-06T00:30:00.000Z",
+  "issuedAt": "2026-12-06T00:31:12.000Z",
+  "observedThrough": null,
+  "lastCheckedFor": "2026-12-06T00:30:00.000Z",
+  "lastCheckedAt": "2026-12-06T00:31:12.000Z",
+  "checkOutcome": "edition",
+  "contentState": "items",
+  "coverage": "complete",
+  "partialReasons": [],
+  "checkedSources": ["weibo", "zhihu"],
+  "updateState": "current",
+  "expectedFor": "2026-12-06T00:30:00.000Z",
+  "nextExpectedAt": "2026-12-07T00:30:00.000Z",
+  "timezone": "Asia/Shanghai",
+  "migratedTo": null
+}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `slug` / `major` | 栏目 slug 与请求的契约主版本 |
+| `issueId` | 当前可读期次 ID；无期次时为 `null` |
+| `windowStart` / `asOf` | 该期取数窗口的左开右闭边界：`(windowStart, asOf]`；无期次时为 `null` |
+| `issuedAt` | 该期实际出刊（写库）时间 |
+| `observedThrough` | 实时采样的实际观测截止；未使用实时采样时为 `null` |
+| `lastCheckedFor` | 最近一次成功检查所覆盖的计划档期 |
+| `lastCheckedAt` | 最近一次检查实际完成时间 |
+| `checkOutcome` | 最近一次检查结果：`edition`（出了新期）或 `no_change`（按策略沿用上一期）；无记录时 `null` |
+| `contentState` | 内容状态：`items` 有合格条目、`empty` 合法空刊、`none` 还没有可读期次 |
+| `coverage` | 覆盖状态：`complete` / `partial`，未知为 `null` |
+| `partialReasons` | 部分覆盖原因码：`missing_published_at` / `optional_source_unavailable` / `candidate_budget_truncated`（只输出脱敏枚举，不暴露内部来源细节） |
+| `checkedSources` | 本期实际检查过的来源展示名 |
+| `updateState` | 更新状态：`current` 已跟上当前档期、`updating` 当前档期执行中（10 分钟宽限期）、`delayed` 已超过宽限期仍未出刊或最近检查失败、`paused` 计划已暂停、`frozen` 该主版本已停止更新（已切主版或批次关闭） |
+| `expectedFor` | 本批次当前应交付的真实计划档位；`null` 表示没有待交付档位 |
+| `nextExpectedAt` | 下一次计划触发时间；计划暂停或冻结时为 `null` |
+| `timezone` | 栏目时区（状态判定与展示都使用它） |
+| `migratedTo` | 冻结后新主版本的 `latest` 地址；无需迁移时为 `null` |
+
+字段之间是组合关系：`contentState` 回答“现在读到的是什么”，`updateState` 回答“是否已兑现更新承诺”，`coverage` 回答“材料是否完整”。合法空刊（`contentState=empty`）不是错误；只有 `none` 才表示完全没有可读期次。`latest` 返回 `204` 时 `status.issueId=null` 且 `contentState=none`。
+
+### 鉴权与限流
+
+公开 Feed **没有内建鉴权**：登录、API Key、签名都不支持，任何能访问服务的人都可以读取已公开内容。请只发布可以公开的数据，并注意：
+
+- 建议在反向代理 / 网关层对 `/api/feeds/*`、`/feeds/*` 做访问限流（例如按 IP 限制 QPS 与来源），公开路径不需要也不应该允许写方法。
+- 撤销公开通过“撤回期次 / 下架栏目 / 归档栏目”完成，不通过鉴权完成。撤回后 `latest` 与固定链接都会立即失效，但已缓存到第三方的数据无法回收。
+- 管理端写接口 `/api/admin/workflows/*` 与公开读接口是两套门控：写接口要求会话 + Origin + CSRF，且只在 `ADMIN_MODE=manage` 下存在。
+
+### curl 示例
+
+以下 `demo-daily-digest` 为虚构 slug，请替换成管理后台「交付地址」里显示的真实栏目。
+
+```bash
+# 公开 JSON 契约（JSON Schema）
+curl -i http://localhost:6689/api/feeds/demo-daily-digest/v1/schema
+
+# 最近一期正文，同时观察 X-Feed-* 响应头
+curl -i http://localhost:6689/api/feeds/demo-daily-digest/v1/latest
+
+# 三轴状态：内容 / 覆盖 / 更新
+curl -i http://localhost:6689/api/feeds/demo-daily-digest/v1/status
+
+# 最近一期正文（只取响应体）
+curl -s http://localhost:6689/api/feeds/demo-daily-digest/v1/latest | jq .
+
+# 浏览器阅读页与固定期次分享页
+curl -i http://localhost:6689/feeds
+curl -i http://localhost:6689/feeds/demo-daily-digest
+curl -i 'http://localhost:6689/feeds/demo-daily-digest?issue=<issueId>'
+
+# 未启用时的门禁检查（期望 404）
+curl -i http://localhost:6689/api/feeds/demo-daily-digest/v1/latest
+```
+
+启用步骤、管理后台操作和常见问题见[自定义简报工作流](/guide/brief-workflow)。
+
 ## X 名人帖子
 
 开启 `X_POSTS_ENABLED=true` 后，访客可以通过 `/x-posts` 输入用户名或主页链接，也可调用以下只读接口。两种方式都读取 MongoDB 已保存的公开监控账号和帖子。

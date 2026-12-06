@@ -30,6 +30,38 @@ location / {
 
 特别检查 `POST /api/briefs/generate`、两个简报 `DELETE` 路由、`/api/briefs/scheduler/*` 和 `/api/scheduler/*`。数据库与 Redis 在 Compose 网络内仍可访问；不要把不可信容器加入该网络。若确实需要远程数据库访问，应另行配置数据库认证与受限网络，不要直接改成 `0.0.0.0` 发布端口。
 
+## 自定义简报工作流（公开 Feed 与管理接口）
+
+启用工作流（`WORKFLOWS_ENABLED=true` + `ADMIN_MODE=read|manage`）后会新增两组路由，网关要分开处理（示例假设已在 nginx `http` 块定义 `limit_req_zone $binary_remote_addr zone=feeds:10m rate=10r/s;`，按实际流量调整）：
+
+```nginx
+# 公开只读 Feed：无需登录，但建议按 IP 限流，只允许 GET
+location ~ ^/api/feeds/ {
+    limit_except GET { deny all; }
+    limit_req zone=feeds burst=20 nodelay;
+    proxy_pass http://127.0.0.1:6689;
+}
+
+location /feeds/ {
+    proxy_pass http://127.0.0.1:6689;
+}
+
+# 工作流管理接口：与 /api/admin 一样只允许同源 + 内网/VPN
+location /api/admin/workflows/ {
+    allow 127.0.0.1;
+    allow 10.0.0.0/8;
+    deny all;
+    proxy_pass http://127.0.0.1:6689;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+- `/api/feeds/{slug}/v{major}/{schema,latest,status}` 与 `/feeds`、`/feeds/{slug}` **没有内建鉴权**，任何能访问网关的人都能读已公开期次。应用已给全部公开 Feed 响应（含 `204`/`404`/`503`）加 `Cache-Control: no-store`，网关不要再缓存这些路径；如需限流，建议按 IP 配置 QPS（例如 `limit_req_zone`），并在公开面只放行 `GET` / `HEAD`。
+- 不要给公开 Feed 加 Basic Auth 之外的临时鉴权绕行；需要停止公开时使用后台的「撤回期次 / 下架栏目 / 归档栏目」，而不是只在网关上加规则（客户端可能已缓存或直连过）。
+- `/api/admin/workflows/*` 的写接口要求会话 + `Origin` + `X-CSRF-Token`，且 `/api/admin/*` 不下发任何 CORS 头，必须与 `/admin/` 一起同源反代；建议和 `/api/admin/` 使用同一套内网/VPN 限制。
+- `/feeds` 是服务端渲染的 HTML，公开目录只列出 `reader_and_api` 栏目；`api_only` 栏目直接走 `/api/feeds/*`。如果部署了 CDN，请让 CDN 对 `/api/feeds/*` 尊重源站 `no-store`，或直接绕过 CDN。
+
 ## 管理后台入口（仅 manage 模式）
 
 管理后台只支持**同源**访问：浏览器打开 `/admin/`，页面通过 `/api/admin/...` 读写，会话 Cookie 的 `Path` 为 `/api/admin`。网关需要把这两个前缀一起反代到同一个应用实例，并保持浏览器地址不变：
