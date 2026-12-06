@@ -292,7 +292,7 @@ CLI 管理的是自己启动的进程（通过状态目录里的 PID），不会
 
 ## 发布到 npm（维护者）
 
-当前发布目标是 `0.5.0`：仓库 `package.json` 已改为 `0.5.0`，npm 上已发布的最新版本仍是 `0.4.0`。发布新版本前先确认版本号，并合并到 `main`：
+当前已发布 `0.5.0`（自定义简报工作流与发版前修复），Agent Skill 的 `CLI_PIN` 已同步到 `0.5.0`。发布新版本前先确认版本号，并合并到 `main`：
 
 ```bash
 npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 major
