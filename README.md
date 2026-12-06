@@ -70,15 +70,103 @@ ADMIN_SESSION_SECRET=<生成结果>
 
 ## 自定义简报工作流（0.5.0 新增）
 
-在管理后台用可视化画布编排「取数 → 筛选 → AI 提炼 → 投影」，按栏目自己的计划生成结构化简报，并把结果同时交付为公开阅读页和版本化 JSON API。默认关闭，三个条件缺一不可：`WORKFLOWS_ENABLED=true`、`ADMIN_MODE=read|manage`、可用的 MongoDB。
+把「找热点 → 核验来源 → AI 提炼 → 生成结构化简报」做成一条可在后台编排、按计划自动执行的流水线，并把结果同时交付给人和程序：公开阅读页 `/feeds/{slug}` 与版本化的只读 JSON API。
 
-- **内置模板**：热榜 AI 精选简报（推荐，只需模型 Key）、搜索线索追踪（模型 + 搜索 Key）、官方公告核验追踪（额外需要 `WORKFLOWS_OFFICIAL_SOURCES` 官网白名单）、多源热榜纯数据聚合（零模型消耗、默认 `api_only`）。
-- **画布编辑**：7 类节点（搜索 / 官网原文 / 热榜 / 历史 / 证据筛选 / AI 提炼 / 行投影）拖拽连线，属性面板编辑参数与阅读卡片映射，即时校验、撤销重做、自动排版；拖动布局不污染业务修订号。
-- **发布流程**：保存不可变执行版本 → 试跑（实时或快照回放，私有）→ 选择首期并一键上线（`reader_and_api` 或 `api_only`）→ 按小时 / 天 / 周 / 月排期，由 `workflow-dispatch` 两阶段调度避免重复出刊。
-- **公开交付**：`/feeds` 目录与 `/feeds/{slug}` 阅读页；`GET /api/feeds/{slug}/v{major}/schema|latest|status`，`latest` 命中时返回 `X-Feed-*` 期次头，全部响应带 `Cache-Control: no-store`。公开面只读、无内建鉴权，建议在网关层限流。
-- **运营安全**：栏目日额度（搜索 / 原文 / 模型分项）与单次运行预算双重限制；撤回、下架、归档均可审计，曾公开栏目只能下架 / 归档、不能物理删除，slug 永不复用。
+和固定模板的每日简报、新闻简报不同，工作流是**按栏目自定义**的多源流水线：一个实例可以同时运行多个栏目，每个栏目有自己的取数节点、筛选口径、AI 提示词、输出契约、排期和公开地址；已发布的期次不可变、可撤回，读者看到的始终是当前线上版本生成的内容。默认关闭，三个条件缺一不可：`WORKFLOWS_ENABLED=true`、`ADMIN_MODE=read|manage`、可用的 MongoDB。
 
-最小启用配置与后台操作步骤见[自定义简报工作流指南](./docs/guide/brief-workflow.md)，接口字段见 [API 参考](./docs/reference/api.md#自定义简报-feed-公开只读)。
+<table>
+  <tr>
+    <td width="50%"><img src="docs/public/images/workflows/workflows-list.png" alt="简报工作流列表" /></td>
+    <td width="50%"><img src="docs/public/images/workflows/workflow-canvas.png" alt="工作流画布编排" /></td>
+  </tr>
+  <tr>
+    <td align="center">栏目列表：上线状态、自动排期、最近运行与待处理项</td>
+    <td align="center">画布编排：7 类节点拖拽连线，即时校验与属性面板</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/public/images/workflows/workflow-run.png" alt="运行详情" /></td>
+    <td width="50%"><img src="docs/public/images/workflows/workflow-reader.png" alt="公开阅读页" /></td>
+  </tr>
+  <tr>
+    <td align="center">运行详情：统计窗口、节点漏斗、证据与资源用量</td>
+    <td align="center">公开阅读页：`/feeds/{slug}`，同源也有版本化 JSON API</td>
+  </tr>
+</table>
+
+### 适合这些场景
+
+- **团队晨报 / 选题会**：把多个平台热榜合并去重，由 AI 提炼成可直接引用的中文要点，每天早上自动出刊。
+- **行业雷达 / 线索追踪**：围绕关键词主动搜索，持续沉淀为可订阅的动态列表，适合跟进工具发布、政策变化与竞品动态。
+- **官方发布核验**：只信任已授权的官网域名，核验发布时间与原文链接后再入库，避免只看搜索摘要造成的误传。
+- **数据归档 / 下游消费**：零模型消耗地把多源榜单聚合为固定结构的 JSON，供站点、机器人或 BI 直接消费。
+
+### 内置模板
+
+| 模板 | 适合场景 | 需要的 Key / 配置 |
+| --- | --- | --- |
+| **热榜 AI 精选简报**（推荐） | 站内 60+ 热榜筛选 + AI 提炼，开箱即用 | 模型 Key；无需外部搜索 |
+| **搜索线索追踪** | 用搜索服务主动发现领域动态 | 模型 + 搜索 Key |
+| **官方公告核验追踪** | 搜索后回源已授权官网，核验发布时间与原文链接 | 模型 + 搜索 Key + `WORKFLOWS_OFFICIAL_SOURCES` |
+| **多源热榜纯数据聚合** | 零模型消耗合并指定热榜与历史库，默认只有 API | 无（可选开启阅读页） |
+
+### 工作流长什么样
+
+一条工作流就是一张有向图，编译成不可变执行版本后才会运行：
+
+1. **取数**：7 类节点（网页搜索、官网原文核验、站内热榜、历史热榜快照、证据筛选、AI 提炼、行投影）可任意组合；
+2. **筛选**：证据按链接去重、按时间窗口过滤，并按来源优先级保留；
+3. **提炼**：AI 从证据里按字段抽取（标题、要点、发布时间、原文链接等），保留引用、拒绝无出处内容；
+4. **投影**：排序 / 截断 / 分组后写入固定输出契约（JSON Schema + 阅读卡片映射）；
+5. **交付**：`reader_and_api` 同时开放阅读页与 API，`api_only` 只提供版本化 API。
+
+```mermaid
+flowchart LR
+  A["取数<br/>搜索 / 官网 / 热榜 / 历史"] --> B["证据筛选<br/>去重 · 窗口 · 优先级"]
+  B --> C["AI 提炼<br/>字段抽取 + 引用校验"]
+  C --> D["行投影<br/>排序 · 截断 · 分组"]
+  D --> E["输出契约<br/>JSON Schema + 阅读映射"]
+  E --> F["公开交付<br/>/feeds/{slug} · /api/feeds/*"]
+```
+
+### 三步上线
+
+```bash
+# .env：最小启用配置（管理后台还需要上一节的 4 个 ADMIN_* 变量）
+WORKFLOWS_ENABLED=true
+ADMIN_MODE=manage
+MONGODB_URI=mongodb://127.0.0.1:27017/daily-hot-api
+```
+
+1. 进入后台「简报工作流」→ **新建栏目**：选择模板并填写栏目名、公开 slug 与定位；
+2. 在画布调整节点参数（来源、时间窗口、去重与排序、AI 提示词、阅读卡片映射）→ 校验 → **保存执行版本** → **试跑**确认输出；
+3. **选择首期并上线**（阅读页 + API 或仅 API），再设置按小时 / 天 / 周 / 月的自动排期。之后由系统任务 `workflow-dispatch` 每分钟扫描、到点出刊；两阶段预留与崩溃恢复避免重复出刊，停机超过 24 小时时只补最近一个到期档。
+
+### 公开交付
+
+```text
+GET /feeds                              公开目录（reader_and_api 栏目）
+GET /feeds/{slug}                       阅读页，?issue= 可固定到某一期
+GET /api/feeds/{slug}/v1/schema         公开 JSON Schema
+GET /api/feeds/{slug}/v1/latest         最近一期正文
+GET /api/feeds/{slug}/v1/status         内容 / 覆盖 / 更新三轴状态与窗口信息
+```
+
+`latest` 命中时返回 200，并按可用情况带 `X-Feed-Issue`、`As-Of`、`Release`、`Coverage`、`Observed-Through` 响应头；无期次返回 204，未公开或非法地址返回 404，存储异常返回 503。全部响应带 `Cache-Control: no-store`，`/api/feeds/*` 沿用 `ALLOWED_DOMAIN` CORS 并通过 `Access-Control-Expose-Headers` 暴露上述头。公开面只读、**无内建鉴权**，请在反向代理 / 网关层限流（见[网关说明](./docs/operations/gateway.md)）。
+
+```bash
+curl -i http://127.0.0.1:6689/api/feeds/my-daily-digest/v1/latest
+curl -i http://127.0.0.1:6689/api/feeds/my-daily-digest/v1/status
+```
+
+### 运营与安全
+
+- **成本可控**：栏目日额度（搜索 / 原文 / 模型分项）与单次运行预算双重限制，试跑、正式执行与重试共用同一份账本；额度耗尽时栏目进入「需要处理」，不会静默降级。
+- **来源可信**：官网抓取走 SSRF 客户端 + `WORKFLOWS_OFFICIAL_SOURCES` 白名单，禁止内网 / IP 字面量 / 凭据 / 查询串；AI 输出必须带引用编号，契约校验不通过不会上线。
+- **生命周期**：期次可撤回，栏目可暂停排期、下架或归档；曾公开过的栏目只能下架 / 归档、不能物理删除，slug 永不复用，跨主版本变更通过候选版本由上线向导切换。
+- **默认安全**：工作流未启用时 `/feeds` 与 `/api/feeds/*` 一律 404，不暴露入口；管理接口沿用后台的会话 + Origin + CSRF 鉴权。
+- **可观测**：每次运行记录窗口、节点漏斗、证据、用量与延迟；终态另补写任务中心审计行，可按栏目回看历史期次。
+
+最小启用配置与完整后台操作步骤见[自定义简报工作流指南](./docs/guide/brief-workflow.md)；架构与数据模型见[技术架构](./docs/development/brief-workflow-architecture.md)、[实施与验收](./docs/development/brief-workflow-implementation.md)；接口字段见 [API 参考](./docs/reference/api.md#自定义简报-feed-公开只读)。
 
 ## X 帖子监控（0.3.0 新增，0.4.0 支持删除监控账号）
 
