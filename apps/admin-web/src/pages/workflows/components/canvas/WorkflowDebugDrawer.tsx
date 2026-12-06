@@ -36,6 +36,8 @@ interface WorkflowDebugDrawerProps {
   animateNodeStatuses: boolean;
   previewError: string | null;
   previewActions?: ReactNode;
+  /** 轮询自动重试耗尽后，用同一个 previewId 继续获取结果。 */
+  onRetryPreview?: () => void;
   onLocateIssue: (target: { nodeId?: string; edgeId?: string }) => void;
   onTriggerLivePreview?: () => void;
   onApplyCompiledSuggestion: (spec: WorkflowSpecV1) => void;
@@ -66,6 +68,7 @@ export function WorkflowDebugDrawer({
   animateNodeStatuses,
   previewError,
   previewActions,
+  onRetryPreview,
   onLocateIssue,
   onTriggerLivePreview,
   onApplyCompiledSuggestion,
@@ -123,6 +126,13 @@ export function WorkflowDebugDrawer({
                     showIcon
                     message="试跑请求未成功"
                     description={previewError}
+                    action={
+                      onRetryPreview ? (
+                        <Button size="small" onClick={onRetryPreview}>
+                          重试获取
+                        </Button>
+                      ) : undefined
+                    }
                   />
                 )}
                 {previewActions}

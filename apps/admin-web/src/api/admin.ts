@@ -186,6 +186,53 @@ interface RequestOptions {
   signal?: AbortSignal;
   /** 登录接口的 401 表示凭据错误，不能触发全局「回登录页」通知。 */
   redirectOnUnauthorized?: boolean;
+  /**
+   * 单次请求超时（毫秒）。默认 15s，避免网络挂死时 spinner 永转；
+   * 需要模型生成或外部连接测试的长耗时接口会显式放宽。
+   */
+  timeoutMs?: number;
+}
+
+/** 普通请求的默认超时。 */
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+/** 自然语言编译会调用模型（服务端 deadline 60s），前端留出余量。 */
+const AI_COMPILE_TIMEOUT_MS = 90_000;
+/** 部署配置试连同时探测 MongoDB / Redis，单目标超时 5s。 */
+const CONNECTION_TEST_TIMEOUT_MS = 30_000;
+
+/** `AbortSignal.timeout` 在目标浏览器/运行时缺失时的降级实现。 */
+function createTimeoutSignal(timeoutMs: number): AbortSignal {
+  if (typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(timeoutMs);
+  }
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), timeoutMs);
+  return controller.signal;
+}
+
+/** 合并调用方中断 signal 与超时 signal；`AbortSignal.any` 缺失时手动转发。 */
+function mergeAbortSignals(signals: AbortSignal[]): AbortSignal {
+  if (signals.length === 1) return signals[0];
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any(signals);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  for (const signal of signals) {
+    if (signal.aborted) {
+      controller.abort();
+      break;
+    }
+    signal.addEventListener('abort', abort, { once: true });
+  }
+  return controller.signal;
+}
+
+/** 是否是本次请求超时（而不是调用方主动取消）。 */
+function isTimeoutAbort(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'TimeoutError'
+  );
 }
 
 async function request<T>(
@@ -193,6 +240,8 @@ async function request<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const method = options.method ?? 'GET';
+  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const timeoutSignal = createTimeoutSignal(timeoutMs);
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
@@ -200,7 +249,9 @@ async function request<T>(
     method,
     headers,
     credentials: 'same-origin',
-    signal: options.signal,
+    signal: options.signal
+      ? mergeAbortSignals([options.signal, timeoutSignal])
+      : timeoutSignal,
   };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -217,8 +268,17 @@ async function request<T>(
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, init);
-  } catch {
-    // fetch 只在网络层失败时抛错；HTTP 错误码统一走下面的错误体解析。
+  } catch (error) {
+    // fetch 只在网络层失败/中断时抛错；HTTP 错误码统一走下面的错误体解析。
+    if (options.signal?.aborted) {
+      throw new AdminApiError(0, '请求已取消');
+    }
+    if (isTimeoutAbort(error)) {
+      throw new AdminApiError(
+        0,
+        `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请检查网络或服务状态`,
+      );
+    }
     throw new AdminApiError(0, '无法连接服务器，请检查网络或服务状态');
   }
 
@@ -291,6 +351,15 @@ export function fieldErrorsToRecord(
   const record: Record<string, string> = {};
   for (const item of fieldErrors ?? []) record[item.field] = item.message;
   return record;
+}
+
+/**
+ * 是否属于可安全重试的瞬时错误：网络层失败（status 0，含超时）或服务端 5xx。
+ * 401/403/404/409/422 等明确业务错误不重试；轮询据此做有限退避。
+ */
+export function isRetryableAdminError(error: unknown): boolean {
+  if (!(error instanceof AdminApiError)) return false;
+  return error.status === 0 || error.status >= 500;
 }
 
 function rememberSession(info: AdminSessionInfo): AdminSessionInfo {
@@ -374,6 +443,7 @@ export function testDeploymentSettings(
   return request<AdminDeploymentTestResponse>('/deployment-settings/test', {
     method: 'POST',
     body: payload,
+    timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
   });
 }
 
@@ -564,13 +634,17 @@ export function getWorkflowDetail(id: string): Promise<AdminWorkflowDetail> {
   return request<AdminWorkflowDetail>(workflowPath(id));
 }
 
+/**
+ * 删除从未公开的私有草稿。
+ *
+ * 服务端已移除 `force` 参数：只允许删除 `everPublished=false && visible=false`
+ * 的草稿，曾公开或在线栏目会返回 409，需要改用下线 / 归档。
+ */
 export function deleteWorkflowDraft(
   id: string,
   baseRevision: number,
-  force = false,
 ): Promise<void> {
-  const qs = `baseRevision=${baseRevision}${force ? '&force=true' : ''}`;
-  return request<void>(`${workflowPath(id)}?${qs}`, {
+  return request<void>(`${workflowPath(id)}?baseRevision=${baseRevision}`, {
     method: 'DELETE',
   });
 }
@@ -682,7 +756,11 @@ export function compileWorkflowDraft(
   } | null;
   issues: Array<{ path: string; code: string; message: string }>;
 }> {
-  return request(`${workflowPath(id)}/compile`, { method: 'POST', body });
+  return request(`${workflowPath(id)}/compile`, {
+    method: 'POST',
+    body,
+    timeoutMs: AI_COMPILE_TIMEOUT_MS,
+  });
 }
 
 export function triggerWorkflowPreview(

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   App as AntdApp,
@@ -131,9 +131,14 @@ export function PublishChannelModal({
   const [publishedSuccess, setPublishedSuccess] =
     useState<AdminWorkflowDetail | null>(null);
 
-  // 打开弹窗时重置向导状态
+  // 仅在弹窗「由关到开」时重置向导状态。
+  // 不能依赖 workflow：上线成功后父组件会用最新 detail 同步 props，
+  // 若这里跟着重置 publishedSuccess，成功页（含交付地址复制）会立刻闪退。
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open || wasOpen) return;
     setPublishedSuccess(null);
     setStepError(null);
     setMajorUpgradeHint(null);
@@ -154,6 +159,7 @@ export function PublishChannelModal({
     } else {
       setSchedulePlan({ frequency: 'daily', time: '09:00' });
     }
+    // workflow 只用于打开瞬间的初始值；打开期间 props 更新不应重置向导。
   }, [open, workflow]);
 
   // 查找已锁定当前草稿摘要的最新不可变版本
@@ -941,8 +947,6 @@ export function DeleteDraftModal({
   open,
   slug,
   name,
-  everPublished = false,
-  visible = false,
   submitting,
   onCancel,
   onConfirm,
@@ -950,56 +954,35 @@ export function DeleteDraftModal({
   open: boolean;
   slug: string;
   name?: string;
-  everPublished?: boolean;
-  visible?: boolean;
   submitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const [ackPublished, setAckPublished] = useState(false);
-  const requiresForceAck = everPublished || visible;
-
-  useEffect(() => {
-    if (!open) setAckPublished(false);
-  }, [open]);
-
   return (
     <Modal
       open={open}
-      title={requiresForceAck ? '彻底删除简报栏目（永久清理）' : '删除简报草稿'}
-      okText="确认彻底删除"
+      title="删除未上线简报草稿"
+      okText="确认删除草稿"
       cancelText="取消"
-      okButtonProps={{
-        danger: true,
-        disabled: requiresForceAck && !ackPublished,
-      }}
+      okButtonProps={{ danger: true }}
       confirmLoading={submitting}
       onCancel={onCancel}
       onOk={onConfirm}
     >
-      {requiresForceAck ? (
-        <Flex vertical gap={12}>
-          <Alert
-            type="error"
-            showIcon
-            message={`即将永久删除栏目「${name ?? slug}」（${slug}）`}
-            description={`该栏目${visible ? '当前正在公开上线运行中' : '曾对外公开发布过'}。彻底删除将立即关闭 /feeds/${slug} 与 /api/feeds/${slug}/* 接口，永久清空全部历史期次、版本快照与试跑数据，并释放标识 ${slug}。若只需暂停对外展示但保留历史记录，建议改用「下线栏目」或「归档」。`}
-          />
-          <Checkbox
-            checked={ackPublished}
-            onChange={(e) => setAckPublished(e.target.checked)}
-          >
-            我确认无需保留该栏目的公开链接与历史期次，执行永久删除
-          </Checkbox>
-        </Flex>
-      ) : (
+      <Flex vertical gap={12}>
         <Typography.Paragraph style={{ margin: 0 }}>
-          确认删除简报草稿{' '}
+          确认删除从未对外公开的简报草稿{' '}
           <Typography.Text strong>{name ?? slug}</Typography.Text>（
           <Typography.Text code>{slug}</Typography.Text>
-          ）？删除后将一并清理试跑记录并释放该英文标识供新栏目使用，此操作不可恢复。
+          ）？
         </Typography.Paragraph>
-      )}
+        <Alert
+          type="warning"
+          showIcon
+          message="删除后不可恢复，并释放该英文标识"
+          description="草稿内容与试跑记录会一并清理，该英文标识（slug）随即释放。曾公开或正在上线的栏目不能永久删除，不会进入本弹窗；请改用「下线栏目」或「归档」以保留公开链接与历史期次。"
+        />
+      </Flex>
     </Modal>
   );
 }

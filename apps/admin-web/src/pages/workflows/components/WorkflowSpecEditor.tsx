@@ -37,6 +37,7 @@ import {
   formatNodeKind,
   WORKFLOW_UI_HARD_LIMITS,
 } from '../utils/workflowLabels';
+import { validateRawWorkflowSpec } from '../utils/workflowSpecValidation';
 
 const FIELD_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_-]{0,47}$/;
 
@@ -622,18 +623,15 @@ export function WorkflowSpecEditor({
 
   const applyRawJson = () => {
     if (rawJsonText === null) return;
-    try {
-      const parsed = JSON.parse(rawJsonText) as WorkflowSpecV1;
-      onChange(parsed);
-      setRawJsonError(null);
-      setRawJsonText(null);
-    } catch (error) {
-      setRawJsonError(
-        error instanceof Error
-          ? `JSON 解析失败：${error.message}`
-          : 'JSON 无效',
-      );
+    // 先做结构校验，非法定义绝不进入 onChange(parsed)，否则渲染期会直接白屏。
+    const result = validateRawWorkflowSpec(rawJsonText);
+    if (!result.ok) {
+      setRawJsonError(`无法应用该定义：${result.message}`);
+      return;
     }
+    onChange(result.spec);
+    setRawJsonError(null);
+    setRawJsonText(null);
   };
 
   const windowMode =

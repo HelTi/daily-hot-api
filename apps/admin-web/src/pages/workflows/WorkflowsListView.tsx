@@ -29,6 +29,7 @@ import {
 import { navigate } from '../../router';
 import { DeleteDraftModal } from './components/WorkflowActionModals';
 import { workflowDetailPath, WORKFLOWS_NEW_PATH } from './navigation';
+import { isDeletableDraft } from './utils/workflowLifecycle';
 import {
   describeSchedulePlan,
   formatInTimezone,
@@ -69,15 +70,16 @@ export function WorkflowsListView() {
 
   const handleConfirmDelete = async () => {
     if (!deletingTarget) return;
+    // 服务端只允许删除从未公开的私有草稿；曾公开 / 在线栏目应走下线或归档。
+    if (!isDeletableDraft(deletingTarget)) {
+      message.warning('该栏目曾公开或正在上线，只能下线或归档，不能删除');
+      setDeletingTarget(null);
+      return;
+    }
     setDeleteSubmitting(true);
     try {
-      const needForce = deletingTarget.everPublished || deletingTarget.visible;
-      await deleteWorkflowDraft(
-        deletingTarget.id,
-        deletingTarget.editRevision,
-        needForce,
-      );
-      message.success(`已删除简报栏目「${deletingTarget.name}」`);
+      await deleteWorkflowDraft(deletingTarget.id, deletingTarget.editRevision);
+      message.success(`已删除未上线草稿「${deletingTarget.name}」`);
       setDeletingTarget(null);
       await load();
     } catch (err) {
@@ -387,15 +389,17 @@ export function WorkflowsListView() {
                         阅读页
                       </Button>
                     )}
-                    <Button
-                      type="link"
-                      size="small"
-                      danger
-                      icon={<DeleteOutlined />}
-                      onClick={() => setDeletingTarget(wf)}
-                    >
-                      删除
-                    </Button>
+                    {isDeletableDraft(wf) && (
+                      <Button
+                        type="link"
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined />}
+                        onClick={() => setDeletingTarget(wf)}
+                      >
+                        删除草稿
+                      </Button>
+                    )}
                   </Space>
                 ),
               },
@@ -408,8 +412,6 @@ export function WorkflowsListView() {
         open={Boolean(deletingTarget)}
         slug={deletingTarget?.slug ?? ''}
         name={deletingTarget?.name}
-        everPublished={deletingTarget?.everPublished}
-        visible={deletingTarget?.visible}
         submitting={deleteSubmitting}
         onCancel={() => setDeletingTarget(null)}
         onConfirm={() => void handleConfirmDelete()}

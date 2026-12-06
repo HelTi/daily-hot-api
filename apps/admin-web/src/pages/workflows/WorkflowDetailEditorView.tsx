@@ -90,6 +90,12 @@ import {
 } from './utils/workflowGraphAdapter';
 import { deleteNodeFromDraft } from './utils/workflowGraphOperations';
 import {
+  draftDeleteBlockedHint,
+  isDeletableDraft,
+} from './utils/workflowLifecycle';
+import { buildWorkflowScheduleUpdate } from './utils/workflowSchedule';
+import { validateWorkflowSpecShape } from './utils/workflowSpecValidation';
+import {
   COMMON_TIMEZONE_OPTIONS,
   describeSchedulePlan,
   formatCoverage,
@@ -581,13 +587,7 @@ export function WorkflowDetailEditorView({
     }
   };
 
-  const handleRollback = async (targetReleaseId: string) => {
-    if (hasPendingEditorDraft || editor.isDraftDirty) {
-      message.warning(
-        '存在未保存或待修复的画布草稿，请先修复保存或放弃后再回滚',
-      );
-      return;
-    }
+  const performRollback = async (targetReleaseId: string) => {
     setActionBusy(true);
     try {
       const res = await rollbackWorkflowVersion(workflowId, {
@@ -601,6 +601,38 @@ export function WorkflowDetailEditorView({
     } finally {
       setActionBusy(false);
     }
+  };
+
+  /** 回滚会立即影响对外内容，执行前必须二次确认。 */
+  const handleRollback = (targetReleaseId: string) => {
+    if (hasPendingEditorDraft || editor.isDraftDirty) {
+      message.warning(
+        '存在未保存或待修复的画布草稿，请先修复保存或放弃后再回滚',
+      );
+      return;
+    }
+    const target = server.versions.find((v) => v.releaseId === targetReleaseId);
+    const targetLabel = target
+      ? `版本 #${target.releaseNo}（契约 v${target.contractMajor}）`
+      : '所选历史版本';
+    modal.confirm({
+      title: '确认回滚到该历史版本？',
+      content: (
+        <Flex vertical gap={8}>
+          <span>
+            {`将基于${targetLabel}生成新的版本快照并切换为当前生效版本；如需撤销，只能再回滚到其它版本。`}
+          </span>
+          <span>
+            若栏目正在公开上线，公开阅读页与 JSON API
+            会立即改为该版本内容；自动更新排期保持不变，下一次出刊将使用回滚后的定义。
+          </span>
+        </Flex>
+      ),
+      okText: '确认回滚',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: () => performRollback(targetReleaseId),
+    });
   };
 
   const handleUnpublish = async () => {
@@ -623,12 +655,14 @@ export function WorkflowDetailEditorView({
   const handleSaveSchedule = async (enabled: boolean) => {
     setActionBusy(true);
     try {
-      const updated = await updateWorkflowSchedule(workflowId, {
-        baseRevision: server.scheduleRevision,
-        enabled,
-        plan: schedPlan,
-        timezone: schedTimezone,
-      });
+      const updated = await updateWorkflowSchedule(
+        workflowId,
+        buildWorkflowScheduleUpdate(server, {
+          enabled,
+          plan: schedPlan,
+          timezone: schedTimezone,
+        }),
+      );
       editor.syncServerDetail(updated, editor.isDirty);
       setPauseOpen(false);
       message.success(enabled ? '自动更新排期已启用' : '自动更新排期已暂停');
@@ -679,7 +713,7 @@ export function WorkflowDetailEditorView({
     }
   };
 
-  const handleLifecycle = async (action: 'archive' | 'restore') => {
+  const performLifecycle = async (action: 'archive' | 'restore') => {
     setActionBusy(true);
     try {
       const updated = await updateWorkflowLifecycle(workflowId, {
@@ -695,12 +729,48 @@ export function WorkflowDetailEditorView({
     }
   };
 
+  /** 归档会停止排期并下线对外访问，执行前二次确认；恢复不改变对外状态，直接执行。 */
+  const handleLifecycle = (action: 'archive' | 'restore') => {
+    if (action === 'restore') {
+      void performLifecycle(action);
+      return;
+    }
+    modal.confirm({
+      title: '确认归档该栏目？',
+      content: (
+        <Flex vertical gap={8}>
+          <span>
+            归档会立即停止自动更新排期，并确保栏目不再对外公开（公开阅读页与
+            JSON API 停止访问）。
+          </span>
+          <span>
+            历史期次、版本快照与运行记录都会保留，之后可随时在「已归档」中恢复。
+          </span>
+        </Flex>
+      ),
+      okText: '确认归档',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: () => performLifecycle('archive'),
+    });
+  };
+
+  const deletableDraft = isDeletableDraft(server);
+
   const handleDeleteDraft = async () => {
+    // 双保险：按钮已按同一判断隐藏，服务端也会对曾公开栏目返回 409。
+    if (!isDeletableDraft(server)) {
+      message.warning(
+        draftDeleteBlockedHint(server) ??
+          '该栏目曾公开或正在上线，只能下线或归档，不能删除',
+      );
+      setDeleteDraftOpen(false);
+      return;
+    }
     setActionBusy(true);
     try {
-      const needForce = server.everPublished || server.visible;
-      await deleteWorkflowDraft(workflowId, server.editRevision, needForce);
-      message.success('简报栏目已彻底删除，标识名已释放');
+      await deleteWorkflowDraft(workflowId, server.editRevision);
+      message.success('未上线草稿已删除，英文标识已释放');
       navigate(WORKFLOWS_PATH);
     } catch (err) {
       message.error(describeAdminError(err));
@@ -828,9 +898,11 @@ export function WorkflowDetailEditorView({
               恢复栏目
             </Button>
           )}
-          <Button danger onClick={() => setDeleteDraftOpen(true)}>
-            删除栏目
-          </Button>
+          {deletableDraft && (
+            <Button danger onClick={() => setDeleteDraftOpen(true)}>
+              删除草稿
+            </Button>
+          )}
         </Space>
       </Flex>
 
@@ -865,6 +937,17 @@ export function WorkflowDetailEditorView({
           showIcon
           message="试跑请求未成功"
           description={previewPoll.error}
+          action={
+            previewPoll.canRetry ? (
+              <Button
+                size="small"
+                onClick={() => previewPoll.retry()}
+                loading={previewPoll.polling}
+              >
+                重试获取
+              </Button>
+            ) : undefined
+          }
         />
       )}
 
@@ -993,11 +1076,20 @@ export function WorkflowDetailEditorView({
                         spec={currentDraft as WorkflowSpecV1}
                         capabilities={capabilities}
                         disabled={archived}
-                        onChange={(nextSpec) =>
+                        onChange={(nextSpec) => {
+                          // 草稿入口兜底：非法结构直接拒绝，避免渲染期解引用崩溃白屏。
+                          const validation =
+                            validateWorkflowSpecShape(nextSpec);
+                          if (!validation.ok) {
+                            message.error(
+                              `无法应用该定义：${validation.message}`,
+                            );
+                            return;
+                          }
                           editor.applyDraftChange(
-                            toWorkflowEditorDraft(nextSpec),
-                          )
-                        }
+                            toWorkflowEditorDraft(validation.spec),
+                          );
+                        }}
                         onApplyScheduleSuggestion={
                           handleApplyScheduleSuggestion
                         }
@@ -1038,7 +1130,22 @@ export function WorkflowDetailEditorView({
             children: (
               <Flex vertical gap={12}>
                 {runPoll.error && (
-                  <Alert type="error" showIcon message={runPoll.error} />
+                  <Alert
+                    type="error"
+                    showIcon
+                    message={runPoll.error}
+                    action={
+                      runPoll.canRetry ? (
+                        <Button
+                          size="small"
+                          onClick={() => runPoll.retry()}
+                          loading={runPoll.polling}
+                        >
+                          重试获取
+                        </Button>
+                      ) : undefined
+                    }
+                  />
                 )}
                 {runPoll.polling && (
                   <Alert
@@ -1687,6 +1794,9 @@ export function WorkflowDetailEditorView({
         previewRunning={isSavingAny || previewPoll.polling}
         animateNodeStatuses={isTrackedPreview}
         previewError={previewPoll.error}
+        onRetryPreview={
+          previewPoll.canRetry ? () => previewPoll.retry() : undefined
+        }
         onLocateIssue={handleLocateIssue}
         onTriggerLivePreview={
           archived ? undefined : () => void handleSaveAndPreview('live')
@@ -1772,8 +1882,6 @@ export function WorkflowDetailEditorView({
         open={deleteDraftOpen}
         slug={server.slug}
         name={server.name}
-        everPublished={server.everPublished}
-        visible={server.visible}
         submitting={actionBusy}
         onCancel={() => setDeleteDraftOpen(false)}
         onConfirm={() => void handleDeleteDraft()}

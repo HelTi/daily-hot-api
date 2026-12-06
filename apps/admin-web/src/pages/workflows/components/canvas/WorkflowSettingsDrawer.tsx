@@ -40,6 +40,7 @@ import {
   type ScheduleFrequency,
 } from '../../../tasks/TaskSchedulePicker';
 import { cloneJsonValue } from '../../utils/workflowGraphAdapter';
+import { buildWorkflowScheduleUpdate } from '../../utils/workflowSchedule';
 import {
   COMMON_TIMEZONE_OPTIONS,
   WORKFLOW_UI_HARD_LIMITS,
@@ -168,12 +169,14 @@ export function WorkflowSettingsDrawer({
     if (!server) return;
     setSavingSchedule(true);
     try {
-      const updated = await updateWorkflowSchedule(workflowId, {
-        baseRevision: server.scheduleRevision,
-        enabled: scheduleEnabled,
-        plan: schedulePlan,
-        timezone: timezone.trim() || 'Asia/Shanghai',
-      });
+      const updated = await updateWorkflowSchedule(
+        workflowId,
+        buildWorkflowScheduleUpdate(server, {
+          enabled: scheduleEnabled,
+          plan: schedulePlan,
+          timezone: timezone.trim() || 'Asia/Shanghai',
+        }),
+      );
       onSyncServerDetail?.(updated, true);
       message.success('执行计划已保存');
     } catch (error) {
