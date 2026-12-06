@@ -6,7 +6,7 @@
 
 管理后台允许管理员在浏览器里修改一小部分运行时配置。配置不直接改 `.env`，也不改业务代码：后台把「覆盖项」写进 MongoDB，每个实例维护一份**只读快照**，业务请求从快照取值。实例重启后覆盖仍然生效。
 
-登录后侧栏提供运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口在模块启用后出现。
+登录后侧栏提供运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口在模块启用后出现，简报工作流入口在工作流可用（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`）时出现。
 
 ## 1. 功能与用户可见行为
 
@@ -72,7 +72,17 @@
 
 左侧菜单「定时任务」（`/admin/#/tasks`）展示任务的实时状态和最近一次执行。可从任务行的齿轮按钮设置执行频率、日期、时间和自动执行开关，也可查看执行记录和手动触发。细节见[定时任务中心](#_7-定时任务中心)。
 
-### 1.8 X 名人帖子
+### 1.8 自定义简报工作流
+
+仅在 `WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage` 时可用。会话返回 `workflowsEnabled` 后前端才注入左侧「简报工作流」菜单与 `#/workflows*` 路由；任务中心同时出现第五个系统任务「自定义简报调度」（`workflow-dispatch`）。`WORKFLOWS_ENABLED=true` 但 `ADMIN_MODE=off` 时整个模块跳过（启动日志告警），公开入口与后台入口都不存在。
+
+- **栏目列表**（`/admin/#/workflows`）：按「需要处理 / 一般提醒」分级展示；支持显示已归档栏目、按来源依赖反查引用某来源的栏目；每行展示对外期次、最近运行与下次计划时间。
+- **画布工作台**（`/admin/#/workflows/:id`）：节点库、连线、属性面板、校验面板与读者预览；支持保存草稿（自动保存待修复草稿）、实时试跑 / 快照回放、保存执行版本、一键上线（首期 + 交付方式 + 排期）、调度配置、撤回期次、下架与归档。拖动布局只更新 `layoutRevision`，不递增业务 `editRevision`。
+- **运行详情**（`/admin/#/workflows/:id/runs/:runId`）：展示窗口、节点步骤、证据、用量与耗时，提供重试原期、撤回单期与更正确认。
+- **鉴权**：只读接口要求 `AdminModeGuard + AdminSessionGuard`；所有写接口在此基础上再要求 `AdminOriginGuard + AdminCsrfGuard`。排期保存的 `baseRevision` 必须是 `editRevision`（0.5.0 修复了误用 `scheduleRevision`）。曾公开栏目只能下架/归档，不能物理删除，slug 永不复用。
+- 面向使用者的流程与常见问题见[自定义简报工作流](/guide/brief-workflow)；接口与数据模型见[技术架构](/development/brief-workflow-architecture)与[实施与验收](/development/brief-workflow-implementation)。
+
+### 1.9 X 名人帖子
 
 后台侧栏提供「X 帖子」入口。设置 `X_POSTS_ENABLED=true` 并重启后即可使用，模块关闭时页面显示启用说明。界面截图与用户操作见[管理后台使用指南](/guide/admin-console#x-帖子)。
 
@@ -84,7 +94,7 @@
 
 在监控账号行的「更多操作」菜单中选择「删除监控账号」并确认，即可停止同步并从监控名单和访客页移除该账号。已保存的帖子可在「帖子浏览 → 账号存档」中查看，同一账号也可重新添加。
 
-### 1.9 部署配置（重启生效）
+### 1.10 部署配置（重启生效）
 
 连接级参数（`MONGODB_URI`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`）**不能**放进 MongoDB 运行时配置：运行时配置存在 MongoDB 里，改 Mongo 连接串会出现「读配置要先连库、连库要先读配置」的自举问题；已经建立的连接也不会因为快照变化自动切换。因此它们单独放在启动层文件，管理后台只负责编辑：
 
@@ -163,6 +173,7 @@
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` 集合：唯一 running 部分索引、TTL 30 天、分页与过滤 |
 | `src/task-schedules/`、`src/database/repositories/task-schedule.repository.ts` | 调度计划：结构化计划编译/校验、`task_schedules` 按版本读写、统一注册 CronJob，`read`/`manage` 实例 15 秒轮询同步 |
 | `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、调度配置、执行记录分页、手动触发与异步执行 |
+| `src/admin/workflows/`（`admin-workflows.controller.ts` / `admin-workflows.service.ts`） | 自定义简报工作流管理 API：栏目草稿、编辑草稿/布局、校验、编译、试跑、版本、上线、排期、运行、重试、撤回与伸缩；只在 `WORKFLOWS_ENABLED && ADMIN_MODE === 'manage'` 时可达 |
 | `src/deployment-settings/` | 启动层部署配置：注册表/校验/脱敏、`deployment-settings.json` 原子读写（0600、`.bak` 备份）、`bootstrap()` 加载 |
 | `src/admin/deployment-settings/` | `GET/PATCH /api/admin/deployment-settings`、`POST .../test`；连接测试在 `deployment-connection.tester.ts` |
 | `apps/admin-web/` | 私有 React + Vite 工作区，构建产物复制到 `dist/admin-web/` |
@@ -211,7 +222,7 @@ AdminModeGuard（非 manage 直接 404）
 
 ## 4. 数据模型、索引与版本语义
 
-管理后台自身的三个集合都在 `DatabaseModule` 注册（任务执行记录集合 `task_runs` 与调度计划集合 `task_schedules` 见[第 7.6 节](#_7-6-集合与索引)）。Mongoose 默认 `autoIndex`，首次连接时会创建索引；如果生产库账号没有建索引权限，需要手工核对（见第 9 节）。
+管理后台自身的三个集合都在 `DatabaseModule` 注册（任务执行记录集合 `task_runs` 与调度计划集合 `task_schedules` 见[第 7.6 节](#_7-6-集合与索引)）。Mongoose 默认 `autoIndex`，首次连接时会创建索引；如果生产库账号没有建索引权限，需要手工核对（见第 9 节）。**例外是自定义简报工作流的 6 个集合**：它们全部 `autoCreate: false` / `autoIndex: false`，只有 `WORKFLOWS_ENABLED=true && ADMIN_MODE !== 'off'` 时由 `WorkflowPersistenceService.ensureAllIndexes()` 按需创建（同时在 `hotitems` 上按需建 `workflow_source_createdAt_desc`），所以工作流关闭时后台不会触发这些集合的隐式建集合/建索引；详见[自定义简报工作流](/guide/brief-workflow)。
 
 | 集合 | 文档结构 | 索引 |
 | --- | --- | --- |
@@ -364,6 +375,9 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `daily-brief` | 每日简报 | 抓取配置的来源并调用 AI 生成当日简报；当天已有 `success` 时直接复用 | 30（与 `BRIEF_GENERATING_TIMEOUT_MINUTES` 默认值一致） |
 | `news-brief` | 新闻简报 | 按启用的新闻板块逐板块生成；每个板块已有 `success` 时跳过 | 30（与 `NEWS_BRIEF_GENERATING_TIMEOUT_MINUTES` 默认值一致） |
 | `x-posts-sync` | X 帖子同步 | 启用 X 模块且配置 SocialData 后，按 Cron 扫描到期账号，有账号到期时记录批次 | 5 |
+| `workflow-dispatch` | 自定义简报调度 | 仅工作流启用（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE` 为 `read` / `manage`）时注册；默认每分钟扫描到期栏目，两阶段预留并投递执行 | 5 |
+
+**工作流审计行**：除上面的批次记录外，每个正式运行终态还会幂等补写一条 `taskKey = workflow/<栏目 ID>`、`_id = runId` 的审计记录，展示名优先取 `summary.workflowName`（栏目名）。审计行**只写终态**（`success` / `failed`，严禁 `running`），`summary` 含 `workflowId / workflowName / releaseId / contractMajor / runKind / outcome / asOf / validItemCount / coverage`，`attemptSeq` 记在记录上用于防止旧尝试覆盖新尝试；超过 30 天保留期的记录不再回填。这些行会出现在执行记录列表里，但列表的 `taskKey` 过滤只接受注册表中登记的任务键，不能按 `workflow/<id>` 过滤；要追溯单个栏目需打开记录详情或按时间范围查看。
 
 Cron 在调度入口写入 `trigger: "cron"` 和 `actor: "scheduler"`。后台手动触发写入 `trigger: "manual"` 和 `actor: "admin"`。两者共用执行记录与并发锁。
 
@@ -376,7 +390,7 @@ Cron 在调度入口写入 `trigger: "cron"` 和 `actor: "scheduler"`。后台�
 - Cron 抢不到锁：记一条 warn 后跳过本轮，不排队；
 - 手动触发抢不到锁：返回 `409`（`code: "task_running"`）。
 
-进程崩溃或容器被 kill 会留下卡在 `running` 的记录。打开任务页或下一次触发前，`TaskRunsService` 会把超过 `staleAfterMinutes` 的记录标为 `failed`，开始一次新运行时再抢占执行权。热榜阈值为 15 分钟，两类简报各为 30 分钟，X 帖子为 5 分钟。
+进程崩溃或容器被 kill 会留下卡在 `running` 的记录。打开任务页或下一次触发前，`TaskRunsService` 会把超过 `staleAfterMinutes` 的记录标为 `failed`，开始一次新运行时再抢占执行权。热榜阈值为 15 分钟，两类简报各为 30 分钟，X 帖子与 `workflow-dispatch` 为 5 分钟。
 
 - 回收只在该任务被触发时发生，所以回收前的手动触发仍返回 `409`、Cron 继续跳过；
 - 回收不补 `durationMs`，记录只有开始时间和回收时间；
@@ -392,7 +406,9 @@ Cron 在调度入口写入 `trigger: "cron"` 和 `actor: "scheduler"`。后台�
   - `hot-data-fetch`：`{ sourceCount, succeeded, failed, failedSources: [{ source, error }] }`，失败来源最多列 10 个；
   - `daily-brief`：`{ briefDate, period, status, model }`，只写有值的字段；
   - `news-brief`：`{ briefDate, period, succeeded, failed, categories: [{ category, status, error? }] }`；
-  - `x-posts-sync`：`{ accounts, success, continued, failed, deferred, skipped, received, inserted, stopReason? }`。
+  - `x-posts-sync`：`{ accounts, success, continued, failed, deferred, skipped, received, inserted, stopReason? }`；
+  - `workflow-dispatch`：`{ recoveredPending, reserved, enqueued, skippedDowntimeSlots, errors }`（一次扫描的批次摘要；`enqueued + recoveredPending = 0` 且 `errors > 0` 时整批记 `failed`）；
+  - `workflow/<id>`（审计行）：`{ workflowId, workflowName, releaseId, contractMajor, runKind, outcome, asOf, validItemCount, coverage }`，失败时另有 `error`；`taskLabel` 取 `workflowName`。
 - 记录只保留 30 天：`{ startedAt: 1 }` 上的 TTL 索引在开始 30 天后删除文档，后台看不到更早的历史。
 
 ### 7.5 手动触发语义
@@ -460,7 +476,7 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexe
 | `src/task-runs/task-runs.service.ts` | 执行记录读写：抢占（先回收 stale 再写 running）、收尾、分页列表、最近记录 |
 | `src/task-runs/task-runs.module.ts` | 只依赖 `DatabaseModule`，由调度器与 `AdminModule` 导入 |
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` Schema、索引与查询（`insertRunning` / `finish` / `list` / `reclaimStale`） |
-| `src/task-schedules/`、`src/database/repositories/task-schedule.repository.ts` | 校验和加载调度计划，按版本保存到 `task_schedules`，统一管理四个 CronJob |
+| `src/task-schedules/`、`src/database/repositories/task-schedule.repository.ts` | 校验和加载调度计划，按版本保存到 `task_schedules`，统一管理各任务 CronJob（默认四个 + 工作流启用后的 `workflow-dispatch`） |
 | `src/admin/tasks/admin-tasks.controller.ts`、`admin-tasks.service.ts`、`src/admin/dto/task.dto.ts` | 任务中心 API，包含概览、调度配置、分页记录和手动触发 |
 | `src/scheduler/scheduler.service.ts`、`src/daily-brief/daily-brief.scheduler.ts`、`src/news-brief/news-brief.scheduler.ts` | Cron 入口用 `TaskRunsService` 记录执行；抢不到锁就跳过本轮 |
 | `apps/admin-web` 的定时任务页面 | 任务概览与执行记录标签页、服务端分页表格、手动触发与轮询 |
@@ -583,10 +599,10 @@ pnpm run dev:admin
 前端是 React 19 + **Ant Design 6** 的单页应用，运行依赖只有 `react`、`react-dom`、`antd`、`@ant-design/icons`。整体是正式后台形态：左侧固定 Sider 菜单（运行时配置 / 变更记录 / 定时任务）+ 右侧 Header/Content。
 
 - **布局与组件**：`src/routes.tsx` 用 antd `Layout`（Sider 宽 220、可折叠、窄屏自动收起；底部只有 GitHub 仓库入口（登录用户与退出在 Header 右上角的下拉菜单里））+ Header（折叠按钮、面包屑、用户下拉退出）+ Content（最大宽度 1200 居中）；页面使用 `Card` / `Table` / `Form` / `InputNumber` / `Switch` / `Select` / `Radio` / `Tag` / `Popconfirm` / `Alert` / `Skeleton` / `Result`。`src/main.tsx` 全局包 `ConfigProvider`（`zh_CN` 语言包 + 主题 token）与 antd `App`，站内反馈统一用 `App.useApp()` 的 `message` / `modal`（不使用静态方法）。
-- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/deployment`、`/admin/#/history`、`/admin/#/tasks`。
+- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/deployment`、`/admin/#/history`、`/admin/#/tasks`、`/admin/#/x-posts*`；工作流启用后另有 `/admin/#/workflows`、`/admin/#/workflows/new`、`/admin/#/workflows/:id`、`/admin/#/workflows/:id/runs/:runId`。
 - **交互**：设置页按模块分标签页、每页独立保存（只提交本页字段，切换标签页保留其他页草稿，标签页徽标与页面顶部展示未保存数量，当前标签页写入 `?tab=` 查询串）、每页可单独「放弃本页修改」、页面级「重新加载」二次确认后丢弃全部草稿；「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、密钥字段用密码输入框且只展示「已配置 / 未配置」、`409` 时自动刷新并保留草稿、行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承；部署配置页展示当前进程连接值、启动层文件覆盖、文件路径与 revision，支持 Mongo/Redis 试连、脱敏密码/连接串、保存前二次确认并提示「重启后生效」。定时任务页通过标签切换任务概览和执行记录，手动触发和轮询见[第 7 节](#_7-定时任务中心)。
 - **契约**：通过 `apps/admin-web/tsconfig.json` 的路径别名 `@contracts` 引用 `src/admin/contracts.ts`，**只能 `import type`**；`contracts.ts` 不允许引入任何运行时依赖（否则服务端依赖会被打进浏览器包）。请求客户端在 `apps/admin-web/src/api/admin.ts`，统一处理同源 Cookie、内存中的 CSRF 令牌和错误映射。
-- **产物体积**：antd 打入单个 chunk 后约 1.17 MB（gzip ≈ 377 KB），CSS 约 3.4 KB。当前未做代码分割；需要进一步优化时可加 `manualChunks` 或按页动态 import。
+- **产物与分包**：antd 等基础依赖打入主 chunk（约 1.17 MB，gzip ≈ 377 KB），工作流页面按路由懒加载拆成独立 chunk（含 `WorkflowsPage-*.js`、`WorkflowCanvas-*.js` 与 `@xyflow/react`），非工作流路由首屏体积不因此增长；`pnpm run test:package` 会断言这些 chunk 在 npm tarball 内。CSS 约 3.4 KB。
 - 设计稿 `admin-console-design.md` 是实施前草案，其中「前端声明 react-router / 使用 React Router HashRouter」等描述与最终实现不同；前端实现以本节为准。
 
 ### 8.2 其他约定
@@ -820,7 +836,7 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 
 - **表单范围**：后台只序列化第 2 节列出的 17 个键。以下配置不能在线修改，仍需改 `.env` 并重启：
   - 除 `SOCIALDATA_API_KEY`（密钥）与 `OPENAI_API_BASE_URL`（地址）以外的供应商配置：`OPENAI_API_KEY`、`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY`、搜索服务地址及各自的超时、结果数等；
-  - 部署参数：`PORT`、`HOST`、`ALLOWED_DOMAIN`、`ADMIN_*`；`MONGODB_URI` 与 `REDIS_*` 不在运行时配置里，改由启动层「部署配置」管理（重启生效，见 1.9）；
+  - 部署参数：`PORT`、`HOST`、`ALLOWED_DOMAIN`、`ADMIN_*`；`MONGODB_URI` 与 `REDIS_*` 不在运行时配置里，改由启动层「部署配置」管理（重启生效，见 1.10）；
   - 调度：自动执行开关与执行计划由[定时任务中心](#_7-定时任务中心)保存到 `task_schedules`，不在运行时配置表里；`.env` 中的 `SCHEDULER_AUTO_START`、`SCHEDULER_CRON_EXPRESSION`、`BRIEF_ENABLED`、`BRIEF_CRON_EXPRESSION`、`BRIEF_TIMEZONE`、`NEWS_BRIEF_*` 等只提供版本 0 的启动默认值。没有「恢复启动默认值」入口，删除 `task_schedules` 中对应任务的文档即可（需运维操作数据库）；
   - 采集策略：`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`；
   - 来源自身的 `enabled`、`interval`、`lastFetchAt`：已有独立存储和接口，不进入后台表单。

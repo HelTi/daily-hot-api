@@ -2,7 +2,7 @@
 
 ## 概述
 
-四个定时任务（热榜抓取、每日简报、新闻简报、X 帖子扫描）统一由 `src/task-schedules/` 的 `TaskSchedulesService` 注册和管理。自动执行开关与执行计划保存在 MongoDB 的 `task_schedules` 集合，可在管理后台「定时任务」页可视化设置；`.env` 中的 Cron 与开关只作为**版本 0 的启动默认值**。底层仍是 `cron` 包的 `CronJob` + `SchedulerRegistry`，动态注册机制参考 [NestJS 官方文档](https://docs.nestjs.com/techniques/task-scheduling#dynamic-cron-jobs)。
+默认四个定时任务（热榜抓取、每日简报、新闻简报、X 帖子扫描）统一由 `src/task-schedules/` 的 `TaskSchedulesService` 注册和管理；启用自定义简报工作流（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=read|manage`）后会再注册第五个系统任务 `workflow-dispatch`（`src/workflows/workflow-dispatch.scheduler.ts`）。自动执行开关与执行计划保存在 MongoDB 的 `task_schedules` 集合，可在管理后台「定时任务」页可视化设置；`.env` 中的 Cron 与开关只作为**版本 0 的启动默认值**。底层仍是 `cron` 包的 `CronJob` + `SchedulerRegistry`，动态注册机制参考 [NestJS 官方文档](https://docs.nestjs.com/techniques/task-scheduling#dynamic-cron-jobs)。
 
 热榜定时抓取、手动触发与每日简报刷新共用 `FetchHotDataTask`，进程内最多同时抓取 5 个来源；同一来源的并发请求合并。全局 Cron 每次运行时还会检查来源配置中的 `lastFetchAt + interval`，未到期的来源跳过。应用不执行 MongoDB 备份，运维方式见[数据卷与备份](/operations/volumes)。
 
@@ -154,7 +154,7 @@ curl -X POST http://localhost:6689/api/scheduler/trigger \
 
 ### 核心组件
 
-1. **TaskSchedulesService**（`src/task-schedules/task-schedules.service.ts`）：统一注册四个任务的 CronJob，维护每个任务的开关/表达式/时区与版本；`read` / `manage` 模式启动时读库并在之后每 15 秒比对版本，`off` 只应用启动值。
+1. **TaskSchedulesService**（`src/task-schedules/task-schedules.service.ts`）：统一注册各任务（默认四个 + 工作流启用后的 `workflow-dispatch`）的 CronJob，维护每个任务的开关/表达式/时区与版本；`read` / `manage` 模式启动时读库并在之后每 15 秒比对版本，`off` 只应用启动值。`workflow-dispatch` 的注册条件与两阶段调度细节见[自定义简报工作流](/development/brief-workflow-architecture)。
 2. **SchedulerRegistry**: NestJS 提供的定时任务注册表，用于管理动态定时任务。
 3. **CronJob**: 来自 `cron` 包的定时任务类；`TaskSchedulesService` 创建它，并在重建时先 `deleteCronJob`（会 `stop()`）再注册，避免重复触发。
 4. **ConfigService**: 只在各调度器的 `onModuleInit` 里读一次启动配置，作为版本 0 的 baseline 传给 `TaskSchedulesService.register()`。

@@ -4,8 +4,7 @@ import { HotListSource } from '../interfaces/hot-list-source.interface';
 import { HotListGetListResponse } from '../interfaces/hot-list.interface';
 import { HttpClientService } from '../../http/http.service';
 import { GetListOptions } from './source.types';
-import { getTime } from 'src/utils/getTime';
-import { parseRSS } from 'src/utils/parseRSS';
+import { fetchRssFeed } from './rss-feed';
 
 const areaMap: Record<string, string> = {
   china: '中文网',
@@ -31,26 +30,9 @@ export class NyTimesSource implements HotListSource {
       area === 'china'
         ? 'https://cn.nytimes.com/rss/'
         : 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml';
-    const result = await this.httpService.get<string>({
-      url,
-      noCache,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
-      },
-    });
-    const list = await parseRSS(result.data);
+    const result = await fetchRssFeed(this.httpService, url, noCache);
     return {
-      data: list.map((v, i) => ({
-        id: v.guid || i,
-        title: v.title || '',
-        desc: v.content?.trim() || '',
-        author: v.author,
-        timestamp: getTime(v.pubDate || 0),
-        hot: undefined,
-        url: v.link || '',
-        mobileUrl: v.link || '',
-      })),
+      ...result,
       type: areaMap[area],
       params: {
         type: {
@@ -62,8 +44,6 @@ export class NyTimesSource implements HotListSource {
           type: areaMap,
         },
       },
-      fromCache: result.fromCache,
-      updateTime: result.updateTime,
     };
   }
 }

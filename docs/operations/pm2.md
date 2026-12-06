@@ -92,6 +92,26 @@ module.exports = {
 - 后台只支持同源访问，需要网关把 `/admin/` 与 `/api/admin/` 一起反代到同一实例，见[网关与端口](./gateway.md#管理后台入口-仅-manage-模式)。
 - 回退：改 `ADMIN_MODE=read`（关闭管理入口但继续应用覆盖）或 `off`（恢复启动配置）后 `pm2 restart daily-hot-api --update-env`，覆盖记录保留在 MongoDB 中。
 
+## 启用自定义简报工作流
+
+工作流默认关闭。启用时在 PM2 实际读取的配置文件里（推荐 `--config` 指向的 `prod.env`）添加：
+
+```dotenv
+WORKFLOWS_ENABLED=true
+ADMIN_MODE=read            # 或 manage；off 时工作流整体跳过
+# 只有 official.read 节点需要；JSON 对象：策略名 -> HTTPS URL 前缀数组
+WORKFLOWS_OFFICIAL_SOURCES={"tool-official":["https://releases.example.org/notes/"]}
+```
+
+注意事项：
+
+- 三个条件缺一不可：`WORKFLOWS_ENABLED=true`、`ADMIN_MODE=read|manage`、可用的 MongoDB；`ADMIN_MODE=off` 只会在启动日志告警并跳过。
+- `WORKFLOWS_OFFICIAL_SOURCES` 是 JSON 文本，直接写在 `.env` / `prod.env` 里即可；不要依赖 PM2 `env` 对象里的多行字符串。
+- 修改后执行 `pm2 restart daily-hot-api --update-env`（配置只启动时读取）。若确需部署多个实例（当前 PM2 文档默认单实例），所有实例的 `WORKFLOWS_*`、`ADMIN_MODE` 与 Mongo 连接必须一致，写入口只给 `manage` 实例。
+- 首次启用会按需创建 6 个工作流集合索引与 `hotitems` 的 `{ source: 1, createdAt: -1, _id: -1 }` 索引，大表建索引可能耗时；失败下一轮重试。详见[热榜索引迁移](./hot-item-index-migration.md#启用自定义简报工作流时新增的索引)。
+- `workflow-dispatch` 默认每分钟扫描，由 `TaskSchedulesService` 托管；可在管理后台「定时任务」中调整或停用自动执行。公开面 `/feeds`、`/api/feeds/*` 无内建鉴权，需网关限流；后台写接口要求会话 + Origin + CSRF。
+- 完整操作流程见[自定义简报工作流](/guide/brief-workflow)。
+
 ## 更新服务
 
 ```bash

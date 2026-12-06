@@ -96,6 +96,13 @@ export class HotListsService implements OnModuleInit {
   }
 
   /**
+   * 获取单个热榜源的中文展示标题（未知来源回退为原始标识）
+   */
+  getSourceTitle(sourceName: string): string {
+    return this.sourceMetadata.get(sourceName)?.title ?? sourceName;
+  }
+
+  /**
    * 获取特定热榜的数据
    * @param sourceName 热榜源名称
    * @param noCache 是否跳过缓存

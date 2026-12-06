@@ -2,7 +2,7 @@
 
 ## MongoDB
 
-MongoDB 保存历史热点、来源调度配置、AI 每日简报和通用新闻简报：
+MongoDB 保存历史热点、来源调度配置、AI 每日简报、通用新闻简报，以及启用自定义简报工作流后的栏目、版本、运行结果、证据、试跑与额度账本：
 
 ```dotenv
 MONGODB_URI=mongodb://localhost:27017/daily-hot-api
@@ -30,6 +30,7 @@ src/database/
 - `SourceConfig`：`source` 唯一索引。
 - `DailyBrief`：`briefDate + period` 唯一索引、`createdAt` 倒序索引。
 - `NewsBrief`：`briefDate + period + category` 唯一索引；另有按板块状态、日期排序的查询索引。
+- 自定义简报工作流的 6 个集合（`workflows`、`workflow_versions`、`workflow_results`、`workflow_evidence`、`workflow_previews`、`workflow_quota_usage`）：`slug` 唯一、`{ workflowId, occurrenceKey }` 唯一、`{ workflowId } + state=running` 唯一部分索引（单栏目执行锁）；`workflow_evidence` / `workflow_previews` / `workflow_quota_usage` 分别有 30 / 7 / 14 天的 `expiresAt` TTL。这 6 个集合全部 `autoCreate: false` / `autoIndex: false`，**只有工作流启用时**才由 `WorkflowPersistenceService.ensureAllIndexes()` 按需建集合与索引；同一阶段还会在 `hotitems` 上按需创建 `{ source: 1, createdAt: -1, _id: -1 }`（`workflow_source_createdAt_desc`）。这是本仓库 `autoIndex` 的显式例外，不要在 schema 上改回自动建索引，也不要把它加进 `HotItemSchema` 的无条件索引。索引初始化失败会在下一轮扫描重试，期间只跳过工作流扫描与试跑。
 
 `NewsBrief` 与 `DailyBrief` 使用同一套「原子 claim + `generationId` + 心跳 + 超时」写入模型。唯一索引保证同一日期、同一 `period`、同一板块只有一条记录，多实例部署时并发 claim 只有一个进程能成功。
 
@@ -110,6 +111,10 @@ show collections
 db.hotitems.find().limit(5)
 db.dailybriefs.find().sort({ createdAt: -1 }).limit(1)
 db.newsbriefs.find().sort({ createdAt: -1 }).limit(1)
+// 启用工作流后
+// db.workflows.getIndexes()
+// db.workflow_results.getIndexes()
+db.hotitems.getIndexes().filter(i => i.name === 'workflow_source_createdAt_desc')
 ```
 
 数据备份与恢复见[数据卷与备份](/operations/volumes)。

@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpException,
   HttpStatus,
+  Optional,
   Post,
   Req,
   Res,
@@ -15,6 +16,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { XPostsConfigService } from '../../x-posts/x-posts.config';
+import { WorkflowsConfigService } from '../../workflows/workflows.config';
 import {
   AdminExceptionFilter,
   AdminNoStoreInterceptor,
@@ -52,6 +54,7 @@ export class AdminAuthController {
     private readonly credentials: AdminCredentialsService,
     private readonly sessions: AdminSessionService,
     private readonly xPostsConfig: XPostsConfigService,
+    @Optional() private readonly workflowsConfig?: WorkflowsConfigService,
   ) {}
 
   @Post('login')
@@ -105,7 +108,13 @@ export class AdminAuthController {
 
   private sessionResponse(session: AdminSessionContext): AdminSessionInfo {
     const info = this.sessions.buildSessionInfo(session);
-    return this.xPostsConfig.enabled ? { ...info, xPostsEnabled: true } : info;
+    return {
+      ...info,
+      ...(this.xPostsConfig.enabled ? { xPostsEnabled: true as const } : {}),
+      ...(this.workflowsConfig?.manageEnabled
+        ? { workflowsEnabled: true as const }
+        : {}),
+    };
   }
 
   @Post('logout')

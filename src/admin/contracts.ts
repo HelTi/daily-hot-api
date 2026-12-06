@@ -16,6 +16,68 @@ export type {
   XPostQuoteAuthor,
   XPostsPage,
 } from '../x-posts/x-posts.types';
+import type {
+  WorkflowCompiledHashes,
+  WorkflowDeliveryMode,
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
+  WorkflowEditorStatus,
+  WorkflowNodeCapabilityInfo,
+  WorkflowReaderViewModel,
+  WorkflowSpecV1,
+  WorkflowTemplateDefinition,
+  WorkflowTraceStep,
+  WorkflowValidationIssue,
+} from '../workflows/workflow.types';
+export type {
+  WorkflowCompiledHashes,
+  WorkflowCoverageSpec,
+  WorkflowDeliveryMode,
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
+  WorkflowEditorNodeLayout,
+  WorkflowEditorNodeSpec,
+  WorkflowEditorStatus,
+  WorkflowEmptyPolicy,
+  WorkflowEvidenceItem,
+  WorkflowExtractFieldType,
+  WorkflowExtractedRow,
+  WorkflowFieldSemanticSpec,
+  WorkflowFixedWindowSpec,
+  WorkflowGroupedReaderView,
+  WorkflowIncompletePolicy,
+  WorkflowJsonSchema,
+  WorkflowJsonSchemaScalarType,
+  WorkflowJsonSchemaType,
+  WorkflowLimitsSpec,
+  WorkflowListReaderView,
+  WorkflowNodeCapabilityInfo,
+  WorkflowNodeCategory,
+  WorkflowNodeKind,
+  WorkflowNodeSpec,
+  WorkflowOutputSpec,
+  WorkflowParamControlType,
+  WorkflowParamDescriptor,
+  WorkflowParamOption,
+  WorkflowPortType,
+  WorkflowPreviousSlotWindowSpec,
+  WorkflowReaderCardItem,
+  WorkflowReaderGroup,
+  WorkflowReaderView,
+  WorkflowReaderViewModel,
+  WorkflowRowScalarValue,
+  WorkflowShapeNode,
+  WorkflowSpecV1,
+  WorkflowStepArtifact,
+  WorkflowTemplateDefinition,
+  WorkflowTraceDetails,
+  WorkflowTraceSample,
+  WorkflowTraceStatus,
+  WorkflowTraceStep,
+  WorkflowValidationIssue,
+  WorkflowWindowBasis,
+  WorkflowWindowSpec,
+} from '../workflows/workflow.types';
 
 /** 管理模式。与 `ADMIN_MODE` 的取值一一对应。 */
 export type AdminMode = 'off' | 'read' | 'manage';
@@ -105,6 +167,7 @@ export interface AdminSessionInfo {
   expiresAt: string;
   csrfToken: string;
   xPostsEnabled?: true;
+  workflowsEnabled?: true;
 }
 
 /** 提交一组变更。省略的键保留原有覆盖状态。 */
@@ -149,7 +212,8 @@ export type AdminErrorCode =
   | 'task_running'
   | 'unavailable'
   | 'internal_error'
-  | `x_${string}`;
+  | `x_${string}`
+  | `workflow_${string}`;
 
 /** 字段级错误，客户端据此定位表单行。 */
 export interface AdminFieldError {
@@ -164,13 +228,19 @@ export interface AdminErrorBody {
   fieldErrors?: AdminFieldError[];
   /** `409` 时给出主库当前版本，客户端据此重新拉取。 */
   currentRevision?: number;
+  currentEditorRevision?: number;
+  currentLayoutRevision?: number;
   /** `429` 时给出可重试的秒数，同时写入 `Retry-After` 响应头。 */
   retryAfterSeconds?: number;
 }
 
 /** 定时任务中心支持的任务键。 */
 export type AdminTaskKey =
-  'hot-data-fetch' | 'daily-brief' | 'news-brief' | 'x-posts-sync';
+  | 'hot-data-fetch'
+  | 'daily-brief'
+  | 'news-brief'
+  | 'x-posts-sync'
+  | 'workflow-dispatch';
 
 /** 一次任务执行的状态。 */
 export type AdminTaskRunStatus = 'running' | 'success' | 'failed';
@@ -178,10 +248,13 @@ export type AdminTaskRunStatus = 'running' | 'success' | 'failed';
 /** 触发方式：Cron 自动调度，或管理员手动触发。 */
 export type AdminTaskRunTrigger = 'cron' | 'manual';
 
+/** 任务执行记录中的任务键（系统定时任务或单栏目工作流审计键）。 */
+export type AdminTaskRunKey = AdminTaskKey | `workflow/${string}`;
+
 /** 一次任务执行记录。 */
 export interface AdminTaskRun {
   id: string;
-  taskKey: AdminTaskKey;
+  taskKey: AdminTaskRunKey;
   taskLabel: string;
   trigger: AdminTaskRunTrigger;
   status: AdminTaskRunStatus;
@@ -442,4 +515,246 @@ export interface AdminDeploymentTestResult {
 export interface AdminDeploymentTestResponse {
   mongodb: AdminDeploymentTestResult;
   redis: AdminDeploymentTestResult;
+}
+
+/** 管理端自定义简报工作流契约（纯类型，供前后端共用）。 */
+
+export type AdminWorkflowAttentionLevel = 'blocking' | 'notice' | 'none';
+
+export interface AdminWorkflowDailyUsage {
+  dateUtc: string;
+  resetsAt: string;
+  searchUsed: number;
+  searchLimit: number;
+  articleReadUsed: number;
+  articleReadLimit: number;
+  modelUsed: number;
+  modelLimit: number;
+}
+
+export interface AdminWorkflowSummary {
+  id: string;
+  slug: string;
+  name: string;
+  purpose: string;
+  maintenanceNote: string;
+  editRevision: number;
+  scheduleRevision: number;
+  draftHash: string;
+  latestReleaseId: string | null;
+  activeReleaseId: string | null;
+  everPublished: boolean;
+  archivedAt: string | null;
+  scheduleEnabled: boolean;
+  schedulePlan: TaskSchedulePlan | null;
+  cronExpression: string | null;
+  timezone: string;
+  nextRunAt: string | null;
+  visible: boolean;
+  deliveryMode: WorkflowDeliveryMode | null;
+  activeMajor: number | null;
+  attentionLevel: AdminWorkflowAttentionLevel;
+  attentionReason: string | null;
+  latestIssueId: string | null;
+  latestIssueAsOf: string | null;
+  latestRunState: string | null;
+  latestRunAt: string | null;
+  updatedBy: string;
+  updatedAt: string | null;
+}
+
+export interface AdminWorkflowVersionItem {
+  releaseId: string;
+  releaseNo: number;
+  parentReleaseId: string | null;
+  restoredFromReleaseId: string | null;
+  contractMajor: number;
+  draftHash: string;
+  schemaHash: string;
+  semanticsHash: string;
+  acquisitionHash: string;
+  nodeDependencies: string[];
+  sourceDependencies: string[];
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface AdminWorkflowEvidenceBrief {
+  ref: string;
+  source: string;
+  sourceName: string | null;
+  canonicalUrl: string;
+  title: string;
+  excerpt: string | null;
+  publishedAt: string | null;
+  observedAt: string;
+}
+
+export interface AdminWorkflowDiagnosticItem {
+  nodeId: string;
+  kind: string;
+  status: 'ok' | 'empty' | 'partial' | 'failed' | 'disabled';
+  candidateCount?: number;
+  truncatedCount?: number;
+  checkedCount?: number;
+  detail?: string;
+}
+
+export interface AdminWorkflowHotSourceOption {
+  name: string;
+  title: string;
+}
+
+export interface AdminWorkflowDetail extends AdminWorkflowSummary {
+  draftSpec: WorkflowSpecV1;
+  editorDraft: WorkflowEditorDraft | null;
+  editorRevision: number;
+  editorBaseDraftHash: string | null;
+  editorLayout: WorkflowEditorLayout | null;
+  layoutRevision: number;
+  layoutUpdatedAt: string | null;
+  editorStatus: WorkflowEditorStatus;
+  validationIssues: WorkflowValidationIssue[];
+  dailyUsage: AdminWorkflowDailyUsage;
+  versions: AdminWorkflowVersionItem[];
+  hasRunningTask: boolean;
+  latestPreview: AdminWorkflowPreviewItem | null;
+  publicEndpoints: {
+    readerUrl: string | null;
+    schemaUrl: string | null;
+    latestUrl: string | null;
+    statusUrl: string | null;
+  };
+}
+
+export interface AdminWorkflowValidateResponse {
+  valid: boolean;
+  issues: WorkflowValidationIssue[];
+}
+
+export interface AdminWorkflowSaveEditorDraftResponse {
+  valid: boolean;
+  issues: WorkflowValidationIssue[];
+  normalizedSpec?: WorkflowSpecV1;
+  hashes?: WorkflowCompiledHashes;
+  workflow: AdminWorkflowDetail;
+}
+
+export interface AdminWorkflowSaveEditorLayoutResponse {
+  editorLayout: WorkflowEditorLayout;
+  layoutRevision: number;
+  layoutUpdatedAt: string | null;
+}
+
+export interface AdminWorkflowRunItem {
+  runId: string;
+  workflowId: string;
+  releaseId: string;
+  contractMajor: number;
+  occurrenceKey: string;
+  trigger: 'cron' | 'manual';
+  runKind: string;
+  actor: string;
+  state: string;
+  outcome: string | null;
+  attemptSeq: number;
+  windowStart: string;
+  asOf: string;
+  issuedAt: string | null;
+  lastCheckedAt: string | null;
+  coverage: string | null;
+  partialReasons: string[];
+  validItemCount: number;
+  snapshotId: string | null;
+  payloadHash: string | null;
+  withdrawnAt: string | null;
+  withdrawReason: string | null;
+  correctsIssueId: string | null;
+  correctionConfirmedAt: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  usage: {
+    searchCalls: number;
+    articleReads: number;
+    modelCalls: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    durationMs?: number;
+  } | null;
+  createdAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface AdminWorkflowRunDetail extends AdminWorkflowRunItem {
+  payload: unknown;
+  provenance: Record<string, string[]> | null;
+  readerPreview: WorkflowReaderViewModel | null;
+  evidenceMap: Record<string, AdminWorkflowEvidenceBrief> | null;
+  diagnostics: AdminWorkflowDiagnosticItem[];
+  snapshotExpiresAt: string | null;
+}
+
+export interface AdminWorkflowPreviewItem {
+  previewId: string;
+  workflowId: string;
+  draftHash: string;
+  inputMode: 'live' | 'replay';
+  sourceSnapshotId: string | null;
+  windowStart?: string | null;
+  asOf?: string | null;
+  state: 'queued' | 'running' | 'success' | 'failed';
+  payload: unknown;
+  provenance: Record<string, string[]> | null;
+  diff: Array<{ path: string; before: unknown; after: unknown }> | null;
+  snapshotId: string | null;
+  snapshotExpiresAt: string | null;
+  readerPreview: WorkflowReaderViewModel | null;
+  readerPreviewUnavailableReason?: string | null;
+  evidenceMap: Record<string, AdminWorkflowEvidenceBrief> | null;
+  diagnostics: AdminWorkflowDiagnosticItem[];
+  nodeSteps?: WorkflowTraceStep[] | null;
+  usage: AdminWorkflowRunItem['usage'];
+  usedModel?: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface AdminWorkflowCapabilitiesResponse {
+  nodes: WorkflowNodeCapabilityInfo[];
+  templates: WorkflowTemplateDefinition[];
+  officialPolicies: Array<{ policy: string; prefixes: string[] }>;
+  hotSources: string[];
+  hotSourceCatalog: AdminWorkflowHotSourceOption[];
+  providers: {
+    openaiConfigured: boolean;
+    tavilyConfigured: boolean;
+    deepseekSearchConfigured: boolean;
+  };
+  editorFeatures: {
+    canvas: boolean;
+  };
+  graphLimits: {
+    maxNodes: number;
+    maxFields: number;
+    maxDepth: number;
+    maxAiExtractNodes: number;
+    maxDraftBytes: number;
+    maxLayoutBytes: number;
+    maxSchemaBytes: number;
+    outputNodeId: string;
+  };
+}
+
+export interface AdminWorkflowSchedulePreviewResponse {
+  cronExpression: string;
+  timezone: string;
+  slots: Array<{
+    scheduledFor: string;
+    windowStart: string;
+    asOf: string;
+    truncatedByMaxHours: boolean;
+  }>;
+  runsInNext7Days: number;
 }

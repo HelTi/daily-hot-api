@@ -1,12 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HotListsService } from './host-lists/hot-lists.service';
+import { FeedsPublicService } from './workflows/feeds-public.service';
 
 @Injectable()
 export class AppService {
   constructor(
     private readonly hotListsService: HotListsService,
     private readonly config: ConfigService,
+    @Optional() private readonly feedsPublic?: FeedsPublicService,
   ) {}
 
   getHomeData() {
@@ -44,6 +46,7 @@ export class AppService {
       ],
       apiExamples,
       xPostsEnabled: this.config.getOrThrow<boolean>('X_POSTS_ENABLED'),
+      workflowsEnabled: this.feedsPublic?.hasPublicReaderFeedsSync() ?? false,
       slogan: '让数据获取更简单，让信息聚合更高效',
     };
   }

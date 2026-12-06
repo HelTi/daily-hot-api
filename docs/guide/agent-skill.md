@@ -14,7 +14,7 @@
 ## 环境要求
 
 - Node.js >= 22.20（推荐 24 LTS；CLI 包 `engines` 声明 >= 24，Node 22 下为警告不阻断）
-- 可访问 npm registry（首次运行需要 npx 下载 CLI，约 0.85 MB）
+- 可访问 npm registry（首次运行需要 npx 下载 CLI；0.5.0 起的包体积约 1.2 MiB，通常 5–20 秒）
 - 可访问各热榜来源站点
 - macOS / Linux；Windows 建议使用 WSL 或 Git Bash
 
@@ -147,6 +147,7 @@ node scripts/daily-hot.mjs doctor
 - 不提供实时监控/推送。
 - 不自动生成 AI 简报（会消耗配额，需用户显式发起）。
 - 上游来源可能临时失效，skill 会如实报错，不保证所有来源始终全部可用。
+- `producthunt` 返回官方产品订阅，条目省略 `hot`。`linuxdo` 使用官方 RSS 或社区镜像时也省略该字段。
 
 ## 相关文档
 

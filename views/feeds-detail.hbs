@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ogTitle}}</title>
+  <meta property="og:title" content="{{ogTitle}}">
+  <meta property="og:description" content="{{ogDescription}}">
+  <meta property="og:type" content="article">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", Roboto, sans-serif; background: #f6f7f9; color: #1f2329; line-height: 1.65; }
+    .container { max-width: 780px; margin: 0 auto; padding: 22px 16px 64px; }
+    .nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; font-size: 14px; }
+    .nav a { color: #4e5969; text-decoration: none; font-weight: 500; }
+    .nav a:hover { color: #165dff; }
+    .header { background: #fff; border: 1px solid #e5e6eb; border-radius: 14px; padding: 22px 24px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03); }
+    .header h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.01em; }
+    .purpose { margin: 0 0 12px; color: #4e5969; font-size: 14px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+    .badge-success { background: #e8ffea; color: #009a29; }
+    .badge-info { background: #e8f3ff; color: #165dff; }
+    .badge-warning { background: #fff7e8; color: #d25f00; }
+    .badge-neutral { background: #f2f3f5; color: #4e5969; }
+    .headline { font-size: 14px; color: #1d2129; margin: 0 0 6px; font-weight: 500; }
+    .footnote { font-size: 13px; color: #b85d00; background: #fff7e8; padding: 8px 12px; border-radius: 8px; margin: 10px 0 0; }
+    .ai-disclaimer { font-size: 12px; color: #86909c; margin-top: 14px; padding-top: 12px; border-top: 1px solid #f2f3f5; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .share-actions { display: inline-flex; align-items: center; gap: 10px; }
+    .ai-disclaimer a { color: #165dff; text-decoration: none; }
+    .ai-disclaimer a:hover { text-decoration: underline; }
+    .copy-btn { appearance: none; border: 1px solid #d0d7de; background: #fff; color: #1d2129; border-radius: 6px; padding: 2px 9px; font-size: 12px; cursor: pointer; transition: all 0.15s; }
+    .copy-btn:hover { border-color: #165dff; color: #165dff; }
+    .copy-btn.copied { border-color: #009a29; color: #009a29; background: #e8ffea; }
+    .items { display: flex; flex-direction: column; gap: 12px; }
+    .item-card { background: #fff; border: 1px solid #e5e6eb; border-radius: 12px; padding: 16px 20px; transition: border-color 0.15s, box-shadow 0.15s; }
+    .item-card:hover { border-color: #c9cdd4; box-shadow: 0 2px 8px rgba(16, 24, 40, 0.04); }
+    .item-title { margin: 0 0 6px; font-size: 17px; font-weight: 600; color: #1d2129; line-height: 1.45; }
+    .item-summary { margin: 0 0 12px; font-size: 15px; color: #4e5969; }
+    .item-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #86909c; }
+    .source-pill { display: inline-block; background: #f2f3f5; color: #4e5969; padding: 1px 8px; border-radius: 6px; font-size: 12px; margin-right: 6px; }
+    .item-meta a { color: #165dff; text-decoration: none; font-weight: 500; }
+    .item-meta a:hover { text-decoration: underline; }
+    .group-title { margin: 18px 0 6px; font-size: 16px; font-weight: 600; color: #1d2129; display: flex; align-items: center; gap: 8px; }
+    .group-title::before { content: ""; width: 4px; height: 16px; border-radius: 2px; background: #165dff; display: inline-block; }
+    .empty-box { background: #fff; border: 1px solid #e5e6eb; border-radius: 12px; padding: 32px 20px; text-align: center; color: #4e5969; }
+    .empty-box a { color: #165dff; text-decoration: none; font-weight: 500; }
+    .history { margin-top: 28px; background: #fff; border: 1px solid #e5e6eb; border-radius: 12px; padding: 16px 20px; }
+    .history h2 { margin: 0 0 12px; font-size: 15px; color: #1d2129; }
+    .history-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+    .history-list li { display: flex; justify-content: space-between; align-items: center; font-size: 14px; padding: 4px 0; border-bottom: 1px dashed #f2f3f5; }
+    .history-list li:last-child { border-bottom: none; }
+    .history-list a { color: #1d2129; text-decoration: none; }
+    .history-list a:hover { color: #165dff; }
+    .tag-empty { font-size: 12px; color: #86909c; background: #f2f3f5; padding: 1px 8px; border-radius: 999px; }
+    .tag-current { font-size: 12px; color: #165dff; background: #e8f3ff; padding: 1px 8px; border-radius: 999px; margin-left: 6px; }
+    .dev-footer { margin-top: 20px; text-align: center; font-size: 12px; color: #86909c; }
+    .dev-footer a { color: #4e5969; text-decoration: none; }
+    .dev-footer a:hover { color: #165dff; text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <nav class="nav">
+      <a href="/feeds">← 返回简报目录</a>
+      {{#if isFixedIssue}}
+        <a href="/feeds/{{workflow.slug}}">查看最新一期 →</a>
+      {{/if}}
+    </nav>
+
+    <section class="header">
+      <h1>{{workflow.name}}</h1>
+      {{#if workflow.purpose}}
+        <p class="purpose">{{workflow.purpose}}</p>
+      {{/if}}
+
+      <div class="badges" data-testid="reader-primary-badges">
+        {{#each presentation.primaryBadges}}
+          <span class="badge badge-{{this.tone}}">{{this.text}}</span>
+        {{/each}}
+      </div>
+
+      <p class="headline" data-testid="reader-headline">{{presentation.headline}}</p>
+
+      {{#if presentation.migratedToHref}}
+        <p><a href="{{presentation.migratedToHref}}">前往新版栏目 →</a></p>
+      {{/if}}
+
+      {{#if presentation.coverageFootnote}}
+        <p class="footnote" data-testid="reader-coverage-footnote">{{presentation.coverageFootnote}}</p>
+      {{/if}}
+
+      <div class="ai-disclaimer">
+        <span>AI 整理，请以原文为准 · 时区：{{workflow.timezoneLabel}}</span>
+        {{#if shareUrl}}
+          <span class="share-actions">
+            <a href="{{shareUrl}}" id="reader-share-anchor" data-testid="reader-share-link">固定期次链接</a>
+            <button type="button" class="copy-btn" id="copy-share-btn">复制链接</button>
+          </span>
+        {{/if}}
+      </div>
+    </section>
+
+    {{#if presentation.emptyNotice}}
+      <section class="empty-box" data-testid="reader-empty-notice">
+        <p>{{presentation.emptyNotice}}</p>
+        {{#if previousIssueHref}}
+          <p><a href="{{previousIssueHref}}">查看上一期 →</a></p>
+        {{/if}}
+      </section>
+    {{else}}
+      {{#if issueId}}
+        {{#if isListLayout}}
+          <section class="items">
+            {{#each listItems}}
+              <article class="item-card">
+                <h2 class="item-title">{{this.title}}</h2>
+                {{#if this.summary}}
+                  <p class="item-summary">{{this.summary}}</p>
+                {{/if}}
+                <div class="item-meta">
+                  <span>
+                    {{#if this.sourceName}}<span class="source-pill">{{this.sourceName}}</span>{{/if}}
+                    {{#if this.publishedAt}}发布于 {{this.publishedAt}}{{/if}}
+                  </span>
+                  <a href="{{this.sourceUrl}}" target="_blank" rel="noopener noreferrer">查看原文 →</a>
+                </div>
+              </article>
+            {{/each}}
+          </section>
+        {{/if}}
+
+        {{#if isGroupedLayout}}
+          <section class="items">
+            {{#each groupedItems}}
+              <h2 class="group-title">{{this.title}}</h2>
+              {{#each this.items}}
+                <article class="item-card">
+                  <h3 class="item-title">{{this.title}}</h3>
+                  {{#if this.summary}}
+                    <p class="item-summary">{{this.summary}}</p>
+                  {{/if}}
+                  <div class="item-meta">
+                    <span>
+                      {{#if this.sourceName}}<span class="source-pill">{{this.sourceName}}</span>{{/if}}
+                      {{#if this.publishedAt}}发布于 {{this.publishedAt}}{{/if}}
+                    </span>
+                    <a href="{{this.sourceUrl}}" target="_blank" rel="noopener noreferrer">查看原文 →</a>
+                  </div>
+                </article>
+              {{/each}}
+            {{/each}}
+          </section>
+        {{/if}}
+      {{else}}
+        <section class="empty-box" data-testid="reader-no-issue">
+          <p>暂无可读期次</p>
+          <p><a href="/feeds">返回简报目录</a></p>
+        </section>
+      {{/if}}
+    {{/if}}
+
+    {{#if recentIssues.length}}
+      <section class="history">
+        <h2>最近期次（{{workflow.timezoneLabel}}）</h2>
+        <ul class="history-list">
+          {{#each recentIssues}}
+            <li>
+              <a href="{{this.href}}">
+                {{this.label}} 期{{#if this.isCurrent}}<span class="tag-current">当前阅读</span>{{/if}}
+              </a>
+              {{#if this.isEmpty}}
+                <span class="tag-empty">无新增</span>
+              {{/if}}
+            </li>
+          {{/each}}
+        </ul>
+      </section>
+    {{/if}}
+
+    <footer class="dev-footer">
+      订阅结构化 JSON：<a href="/api/feeds/{{workflow.slug}}/v{{workflow.major}}/latest" target="_blank" rel="noopener noreferrer">/api/feeds/{{workflow.slug}}/v{{workflow.major}}/latest</a>
+      · <a href="/api/feeds/{{workflow.slug}}/v{{workflow.major}}/schema" target="_blank" rel="noopener noreferrer">Schema</a>
+    </footer>
+  </main>
+  <script>
+    (function () {
+      var btn = document.getElementById('copy-share-btn');
+      var anchor = document.getElementById('reader-share-anchor');
+      if (!btn || !anchor) return;
+      btn.addEventListener('click', function () {
+        var href = anchor.getAttribute('href') || window.location.pathname;
+        var fullUrl = new URL(href, window.location.origin).href;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(fullUrl).then(function () {
+            btn.textContent = '已复制 ✓';
+            btn.classList.add('copied');
+            setTimeout(function () {
+              btn.textContent = '复制链接';
+              btn.classList.remove('copied');
+            }, 2000);
+          });
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

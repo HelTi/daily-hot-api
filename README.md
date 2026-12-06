@@ -18,11 +18,12 @@
 - 🤖 AI分析数据生成深度简报
 - 📰 通用新闻简报：按财经、综合新闻、科技、体育板块生成统一结构的新闻条目（标题、简介、内容、来源），支持多板块聚合、历史分页查询和可选搜索增强（默认关闭）
 - 📡 X 帖子监控：按 X 用户名浏览公开账号最近帖子，管理员后台维护监控名单与同步频率，增量同步、幂等存档帖子与引用帖快照并共享每日请求额度（默认关闭，需要 SocialData Key）
+- 🧭 自定义简报工作流（0.5.0 新增）：用内置模板与可视化画布编排「取数 → 筛选 → AI 提炼 → 投影」，按栏目自己的计划生成结构化简报，交付公开阅读页 `/feeds` 与版本化 JSON API `/api/feeds/{slug}/v{major}/{schema,latest,status}`；默认关闭，需要 MongoDB 与 `ADMIN_MODE=read|manage`
 - 🖥️ 支持 npm 全局安装的 CLI，一条命令启动/停止热点服务
 - 🛠️ 可选管理后台（`/admin/`）：按模块标签页在线调整 17 个配置项（含 X 帖子开关、SocialData Key、超时与额度，以及模型接口地址）并独立保存、查看变更记录、在任务中心设置自动执行计划、查看执行记录并手动触发（需要 MongoDB，默认关闭）
 - 🧠 提供 Agent Skill，Claude Code、Codex、Cursor 等 agent 可直接查询热榜/历史/简报
 
-## 管理后台（0.2.0 新增，0.3.0 增强，0.4.0 支持可视化调度）
+## 管理后台（0.2.0 新增，0.3.0 增强，0.4.0 支持可视化调度，0.5.0 新增简报工作流入口）
 
 登录后可以在**不修改 `.env`、不重启进程**的情况下调整运行时配置、查看变更记录，以及设置定时任务的自动执行计划、查看执行记录并手动触发。默认关闭（`ADMIN_MODE=off`），需要 MongoDB。
 
@@ -48,7 +49,8 @@
 - **运行时配置**：17 个配置键分五组标签页展示（热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子），每组独立保存、只提交本组修改，切换标签页保留其他组草稿；支持「继承启动配置 / 后台覆盖」两种模式，保存即写入 MongoDB，按各键的生效时机被业务读取；X 帖子开关与 SocialData Key 保存即生效、无需重启，密钥只写不读；共用模型支持在线切换 OpenAI 兼容接口地址（修改后 API Key 会发往新地址，页面有风险提示）；版本冲突会自动刷新并保留草稿，不会覆盖他人修改。
 - **部署配置**：管理 MongoDB / Redis 连接参数，保存到启动配置文件旁的 `deployment-settings.json`，**重启后生效**；保存前可测试连接，密码与连接串脱敏，旧文件自动备份为 `.bak`。
 - **变更记录**：记录每次保存的版本、时间、操作人与键名，可一键恢复继承；审计不记录具体值和密码。
-- **定时任务**：任务概览与执行记录两个标签页。四个任务（热榜抓取、每日简报、新闻简报、X 帖子扫描）各自显示自动执行状态、执行计划、下次自动执行时间和最近结果；从齿轮按钮按分钟、小时、每天、每周或每月设置执行计划并预览下次执行，保存即在本实例生效、其他实例 15 秒内同步。执行记录服务端分页，支持按任务 / 状态 / 触发方式过滤；可手动触发（`202` + 轮询，全集群唯一执行锁）。
+- **定时任务**：任务概览与执行记录两个标签页。默认四个任务（热榜抓取、每日简报、新闻简报、X 帖子扫描）各自显示自动执行状态、执行计划、下次自动执行时间和最近结果；启用自定义简报工作流后新增第五个系统任务「自定义简报调度」（`workflow-dispatch`），它每分钟扫描到期栏目并在执行记录里写入 `workflow-dispatch` 批次与 `workflow/<id>` 单栏目审计行。从齿轮按钮按分钟、小时、每天、每周或每月设置执行计划并预览下次执行，保存即在本实例生效、其他实例 15 秒内同步。执行记录服务端分页，支持按任务 / 状态 / 触发方式过滤；可手动触发（`202` + 轮询，全集群唯一执行锁）。
+- **简报工作流**（0.5.0，需 `WORKFLOWS_ENABLED=true`）：`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage` 时左侧新增「简报工作流」菜单。工作流列表按「需要处理 / 一般提醒」分级展示并支持按来源反查栏目；画布页用节点库 + 连线 + 属性面板编辑定义，支持撤销重做、自动排版、即时校验与实时试跑；运行详情展示窗口、步骤、证据、用量与延迟，并提供重试原期、撤回单期、下架与归档操作。
 - **安全**：管理员凭据只从 `.env` 文件读取（scrypt 哈希）、会话摘要存 MongoDB、Origin + CSRF 校验、登录限流、HttpOnly Cookie。
 - **无数据库可用**：`off` 模式下管理入口全部 404、不读库；误开 `read` / `manage` 但 Mongo 不可用时，启动日志和前端 503 文案都会给出提示。
 
@@ -65,6 +67,18 @@ ADMIN_SESSION_SECRET=<生成结果>
 ```
 
 启动后访问 `http://127.0.0.1:6689/admin/`。完整说明（三种模式、Docker / 网关配置、故障排查）见[管理后台使用指南](./docs/guide/admin-console.md)。
+
+## 自定义简报工作流（0.5.0 新增）
+
+在管理后台用可视化画布编排「取数 → 筛选 → AI 提炼 → 投影」，按栏目自己的计划生成结构化简报，并把结果同时交付为公开阅读页和版本化 JSON API。默认关闭，三个条件缺一不可：`WORKFLOWS_ENABLED=true`、`ADMIN_MODE=read|manage`、可用的 MongoDB。
+
+- **内置模板**：热榜 AI 精选简报（推荐，只需模型 Key）、搜索线索追踪（模型 + 搜索 Key）、官方公告核验追踪（额外需要 `WORKFLOWS_OFFICIAL_SOURCES` 官网白名单）、多源热榜纯数据聚合（零模型消耗、默认 `api_only`）。
+- **画布编辑**：7 类节点（搜索 / 官网原文 / 热榜 / 历史 / 证据筛选 / AI 提炼 / 行投影）拖拽连线，属性面板编辑参数与阅读卡片映射，即时校验、撤销重做、自动排版；拖动布局不污染业务修订号。
+- **发布流程**：保存不可变执行版本 → 试跑（实时或快照回放，私有）→ 选择首期并一键上线（`reader_and_api` 或 `api_only`）→ 按小时 / 天 / 周 / 月排期，由 `workflow-dispatch` 两阶段调度避免重复出刊。
+- **公开交付**：`/feeds` 目录与 `/feeds/{slug}` 阅读页；`GET /api/feeds/{slug}/v{major}/schema|latest|status`，`latest` 命中时返回 `X-Feed-*` 期次头，全部响应带 `Cache-Control: no-store`。公开面只读、无内建鉴权，建议在网关层限流。
+- **运营安全**：栏目日额度（搜索 / 原文 / 模型分项）与单次运行预算双重限制；撤回、下架、归档均可审计，曾公开栏目只能下架 / 归档、不能物理删除，slug 永不复用。
+
+最小启用配置与后台操作步骤见[自定义简报工作流指南](./docs/guide/brief-workflow.md)，接口字段见 [API 参考](./docs/reference/api.md#自定义简报-feed-公开只读)。
 
 ## X 帖子监控（0.3.0 新增，0.4.0 支持删除监控账号）
 
@@ -382,14 +396,16 @@ docker run -d --name daily-hot-api \
 
 ### TODO：失效接口改造
 
-以下数据源接口目前可能失效，待改造修复。完成后可将对应行的 `[ ]` 勾选为 `[x]`。
+完成改造并通过接口验收的数据源已勾选。
 
 | 状态 | 图标 | 站点名称 | 数据源 ID |
 |:----:|:----:|----------|-----------|
-| [ ] | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" /> | NodeSeek | `nodeseek` |
-| [ ] | <img src="https://www.google.com/s2/favicons?domain=nytimes.com&sz=32" width="20" height="20" /> | 纽约时报 | `nytimes` |
-| [ ] | <img src="https://www.google.com/s2/favicons?domain=linux.do&sz=32" width="20" height="20" /> | Linux.do | `linuxdo` |
-| [ ] | <img src="https://www.google.com/s2/favicons?domain=producthunt.com&sz=32" width="20" height="20" /> | Product Hunt | `producthunt` |
+| [x] | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" /> | NodeSeek | `nodeseek` |
+| [x] | <img src="https://www.google.com/s2/favicons?domain=nytimes.com&sz=32" width="20" height="20" /> | 纽约时报 | `nytimes` |
+| [x] | <img src="https://www.google.com/s2/favicons?domain=linux.do&sz=32" width="20" height="20" /> | Linux.do | `linuxdo` |
+| [x] | <img src="https://www.google.com/s2/favicons?domain=producthunt.com&sz=32" width="20" height="20" /> | Product Hunt | `producthunt` |
+
+Linux.do 的官方周榜请求失败时可返回社区镜像的热门话题。Product Hunt 提供官方 Atom 订阅，条目省略 `hot`。详见[来源说明](docs/guide/hot-lists.md#获取指定来源)。
 
 ## 📢 免责声明
 

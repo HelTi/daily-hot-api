@@ -7,9 +7,14 @@
  */
 
 export const X_POSTS_TASK_KEY = 'x-posts-sync';
+export const WORKFLOW_DISPATCH_TASK_KEY = 'workflow-dispatch';
 
 export type ScheduledTaskKey =
-  'hot-data-fetch' | 'daily-brief' | 'news-brief' | typeof X_POSTS_TASK_KEY;
+  | 'hot-data-fetch'
+  | 'daily-brief'
+  | 'news-brief'
+  | typeof X_POSTS_TASK_KEY
+  | typeof WORKFLOW_DISPATCH_TASK_KEY;
 
 export interface ScheduledTaskDefinition {
   key: ScheduledTaskKey;
@@ -51,6 +56,13 @@ export const SCHEDULED_TASKS: readonly ScheduledTaskDefinition[] = [
     key: X_POSTS_TASK_KEY,
     label: 'X 帖子同步',
     description: '按当前扫描计划检查到期的监控账号，增量抓取并保存公开帖子。',
+    staleAfterMinutes: 5,
+  },
+  {
+    key: WORKFLOW_DISPATCH_TASK_KEY,
+    label: '自定义简报调度',
+    description:
+      '按各自定义简报栏目的独立计划扫描到期槽位、预留并投递执行队列。',
     staleAfterMinutes: 5,
   },
 ];

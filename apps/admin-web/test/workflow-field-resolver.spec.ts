@@ -1,0 +1,217 @@
+import type { WorkflowEditorDraft } from '@contracts';
+import {
+  BUILTIN_WORKFLOW_TEMPLATES,
+  HOT_LIST_GROUPED_COUNT_SPEC,
+  listNodeCapabilities,
+} from 'src/workflows/definition';
+import {
+  applyOutputBindingChanges,
+  collectInstantDraftIssues,
+  collectReachableUpstreamNodes,
+  inspectEditableOutputBindings,
+  resolveAvailableUpstreamFields,
+  validateFieldReference,
+} from '../src/pages/workflows/utils/workflowFieldResolver';
+import {
+  WORKFLOW_OUTPUT_NODE_ID,
+  computeAutoLayout,
+  toWorkflowEditorDraft,
+} from '../src/pages/workflows/utils/workflowGraphAdapter';
+import {
+  deleteNodeFromDraft,
+  disconnectEdgeInDraft,
+} from '../src/pages/workflows/utils/workflowGraphOperations';
+
+describe('workflowFieldResolver', () => {
+  const capabilities = listNodeCapabilities();
+
+  it('resolves upstream row.* and evidence.* fields with custom node displayName across templates', () => {
+    const hotAiDraft = toWorkflowEditorDraft(
+      BUILTIN_WORKFLOW_TEMPLATES[0].spec,
+    );
+    const baseLayout = computeAutoLayout(hotAiDraft, null);
+    const customLayout = {
+      ...baseLayout,
+      nodes: {
+        ...baseLayout.nodes,
+        rows: { ...baseLayout.nodes.rows, displayName: '重要动态提取' },
+      },
+    };
+
+    const outputFields = resolveAvailableUpstreamFields(
+      hotAiDraft,
+      customLayout,
+      capabilities,
+      WORKFLOW_OUTPUT_NODE_ID,
+    );
+
+    const headlineOpt = outputFields.find((f) => f.ref === 'row.headline');
+    expect(headlineOpt).toBeDefined();
+    expect(headlineOpt?.displayLabel).toBe('重要动态提取 → headline（文本）');
+    expect(outputFields.some((f) => f.ref === 'evidence.canonicalUrl')).toBe(
+      true,
+    );
+
+    // 零 AI 模板只提供 evidence.* 元数据字段，不产生 row.* 字段
+    const digestDraft = toWorkflowEditorDraft(
+      BUILTIN_WORKFLOW_TEMPLATES[3].spec,
+    );
+    const digestOutputFields = resolveAvailableUpstreamFields(
+      digestDraft,
+      null,
+      capabilities,
+      WORKFLOW_OUTPUT_NODE_ID,
+    );
+    expect(digestOutputFields.some((f) => f.group === 'row')).toBe(false);
+    expect(
+      digestOutputFields.some((f) => f.ref === 'evidence.canonicalUrl'),
+    ).toBe(true);
+    expect(
+      collectReachableUpstreamNodes(digestDraft, 'selected').map((n) => n.id),
+    ).toEqual(expect.arrayContaining(['hot', 'history']));
+  });
+
+  it('immediately flags broken field references when upstream disconnects, AI node is deleted, or field is renamed/retyped', () => {
+    const officialDraft = toWorkflowEditorDraft(
+      BUILTIN_WORKFLOW_TEMPLATES[2].spec,
+    );
+    const layout = computeAutoLayout(officialDraft, null);
+
+    // 1. 断开 final -> __output__ 后，__output__ 上游字段为空且 shape 引用立即失效
+    const disconnected = disconnectEdgeInDraft(
+      officialDraft,
+      layout,
+      'final',
+      WORKFLOW_OUTPUT_NODE_ID,
+    );
+    expect(disconnected.ok).toBe(true);
+    if (!disconnected.ok) return;
+
+    const availAfterDisconnect = resolveAvailableUpstreamFields(
+      disconnected.draft,
+      disconnected.layout,
+      capabilities,
+      WORKFLOW_OUTPUT_NODE_ID,
+    );
+    expect(availAfterDisconnect).toEqual([]);
+    expect(
+      validateFieldReference('row.product', availAfterDisconnect),
+    ).toMatchObject({ valid: false, reason: 'missing_upstream' });
+
+    const issuesAfterDisconnect = collectInstantDraftIssues(
+      disconnected.draft,
+      disconnected.layout,
+      capabilities,
+    );
+    expect(
+      issuesAfterDisconnect.some((i) => i.code === 'output_rows_missing'),
+    ).toBe(true);
+    expect(
+      issuesAfterDisconnect.some(
+        (i) => i.code === 'broken_output_field_binding',
+      ),
+    ).toBe(true);
+
+    // 2. 删除 ai.extract 节点后，rows.select 的 orderBy/distinctBy 与 output.shape 立即报错
+    const delAi = deleteNodeFromDraft(officialDraft, layout, 'rows');
+    expect(delAi.ok).toBe(true);
+    if (!delAi.ok) return;
+
+    const issuesAfterDeleteAi = collectInstantDraftIssues(
+      delAi.draft,
+      delAi.layout,
+      capabilities,
+    );
+    expect(
+      issuesAfterDeleteAi.some(
+        (i) => i.nodeId === 'final' && i.code === 'invalid_field_reference',
+      ),
+    ).toBe(true);
+
+    // 3. 修改 AI 提取字段名与类型：product -> brand (number)
+    const renamedDraft: WorkflowEditorDraft = {
+      ...officialDraft,
+      nodes: officialDraft.nodes.map((node) =>
+        node.id === 'rows'
+          ? {
+              ...node,
+              params: {
+                ...node.params,
+                fields: { brand: 'number', change: 'string' },
+              },
+            }
+          : node,
+      ),
+    };
+    const renamedOutputFields = resolveAvailableUpstreamFields(
+      renamedDraft,
+      layout,
+      capabilities,
+      WORKFLOW_OUTPUT_NODE_ID,
+    );
+
+    // 旧引用 row.product 失效
+    expect(
+      validateFieldReference('row.product', renamedOutputFields),
+    ).toMatchObject({ valid: false, reason: 'field_not_found' });
+
+    // 类型不兼容检测：期待 URI 或日期时传入文本/数值字段
+    expect(
+      validateFieldReference('row.brand', renamedOutputFields, {
+        expectedType: 'uri',
+      }),
+    ).toMatchObject({ valid: false, reason: 'type_mismatch' });
+    expect(
+      validateFieldReference('evidence.canonicalUrl', renamedOutputFields, {
+        expectedType: 'uri',
+      }),
+    ).toMatchObject({ valid: true });
+  });
+
+  it('inspects and updates standard wrapper/bare-array output bindings while deferring grouped shapes to advanced JSON', () => {
+    // 包装数组：hot-ai-brief (/items/*)
+    const hotAiDraft = toWorkflowEditorDraft(
+      BUILTIN_WORKFLOW_TEMPLATES[0].spec,
+    );
+    const inspectedWrapper = inspectEditableOutputBindings(hotAiDraft);
+    expect(inspectedWrapper).not.toBeNull();
+    expect(inspectedWrapper?.listKey).toBe('items');
+    expect(inspectedWrapper?.rows.map((r) => r.outputKey)).toEqual([
+      'headline',
+      'summary',
+      'sourceName',
+      'observedAt',
+      'sourceUrl',
+    ]);
+
+    const updated = applyOutputBindingChanges(
+      hotAiDraft,
+      inspectedWrapper!.listKey,
+      [
+        ...inspectedWrapper!.rows,
+        {
+          outputKey: 'sourceTag',
+          sourceRef: 'evidence.source',
+          schemaType: 'string',
+          required: true,
+          semantic: { label: '平台编码' },
+        },
+      ],
+    );
+    expect(updated.output.schema.properties?.items?.items?.required).toContain(
+      'sourceTag',
+    );
+    expect(updated.output.fieldSemantics?.['/items/*/sourceTag']).toEqual({
+      label: '平台编码',
+    });
+
+    // 裸数组：hot-list-digest
+    const bareDraft = toWorkflowEditorDraft(BUILTIN_WORKFLOW_TEMPLATES[3].spec);
+    const inspectedBare = inspectEditableOutputBindings(bareDraft);
+    expect(inspectedBare?.listKey).toBeNull();
+
+    // 分组计数：返回 null 交由高级 JSON 视图
+    const groupedDraft = toWorkflowEditorDraft(HOT_LIST_GROUPED_COUNT_SPEC);
+    expect(inspectEditableOutputBindings(groupedDraft)).toBeNull();
+  });
+});

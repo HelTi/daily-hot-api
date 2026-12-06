@@ -37,6 +37,7 @@ export default defineConfig({
             { text: '管理后台', link: '/guide/admin-console' },
             { text: 'AI 每日简报', link: '/guide/daily-brief' },
             { text: '通用新闻简报', link: '/guide/news-brief' },
+            { text: '自定义简报工作流', link: '/guide/brief-workflow' },
           ],
         },
       ],
@@ -69,6 +70,22 @@ export default defineConfig({
             {
               text: '新闻简报前端接入',
               link: '/development/news-brief-frontend',
+            },
+            {
+              text: '自定义简报工作流产品与体验评审',
+              link: '/development/brief-workflow-product',
+            },
+            {
+              text: '自定义简报工作流技术架构',
+              link: '/development/brief-workflow-architecture',
+            },
+            {
+              text: '自定义简报工作流实施与验收',
+              link: '/development/brief-workflow-implementation',
+            },
+            {
+              text: '自定义简报工作流产品复核',
+              link: '/development/brief-workflow-product-review',
             },
             { text: 'X 帖子模块设计', link: '/development/x-posts-design' },
             {

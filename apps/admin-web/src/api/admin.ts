@@ -28,6 +28,23 @@ import type {
   AdminXPostFeedPage,
   AdminXPostFilters,
   AdminXPostPreview,
+  AdminWorkflowCapabilitiesResponse,
+  AdminWorkflowDetail,
+  AdminWorkflowPreviewItem,
+  AdminWorkflowRunDetail,
+  AdminWorkflowRunItem,
+  AdminWorkflowSaveEditorDraftResponse,
+  AdminWorkflowSaveEditorLayoutResponse,
+  AdminWorkflowSchedulePreviewResponse,
+  AdminWorkflowSummary,
+  AdminWorkflowValidateResponse,
+  AdminWorkflowVersionItem,
+  WorkflowDeliveryMode,
+  WorkflowEditorDraft,
+  WorkflowEditorLayout,
+  WorkflowSpecV1,
+  WorkflowTraceDetails,
+  WorkflowWindowSpec,
   XPostsPage,
 } from '@contracts';
 
@@ -65,7 +82,10 @@ const STATUS_FALLBACKS: Record<number, string> = {
   403: '操作被拒绝，可能是只读模式或安全校验未通过',
   404: '管理接口不存在或管理后台未启用',
   409: '配置已被其他管理员修改，请核对最新值后重试',
+  410: '所选证据快照已过期，请重新触发实时试跑',
+  413: '提交的草稿或布局数据超出大小上限，请精简后重试',
   415: '请求格式不被接受，请刷新页面后重试',
+  422: '提交的定义或参数不满足语义要求，请检查后重试',
   429: '操作过于频繁，请稍后再试',
   500: '服务器内部错误，请稍后重试',
   503: '管理存储不可用（需要 MongoDB），请检查服务端数据库连接',
@@ -77,6 +97,8 @@ export class AdminApiError extends Error {
   readonly code?: AdminErrorCode;
   readonly fieldErrors?: AdminFieldError[];
   readonly currentRevision?: number;
+  readonly currentEditorRevision?: number;
+  readonly currentLayoutRevision?: number;
   readonly retryAfterSeconds?: number;
 
   constructor(
@@ -90,6 +112,8 @@ export class AdminApiError extends Error {
     this.code = details.body?.code;
     this.fieldErrors = details.body?.fieldErrors;
     this.currentRevision = details.body?.currentRevision;
+    this.currentEditorRevision = details.body?.currentEditorRevision;
+    this.currentLayoutRevision = details.body?.currentLayoutRevision;
     this.retryAfterSeconds =
       details.retryAfterSeconds ?? details.body?.retryAfterSeconds;
   }
@@ -122,6 +146,12 @@ function toErrorBody(raw: unknown): AdminErrorBody | undefined {
   if (typeof record.currentRevision === 'number') {
     body.currentRevision = record.currentRevision;
   }
+  if (typeof record.currentEditorRevision === 'number') {
+    body.currentEditorRevision = record.currentEditorRevision;
+  }
+  if (typeof record.currentLayoutRevision === 'number') {
+    body.currentLayoutRevision = record.currentLayoutRevision;
+  }
   if (typeof record.retryAfterSeconds === 'number') {
     body.retryAfterSeconds = record.retryAfterSeconds;
   }
@@ -150,8 +180,59 @@ function parseRetryAfter(value: string | null): number | undefined {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
+  /** 可选幂等键（用于工作流试跑、手动出刊、重试）。 */
+  idempotencyKey?: string;
+  /** 可选 AbortSignal（用于轮询中断）。 */
+  signal?: AbortSignal;
   /** 登录接口的 401 表示凭据错误，不能触发全局「回登录页」通知。 */
   redirectOnUnauthorized?: boolean;
+  /**
+   * 单次请求超时（毫秒）。默认 15s，避免网络挂死时 spinner 永转；
+   * 需要模型生成或外部连接测试的长耗时接口会显式放宽。
+   */
+  timeoutMs?: number;
+}
+
+/** 普通请求的默认超时。 */
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+/** 自然语言编译会调用模型（服务端 deadline 60s），前端留出余量。 */
+const AI_COMPILE_TIMEOUT_MS = 90_000;
+/** 部署配置试连同时探测 MongoDB / Redis，单目标超时 5s。 */
+const CONNECTION_TEST_TIMEOUT_MS = 30_000;
+
+/** `AbortSignal.timeout` 在目标浏览器/运行时缺失时的降级实现。 */
+function createTimeoutSignal(timeoutMs: number): AbortSignal {
+  if (typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(timeoutMs);
+  }
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), timeoutMs);
+  return controller.signal;
+}
+
+/** 合并调用方中断 signal 与超时 signal；`AbortSignal.any` 缺失时手动转发。 */
+function mergeAbortSignals(signals: AbortSignal[]): AbortSignal {
+  if (signals.length === 1) return signals[0];
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any(signals);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  for (const signal of signals) {
+    if (signal.aborted) {
+      controller.abort();
+      break;
+    }
+    signal.addEventListener('abort', abort, { once: true });
+  }
+  return controller.signal;
+}
+
+/** 是否是本次请求超时（而不是调用方主动取消）。 */
+function isTimeoutAbort(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'TimeoutError'
+  );
 }
 
 async function request<T>(
@@ -159,6 +240,8 @@ async function request<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const method = options.method ?? 'GET';
+  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const timeoutSignal = createTimeoutSignal(timeoutMs);
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
@@ -166,10 +249,16 @@ async function request<T>(
     method,
     headers,
     credentials: 'same-origin',
+    signal: options.signal
+      ? mergeAbortSignals([options.signal, timeoutSignal])
+      : timeoutSignal,
   };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(options.body);
+  }
+  if (options.idempotencyKey) {
+    headers['Idempotency-Key'] = options.idempotencyKey;
   }
   // 写请求统一带 CSRF 头；登录响应和会话恢复都会刷新内存中的令牌。
   if (method !== 'GET' && csrfToken) {
@@ -179,8 +268,17 @@ async function request<T>(
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, init);
-  } catch {
-    // fetch 只在网络层失败时抛错；HTTP 错误码统一走下面的错误体解析。
+  } catch (error) {
+    // fetch 只在网络层失败/中断时抛错；HTTP 错误码统一走下面的错误体解析。
+    if (options.signal?.aborted) {
+      throw new AdminApiError(0, '请求已取消');
+    }
+    if (isTimeoutAbort(error)) {
+      throw new AdminApiError(
+        0,
+        `请求超时（${Math.round(timeoutMs / 1000)} 秒未响应），请检查网络或服务状态`,
+      );
+    }
     throw new AdminApiError(0, '无法连接服务器，请检查网络或服务状态');
   }
 
@@ -226,15 +324,19 @@ export function describeAdminError(error: unknown): string {
       return '管理入口不存在或已关闭（ADMIN_MODE 不是 manage 时不可用）。';
     }
     if (error.status === 409) {
-      return '配置版本冲突：其他管理员已提交修改，请核对最新值后重试';
+      return (
+        error.message ||
+        '配置版本冲突：其他管理员已提交修改，请核对最新值后重试'
+      );
+    }
+    if (error.status === 410) {
+      return error.message || '所选证据快照已过期，请改用实时试跑';
     }
     if (error.status === 415) {
       return '请求格式不被接受（415），请刷新页面后重试。';
     }
-    if (error.status === 429) {
-      return error.retryAfterSeconds
-        ? `操作过于频繁，请在 ${error.retryAfterSeconds} 秒后重试`
-        : '操作过于频繁，请稍后重试';
+    if (error.status === 422) {
+      return error.message || '提交的定义或参数不满足语义要求，请修正后重试';
     }
     return error.message || `请求失败（HTTP ${error.status}）`;
   }
@@ -249,6 +351,15 @@ export function fieldErrorsToRecord(
   const record: Record<string, string> = {};
   for (const item of fieldErrors ?? []) record[item.field] = item.message;
   return record;
+}
+
+/**
+ * 是否属于可安全重试的瞬时错误：网络层失败（status 0，含超时）或服务端 5xx。
+ * 401/403/404/409/422 等明确业务错误不重试；轮询据此做有限退避。
+ */
+export function isRetryableAdminError(error: unknown): boolean {
+  if (!(error instanceof AdminApiError)) return false;
+  return error.status === 0 || error.status >= 500;
 }
 
 function rememberSession(info: AdminSessionInfo): AdminSessionInfo {
@@ -332,6 +443,7 @@ export function testDeploymentSettings(
   return request<AdminDeploymentTestResponse>('/deployment-settings/test', {
     method: 'POST',
     body: payload,
+    timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
   });
 }
 
@@ -469,4 +581,381 @@ export function revalidateXPostAccount(id: string): Promise<AdminXPostAccount> {
 
 function xPostAccountPath(id: string): string {
   return '/x-posts/accounts/' + encodeURIComponent(id);
+}
+
+/* ==================== 自定义简报工作流 ==================== */
+
+function workflowPath(id: string): string {
+  return '/workflows/' + encodeURIComponent(id);
+}
+
+export function getWorkflowCapabilities(): Promise<AdminWorkflowCapabilitiesResponse> {
+  return request<AdminWorkflowCapabilitiesResponse>('/workflows/capabilities');
+}
+
+export function previewWorkflowSchedule(body: {
+  plan: TaskSchedulePlan;
+  timezone: string;
+  window: WorkflowWindowSpec;
+}): Promise<AdminWorkflowSchedulePreviewResponse> {
+  return request<AdminWorkflowSchedulePreviewResponse>(
+    '/workflows/schedule-preview',
+    { method: 'POST', body },
+  );
+}
+
+export function listWorkflows(
+  filters: { includeArchived?: boolean; sourceDependency?: string } = {},
+): Promise<{ items: AdminWorkflowSummary[] }> {
+  const query = new URLSearchParams();
+  if (filters.includeArchived) query.set('includeArchived', 'true');
+  if (filters.sourceDependency) {
+    query.set('sourceDependency', filters.sourceDependency);
+  }
+  const qs = query.toString();
+  return request<{ items: AdminWorkflowSummary[] }>(
+    '/workflows' + (qs ? `?${qs}` : ''),
+  );
+}
+
+export function createWorkflow(body: {
+  slug: string;
+  name: string;
+  purpose?: string;
+  maintenanceNote?: string;
+  templateId?: string;
+  copyFromReleaseId?: string;
+  timezone?: string;
+}): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>('/workflows', { method: 'POST', body });
+}
+
+export function getWorkflowDetail(id: string): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(workflowPath(id));
+}
+
+/**
+ * 删除从未公开的私有草稿。
+ *
+ * 服务端已移除 `force` 参数：只允许删除 `everPublished=false && visible=false`
+ * 的草稿，曾公开或在线栏目会返回 409，需要改用下线 / 归档。
+ */
+export function deleteWorkflowDraft(
+  id: string,
+  baseRevision: number,
+): Promise<void> {
+  return request<void>(`${workflowPath(id)}?baseRevision=${baseRevision}`, {
+    method: 'DELETE',
+  });
+}
+
+export function updateWorkflowSettings(
+  id: string,
+  body: {
+    baseRevision: number;
+    name?: string;
+    purpose?: string;
+    maintenanceNote?: string;
+    dailyLimits?: {
+      searchCalls: number;
+      articleReads: number;
+      modelCalls: number;
+    };
+  },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/settings`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function saveWorkflowDraft(
+  id: string,
+  body: { baseRevision: number; spec: WorkflowSpecV1 },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/draft`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function saveWorkflowEditorDraft(
+  id: string,
+  body: {
+    baseRevision: number;
+    baseEditorRevision: number;
+    draft: WorkflowEditorDraft;
+    layout?: { baseLayoutRevision: number; value: WorkflowEditorLayout };
+  },
+): Promise<AdminWorkflowSaveEditorDraftResponse> {
+  return request<AdminWorkflowSaveEditorDraftResponse>(
+    `${workflowPath(id)}/editor-draft`,
+    { method: 'PATCH', body },
+  );
+}
+
+export function saveWorkflowEditorLayout(
+  id: string,
+  body: {
+    baseEditorRevision: number;
+    baseLayoutRevision: number;
+    layout: WorkflowEditorLayout;
+  },
+): Promise<AdminWorkflowSaveEditorLayoutResponse> {
+  return request<AdminWorkflowSaveEditorLayoutResponse>(
+    `${workflowPath(id)}/editor-layout`,
+    { method: 'PATCH', body },
+  );
+}
+
+export function resetWorkflowEditorDraft(
+  id: string,
+  body: { baseRevision: number; baseEditorRevision: number },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(
+    `${workflowPath(id)}/editor-draft/reset`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
+}
+
+export function validateWorkflowDraft(
+  id: string,
+  body: { draft: WorkflowEditorDraft },
+  signal?: AbortSignal,
+): Promise<AdminWorkflowValidateResponse> {
+  return request<AdminWorkflowValidateResponse>(
+    `${workflowPath(id)}/validate`,
+    {
+      method: 'POST',
+      body,
+      signal,
+    },
+  );
+}
+
+export function compileWorkflowDraft(
+  id: string,
+  body: {
+    instruction: string;
+    baseRevision: number;
+    baseEditorRevision?: number;
+    sampleJson?: unknown;
+  },
+): Promise<{
+  draftHash: string;
+  baseDraftHash?: string;
+  editorRevision?: number;
+  spec: WorkflowSpecV1 | null;
+  summary: string;
+  scheduleSuggestion?: {
+    plan: Record<string, unknown>;
+    timezone: string;
+  } | null;
+  issues: Array<{ path: string; code: string; message: string }>;
+}> {
+  return request(`${workflowPath(id)}/compile`, {
+    method: 'POST',
+    body,
+    timeoutMs: AI_COMPILE_TIMEOUT_MS,
+  });
+}
+
+export function triggerWorkflowPreview(
+  id: string,
+  body: {
+    draftHash: string;
+    inputMode: 'live' | 'replay';
+    snapshotId?: string;
+  },
+  idempotencyKey: string,
+  signal?: AbortSignal,
+): Promise<{ previewId: string; state: string }> {
+  return request(`${workflowPath(id)}/previews`, {
+    method: 'POST',
+    body,
+    idempotencyKey,
+    signal,
+  });
+}
+
+export function getWorkflowPreview(
+  id: string,
+  previewId: string,
+  signal?: AbortSignal,
+): Promise<AdminWorkflowPreviewItem> {
+  return request<AdminWorkflowPreviewItem>(
+    `${workflowPath(id)}/previews/${encodeURIComponent(previewId)}`,
+    { signal },
+  );
+}
+
+export function getWorkflowPreviewNode(
+  id: string,
+  previewId: string,
+  nodeId: string,
+  signal?: AbortSignal,
+): Promise<WorkflowTraceDetails> {
+  return request(
+    `${workflowPath(id)}/previews/${encodeURIComponent(previewId)}/nodes/${encodeURIComponent(nodeId)}`,
+    { signal },
+  );
+}
+
+export function publishWorkflowVersion(
+  id: string,
+  body: { baseRevision: number; draftHash: string; contractMajor: number },
+): Promise<{
+  releaseId: string;
+  releaseNo: number;
+  contractMajor: number;
+  activation: string;
+  editRevision: number;
+}> {
+  return request(`${workflowPath(id)}/publish`, { method: 'POST', body });
+}
+
+export function listWorkflowVersions(
+  id: string,
+): Promise<{ items: AdminWorkflowVersionItem[] }> {
+  return request(`${workflowPath(id)}/versions`);
+}
+
+export function rollbackWorkflowVersion(
+  id: string,
+  body: { baseRevision: number; targetReleaseId: string },
+): Promise<{
+  releaseId: string;
+  releaseNo: number;
+  contractMajor: number;
+  activation: string;
+  editRevision: number;
+}> {
+  return request(`${workflowPath(id)}/rollback`, { method: 'POST', body });
+}
+
+export function updateWorkflowVisibility(
+  id: string,
+  body: {
+    baseRevision: number;
+    visible: boolean;
+    releaseId?: string;
+    issueId?: string;
+    deliveryMode?: WorkflowDeliveryMode;
+    schedule?: {
+      enabled: boolean;
+      plan: TaskSchedulePlan | null;
+      timezone: string;
+    };
+  },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/visibility`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function updateWorkflowSchedule(
+  id: string,
+  body: {
+    baseRevision: number;
+    enabled: boolean;
+    plan: TaskSchedulePlan | null;
+    timezone: string;
+  },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/schedule`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function updateWorkflowLifecycle(
+  id: string,
+  body: { baseRevision: number; action: 'archive' | 'restore' },
+): Promise<AdminWorkflowDetail> {
+  return request<AdminWorkflowDetail>(`${workflowPath(id)}/lifecycle`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function triggerWorkflowRun(
+  id: string,
+  body: {
+    releaseId?: string;
+    correctsIssueId?: string;
+    snapshotId?: string;
+    fromPreviewId?: string;
+  },
+  idempotencyKey: string,
+): Promise<{ runId: string; state: string }> {
+  return request(`${workflowPath(id)}/runs`, {
+    method: 'POST',
+    body,
+    idempotencyKey,
+  });
+}
+
+export function listWorkflowRuns(
+  id: string,
+  query: { page?: number; limit?: number } = {},
+): Promise<{
+  items: AdminWorkflowRunItem[];
+  total: number;
+  page: number;
+  limit: number;
+}> {
+  const params = new URLSearchParams();
+  if (query.page !== undefined) params.set('page', String(query.page));
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const qs = params.toString();
+  return request(`${workflowPath(id)}/runs${qs ? `?${qs}` : ''}`);
+}
+
+export function getWorkflowRunDetail(
+  id: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<AdminWorkflowRunDetail> {
+  return request<AdminWorkflowRunDetail>(
+    `${workflowPath(id)}/runs/${encodeURIComponent(runId)}`,
+    { signal },
+  );
+}
+
+export function retryWorkflowRun(
+  id: string,
+  runId: string,
+  body: { expectedAttempt: number; reason?: string },
+  idempotencyKey: string,
+): Promise<{ runId: string; attemptSeq: number; state: string }> {
+  return request(
+    `${workflowPath(id)}/runs/${encodeURIComponent(runId)}/retry`,
+    { method: 'POST', body, idempotencyKey },
+  );
+}
+
+export function withdrawWorkflowRun(
+  id: string,
+  runId: string,
+  body: { reason: string },
+): Promise<AdminWorkflowRunItem> {
+  return request(
+    `${workflowPath(id)}/runs/${encodeURIComponent(runId)}/withdraw`,
+    { method: 'POST', body },
+  );
+}
+
+export function confirmWorkflowCorrection(
+  id: string,
+  runId: string,
+  body: { payloadHash: string },
+): Promise<AdminWorkflowRunItem> {
+  return request(
+    `${workflowPath(id)}/runs/${encodeURIComponent(runId)}/confirm-correction`,
+    { method: 'POST', body },
+  );
 }

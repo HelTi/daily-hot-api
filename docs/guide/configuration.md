@@ -19,7 +19,7 @@ BRIEF_ENABLED=false
 NEWS_BRIEF_ENABLED=false
 ```
 
-开发环境建议关闭自动调度（四个任务都保持停用），避免调试时批量抓取外部来源或意外调用付费的搜索与模型接口。
+开发环境建议关闭自动调度（默认四个任务都保持停用；启用自定义简报工作流后还有第五个系统任务 `workflow-dispatch`，同样建议先停用或改低频），避免调试时批量抓取外部来源或意外调用付费的搜索与模型接口。
 
 ## 推荐的生产配置
 
@@ -66,5 +66,6 @@ ADMIN_SESSION_SECRET=<生成结果>
 - `ALLOWED_DOMAIN` 用于 CORS 的 `origin`，公开 API 可使用 `*`，限定前端时填写完整 Origin。
 - 被列入 `NOT_ALLOWED_REFRESH_SOURCE` 的来源会忽略客户端的 `noCache=true`。
 - 被列入 `IGNORE_SAVE_SOURCES` 的来源仍可实时访问，但不会保存到历史数据库。
+- 自定义简报工作流默认关闭：`WORKFLOWS_ENABLED=false`。开启需要同时配置 `ADMIN_MODE=read|manage` 与 MongoDB；`WORKFLOWS_OFFICIAL_SOURCES` 是官网白名单 JSON（只有官方原文节点需要），修改后必须重启。完整说明见[自定义简报工作流](/guide/brief-workflow#启用前置)。
 
 所有字段、默认值和用途见[环境变量参考](/reference/environment-variables)。

@@ -292,7 +292,7 @@ CLI 管理的是自己启动的进程（通过状态目录里的 PID），不会
 
 ## 发布到 npm（维护者）
 
-当前已经以 `0.4.0` 发布。发布新版本前先更新版本号，并合并到 `main`：
+当前发布目标是 `0.5.0`：仓库 `package.json` 已改为 `0.5.0`，npm 上已发布的最新版本仍是 `0.4.0`。发布新版本前先确认版本号，并合并到 `main`：
 
 ```bash
 npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 major
@@ -300,6 +300,7 @@ npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 
 
 最近几个版本的变更：
 
+- `0.5.0`：新增**自定义简报工作流**——管理后台用内置模板与可视化画布编排「取数 → 筛选 → AI 提炼 → 投影」，按栏目自己的计划生成结构化简报，并交付公开阅读页 `/feeds` 与版本化只读 API `/api/feeds/{slug}/v{major}/{schema,latest,status}`（`X-Feed-*` 期次头、`Cache-Control: no-store`、CORS 暴露头）。默认关闭，需 `WORKFLOWS_ENABLED=true` + `ADMIN_MODE=read|manage` + MongoDB；新增 `WORKFLOWS_OFFICIAL_SOURCES` 官网白名单、6 个集合与 `workflow-dispatch` 系统任务、栏目日额度账本，曾公开栏目只能下架/归档且 slug 永不复用。同批发布前修复：热榜窗口采样在抓取晚于窗口截止时不再产出空刊（`sampling=window` 按 `asOf` 归一观测时间）；官网抓取适配 Node 24 `autoSelectFamily` 的 `{ all: true }` lookup 回调，修复 `ERR_INVALID_IP_ADDRESS`；管理端排期保存改用 `editRevision` 作为 `baseRevision`（不再必现 409）；「上一档」窗口按计划频率定位真实档期，修复 `expectedFor` 与耗时；新增编译期契约交叉校验（shape ↔ JSON Schema ↔ `ai.extract` ↔ readerView），拒绝同主版不兼容修订。`views/` 新增 3 个阅读页模板；npm 包约 1.2 MiB。
 - `0.4.0`：定时任务中心支持在线设置自动执行计划——按分钟、小时、每天、每周或每月选择执行时间，服务端编译并校验 Cron，保存到新集合 `task_schedules`（按任务键的版本化配置，无 TTL），本实例立即重建 Cron、其他 `read`/`manage` 实例 15 秒内同步，支持停用自动执行；四个调度器（热榜抓取、每日简报、新闻简报、X 帖子扫描）统一由 `TaskSchedulesService` 注册，任务页改为「任务概览 / 执行记录」标签页，新增 `PATCH /api/admin/tasks/:taskKey/schedule` 与 `POST /api/admin/tasks/schedule/preview`。未保存过计划的实例继续使用 `.env` 启动默认值；已保存的旧计划保留原 Cron 与时区，在后台重新选择执行时间后改为按服务器时区执行。X 监控账号支持删除：`DELETE /api/admin/x-posts/accounts/:id`（软删除，`removedAt`，停止同步并从访客页移除，已存档帖子保留，可重新添加）；后台帖子浏览可按账号存档搜索已移出账号。无新增环境变量；npm 包约 850 kB。
 - `0.3.0`：新增 X 帖子监控——管理员在后台维护监控名单，按账号间隔增量同步并把帖子与引用帖快照幂等存档，访客通过 `/x-posts` 与 `/api/x-posts/*` 读取本地存档；新增 `X_POSTS_ENABLED` / `SOCIALDATA_API_KEY` / `SOCIALDATA_TIMEOUT_MS` / `X_POSTS_DAILY_REQUEST_LIMIT` 环境变量，所有供应商调用共享每日请求额度并在后台展示用量。管理后台同步增强：运行时配置按模块分组（17 个键）并支持 X 帖子、模型接口地址在线配置，新增部署连接配置（`deployment-settings.json`，重启后生效）。npm 包包含管理后台前端资源，约 800 kB。
 - `0.2.0`：新增可选管理后台 `/admin/`——运行时配置覆盖（12 个键）、变更记录、定时任务中心（分页执行记录、手动触发、下次自动执行时间）；新增 `ADMIN_MODE` / `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_ORIGIN` / `ADMIN_SESSION_SECRET` 环境变量与 `task_runs` 执行记录（TTL 30 天）。管理后台依赖 MongoDB，没有数据库时保持 `ADMIN_MODE=off`；npm 包因前端静态资源增大到约 675 kB。
