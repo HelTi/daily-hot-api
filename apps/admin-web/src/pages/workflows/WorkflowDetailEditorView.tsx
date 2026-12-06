@@ -308,9 +308,11 @@ export function WorkflowDetailEditorView({
     hasPendingEditorDraft || editor.isDraftDirty;
   const showLayoutChangesInHeader =
     activeTab !== 'workbench' && !editor.isDraftDirty && editor.isLayoutDirty;
-  const canvasPreview =
+  const isTrackedPreview =
     currentPreview?.workflowId === workflowId &&
-    currentPreview.previewId === previewPoll.trackedPreviewId &&
+    currentPreview.previewId === previewPoll.trackedPreviewId;
+  const canvasPreview =
+    isTrackedPreview &&
     currentPreview.draftHash === server.draftHash &&
     !hasUnappliedCanvasChanges &&
     (currentPreview.state === 'success' ||
@@ -377,8 +379,13 @@ export function WorkflowDetailEditorView({
 
   /** 保存并通过校验后触发实时试跑 / 快照回放。 */
   const handleSaveAndPreview = async (inputMode: 'live' | 'replay') => {
+    const isLive = inputMode === 'live';
     setDebugTab('preview');
-    setDebugOpen(true);
+    setDebugOpen(!isLive);
+    if (isLive) {
+      setActiveTab('workbench');
+      setViewMode('canvas');
+    }
     let latestWorkflow = editor.server ?? server;
 
     if (editor.isDraftDirty) {
@@ -401,12 +408,19 @@ export function WorkflowDetailEditorView({
       await editor.saveLayout();
     }
 
-    await previewPoll.start({
-      draftHash: latestWorkflow.draftHash,
-      inputMode,
-      snapshotId:
-        inputMode === 'replay' ? (effectiveSnapshotId ?? undefined) : undefined,
-    });
+    await previewPoll.start(
+      {
+        draftHash: latestWorkflow.draftHash,
+        inputMode,
+        snapshotId: isLive ? undefined : (effectiveSnapshotId ?? undefined),
+      },
+      isLive
+        ? () => {
+            setDebugTab('preview');
+            setDebugOpen(true);
+          }
+        : undefined,
+    );
   };
 
   const handleOpenPublishWizard = async () => {
@@ -1671,6 +1685,7 @@ export function WorkflowDetailEditorView({
         preview={currentPreview}
         isPreviewStale={isPreviewStale}
         previewRunning={isSavingAny || previewPoll.polling}
+        animateNodeStatuses={isTrackedPreview}
         previewError={previewPoll.error}
         onLocateIssue={handleLocateIssue}
         onTriggerLivePreview={

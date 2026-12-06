@@ -55,6 +55,7 @@ export interface WorkflowPreviewPanelProps {
   preview: AdminWorkflowPreviewItem | null;
   isPreviewStale: boolean;
   previewRunning?: boolean;
+  animateNodeStatuses: boolean;
   onTriggerLivePreview?: () => void;
   onApplyCompiledSuggestion: (spec: WorkflowSpecV1) => void;
   onApplyScheduleSuggestion?: (
@@ -85,6 +86,7 @@ export function WorkflowPreviewPanel({
   preview,
   isPreviewStale,
   previewRunning = false,
+  animateNodeStatuses,
   onTriggerLivePreview,
   onApplyCompiledSuggestion,
   onApplyScheduleSuggestion,
@@ -180,6 +182,7 @@ export function WorkflowPreviewPanel({
           workflowId={workflowId}
           preview={preview}
           previewRunning={previewRunning}
+          animateNodeStatuses={animateNodeStatuses}
           nodeDisplayNames={nodeDisplayNameMap}
           onLocateNode={onLocateNode}
         />

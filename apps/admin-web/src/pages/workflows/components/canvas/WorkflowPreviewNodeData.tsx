@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
-import { AimOutlined, CopyOutlined } from '@ant-design/icons';
+import {
+  AimOutlined,
+  CheckCircleOutlined,
+  ClockCircleOutlined,
+  CloseCircleOutlined,
+  CopyOutlined,
+  ExclamationCircleOutlined,
+  MinusCircleOutlined,
+  StepForwardOutlined,
+  SyncOutlined,
+} from '@ant-design/icons';
 import {
   Alert,
   App as AntdApp,
@@ -29,16 +39,43 @@ import { WORKFLOW_PORT_LABELS } from './workflowCanvasHelpers';
 
 const STEP_STATUS: Record<
   WorkflowTraceStatus,
-  { label: string; color: string }
+  { label: string; color: string; icon: typeof AimOutlined }
 > = {
-  pending: { label: '等待', color: 'default' },
-  running: { label: '执行中', color: 'processing' },
-  ok: { label: '完成', color: 'success' },
-  empty: { label: '空结果', color: 'default' },
-  partial: { label: '部分完成', color: 'warning' },
-  failed: { label: '失败', color: 'error' },
-  skipped: { label: '跳过', color: 'default' },
+  pending: { label: '等待', color: 'default', icon: ClockCircleOutlined },
+  running: { label: '执行中', color: 'processing', icon: SyncOutlined },
+  ok: { label: '完成', color: 'success', icon: CheckCircleOutlined },
+  empty: { label: '空结果', color: 'default', icon: MinusCircleOutlined },
+  partial: {
+    label: '部分完成',
+    color: 'warning',
+    icon: ExclamationCircleOutlined,
+  },
+  failed: { label: '失败', color: 'error', icon: CloseCircleOutlined },
+  skipped: { label: '跳过', color: 'default', icon: StepForwardOutlined },
 };
+
+function TraceStatusTag({
+  status,
+  animate,
+  announce = false,
+}: {
+  status: WorkflowTraceStatus;
+  animate: boolean;
+  announce?: boolean;
+}) {
+  const { label, color, icon: Icon } = STEP_STATUS[status];
+  return (
+    <Tag
+      className="wf-trace-status"
+      color={color}
+      data-motion={animate ? status : undefined}
+      icon={<Icon aria-hidden="true" className="wf-trace-status-icon" />}
+      role={announce ? 'status' : undefined}
+    >
+      {label}
+    </Tag>
+  );
+}
 
 function TraceJson({ sample }: { sample: WorkflowTraceSample }) {
   const { message } = AntdApp.useApp();
@@ -78,12 +115,14 @@ export function WorkflowPreviewNodeData({
   workflowId,
   preview,
   previewRunning,
+  animateNodeStatuses,
   nodeDisplayNames,
   onLocateNode,
 }: {
   workflowId: string;
   preview: AdminWorkflowPreviewItem | null;
   previewRunning: boolean;
+  animateNodeStatuses: boolean;
   nodeDisplayNames: ReadonlyMap<string, string>;
   onLocateNode?: (nodeId: string) => void;
 }) {
@@ -148,7 +187,10 @@ export function WorkflowPreviewNodeData({
       ? '简报输出终点'
       : (nodeDisplayNames.get(step.nodeId) ?? formatNodeKind(step.kind));
   const details = requestKey && loaded?.key === requestKey ? loaded : null;
-  const status = STEP_STATUS[activeStep.status];
+  const isRunning =
+    animateNodeStatuses && previewRunning && preview?.state === 'running';
+  const shouldAnimateStatus = (status: WorkflowTraceStatus) =>
+    status === 'running' ? isRunning : status === 'ok' && animateNodeStatuses;
 
   return (
     <div className="wf-trace-panel">
@@ -160,6 +202,9 @@ export function WorkflowPreviewNodeData({
               type="button"
               className="wf-trace-node"
               aria-pressed={step.nodeId === nodeId}
+              aria-current={
+                isRunning && step.status === 'running' ? 'step' : undefined
+              }
               onClick={() => setSelectedId(step.nodeId)}
             >
               <span className="wf-trace-node-name">
@@ -167,9 +212,10 @@ export function WorkflowPreviewNodeData({
               </span>
               <span className="wf-trace-node-meta">
                 <code>#{step.nodeId}</code>
-                <Tag color={STEP_STATUS[step.status].color}>
-                  {STEP_STATUS[step.status].label}
-                </Tag>
+                <TraceStatusTag
+                  status={step.status}
+                  animate={shouldAnimateStatus(step.status)}
+                />
               </span>
             </button>
           ))}
@@ -177,11 +223,22 @@ export function WorkflowPreviewNodeData({
         <Select
           className="wf-trace-node-select"
           aria-label="选择试跑节点"
+          virtual={false}
           value={nodeId}
           onChange={setSelectedId}
           options={steps.map((step, index) => ({
             value: step.nodeId,
-            label: `${index + 1}. ${displayName(step)} · ${STEP_STATUS[step.status].label}`,
+            label: (
+              <span className="wf-trace-select-option">
+                <span className="wf-trace-select-name">
+                  {index + 1}. {displayName(step)}
+                </span>
+                <TraceStatusTag
+                  status={step.status}
+                  animate={shouldAnimateStatus(step.status)}
+                />
+              </span>
+            ),
           }))}
         />
 
@@ -206,7 +263,11 @@ export function WorkflowPreviewNodeData({
             </Flex>
             <Flex align="center" wrap gap={6} className="wf-trace-node-meta">
               <code>#{activeStep.nodeId}</code>
-              <Tag color={status.color}>{status.label}</Tag>
+              <TraceStatusTag
+                status={activeStep.status}
+                animate={shouldAnimateStatus(activeStep.status)}
+                announce
+              />
               {activeStep.durationMs !== null && (
                 <span>{activeStep.durationMs} ms</span>
               )}

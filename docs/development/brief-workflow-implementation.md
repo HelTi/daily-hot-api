@@ -371,7 +371,7 @@ npm pack --dry-run
    - `WorkflowOutputInspector`：选中 `__output__` 时编辑交付方式（`reader_and_api` / `api_only`）、输出字段绑定、语义声明、阅读卡片映射及可折叠的高级 JSON Schema / Shape 视图。
    - 流程设置与计划：独立抽屉/面板编辑时间窗口、必查来源、空结果/部分覆盖容错策略及单次预算；执行计划继续复用 `TaskSchedulePicker`、IANA 时区选择器与 `schedule-preview`。
 2. **上游字段选择器（`WorkflowFieldPicker`）**：根据当前图拓扑计算目标节点或 `__output__` 可达上游输出的 `row.*` 与 `evidence.*` 字段，以“节点显示名 → 中文字段名（类型）”呈现并写入标准引用路径；当上游断开、节点删除或字段改名/改类型时，立即标记失效引用。
-3. **校验与调试抽屉（`WorkflowDebugDrawer`）**。从工具栏按需打开，测试运行直接进入结果页签。
+3. **校验与调试抽屉（`WorkflowDebugDrawer`）**。从工具栏按需打开。测试运行时在画布显示进度，试跑结束后自动打开结果页签。
    - `WorkflowValidationPanel`：汇总前端即时约束与服务端 `validate` / `editor-draft` 返回的 `issues`，点击带 `nodeId` / `edgeId` 的问题自动平移视口、选中对应元素并打开右侧面板。
    - `WorkflowPreviewPanel`：分栏展示读者卡片预览（复用 `WorkflowReaderPreview` 点击摘要联动高亮证据）、返回 JSON、来源漏斗诊断与证据快照；严格绑定 `previewId / draftHash`，当存在待修复草稿或本地业务内容变更时显示“对应较早版本”，仅拖动布局不显示过期；自然语言编译确认后作为单次编辑事务写入画布，复用同名节点已有坐标并为新增节点补位；画布有未生效改动但触发正式出刊时弹窗提示本次使用已发布版本。
    - `WorkflowPreviewNodeData`：测试运行默认展示节点状态、用时、入参与出参。执行器的 `WorkflowPreviewTraceRecorder` 为私有试跑收集有界样本，轮询响应携带摘要，选中节点时加载对应详情。验收覆盖运行中读入参、完成后读出参、失败节点、回放跳过采集、旧记录兼容与管理会话鉴权。

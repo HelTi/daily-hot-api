@@ -39,10 +39,10 @@ export function useWorkflowPreviewPolling(
     setPolling(false);
   }, []);
 
-  useEffect(() => stop, [stop]);
+  useEffect(() => stop, [stop, workflowId]);
 
   const pollExistingPreview = useCallback(
-    (previewId: string) => {
+    (previewId: string, onTerminal?: () => void) => {
       stop();
       setError(null);
       setTrackedPreviewId(previewId);
@@ -61,17 +61,18 @@ export function useWorkflowPreviewPolling(
           );
           if (controller.signal.aborted) return;
           setPreview(detail);
-          if (detail.state === 'success') {
-            setPolling(false);
-            // 两次轮询之间完成的传递仍有时间播放一次。
-            timerRef.current = setTimeout(() => {
-              timerRef.current = null;
-              setTrackedPreviewId(null);
-            }, 900);
-            return;
-          }
-          if (detail.state === 'failed') {
-            stop();
+          if (detail.state === 'success' || detail.state === 'failed') {
+            if (detail.state === 'success') {
+              setPolling(false);
+              // 两次轮询之间完成的传递仍有时间播放一次。
+              timerRef.current = setTimeout(() => {
+                timerRef.current = null;
+                setTrackedPreviewId(null);
+              }, 900);
+            } else {
+              stop();
+            }
+            onTerminal?.();
             return;
           }
         } catch (err) {
@@ -109,26 +110,38 @@ export function useWorkflowPreviewPolling(
   }, [initialPreview, pollExistingPreview]);
 
   const start = useCallback(
-    async (input: {
-      draftHash: string;
-      inputMode: 'live' | 'replay';
-      snapshotId?: string;
-    }) => {
+    async (
+      input: {
+        draftHash: string;
+        inputMode: 'live' | 'replay';
+        snapshotId?: string;
+      },
+      onTerminal?: () => void,
+    ) => {
       stop();
+      const controller = new AbortController();
+      abortRef.current = controller;
       setError(null);
       setPolling(true);
       try {
         const key = createIdempotencyKey();
-        const accepted = await triggerWorkflowPreview(workflowId, input, key);
+        const accepted = await triggerWorkflowPreview(
+          workflowId,
+          input,
+          key,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return null;
         hydratedPreviewIdRef.current = accepted.previewId;
         setPreview((previous) =>
           previous?.previewId === accepted.previewId ? previous : null,
         );
-        pollExistingPreview(accepted.previewId);
+        pollExistingPreview(accepted.previewId, onTerminal);
         return accepted.previewId;
       } catch (err) {
+        if (controller.signal.aborted) return null;
         setError(describeAdminError(err));
-        setPolling(false);
+        stop();
         return null;
       }
     },

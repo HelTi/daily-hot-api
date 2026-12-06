@@ -33,6 +33,7 @@ interface WorkflowDebugDrawerProps {
   preview: AdminWorkflowPreviewItem | null;
   isPreviewStale: boolean;
   previewRunning: boolean;
+  animateNodeStatuses: boolean;
   previewError: string | null;
   previewActions?: ReactNode;
   onLocateIssue: (target: { nodeId?: string; edgeId?: string }) => void;
@@ -62,6 +63,7 @@ export function WorkflowDebugDrawer({
   preview,
   isPreviewStale,
   previewRunning,
+  animateNodeStatuses,
   previewError,
   previewActions,
   onLocateIssue,
@@ -134,6 +136,7 @@ export function WorkflowDebugDrawer({
                   preview={preview}
                   isPreviewStale={isPreviewStale}
                   previewRunning={previewRunning}
+                  animateNodeStatuses={animateNodeStatuses}
                   onTriggerLivePreview={onTriggerLivePreview}
                   onApplyCompiledSuggestion={onApplyCompiledSuggestion}
                   onApplyScheduleSuggestion={onApplyScheduleSuggestion}

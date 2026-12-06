@@ -693,11 +693,13 @@ export function triggerWorkflowPreview(
     snapshotId?: string;
   },
   idempotencyKey: string,
+  signal?: AbortSignal,
 ): Promise<{ previewId: string; state: string }> {
   return request(`${workflowPath(id)}/previews`, {
     method: 'POST',
     body,
     idempotencyKey,
+    signal,
   });
 }
 
