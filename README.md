@@ -1,6 +1,6 @@
 # daily-hot-api
 
-一个基于 NestJS 的每日热榜聚合 API 服务，支持多个平台的热榜数据获取，支持手动部署，pm2部署、docker部署，支持定时保存热点数据与备份数据，支持查询历史热点数据，支持AI分析数据生成深度简报。
+一个基于 NestJS 的每日热榜聚合与 AI 简报 API 服务：聚合 60+ 平台热榜并定时持久化，支持历史热点查询、RSS 订阅、X（Twitter）帖子监控，以及可视化编排的自定义简报工作流；内置管理后台与 CLI，可用 Docker / PM2 自托管。
 
 📖 [在线文档](https://helti.github.io/daily-hot-api/) · [快速开始](./docs/guide/getting-started.md) · [API 参考](./docs/reference/api.md) · [管理后台](./docs/guide/admin-console.md) · [开发指南](./docs/development/architecture.md)
 
