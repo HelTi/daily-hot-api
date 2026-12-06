@@ -131,6 +131,20 @@ describe('installPathScopedCors', () => {
     expect(res.headers['Access-Control-Expose-Headers']).toBeUndefined();
   });
 
+  it('treats path prefixes case-insensitively like Express routing', () => {
+    const mw = buildMiddleware('*');
+    // Express 路由大小写不敏感：大写路径同样会命中管理/公开路由。
+    const adminRes = invoke(mw, '/API/ADMIN/workflows');
+    expect(adminRes.nextCalled).toBe(true);
+    expect(adminRes.headers['Access-Control-Allow-Origin']).toBeUndefined();
+
+    const feedsRes = invoke(mw, '/API/FEEDS/ai-tool-updates/v1/latest');
+    expect(feedsRes.nextCalled).toBe(true);
+    expect(feedsRes.headers['Access-Control-Expose-Headers']).toBe(
+      'X-Feed-Issue, X-Feed-As-Of, X-Feed-Release, X-Feed-Coverage, X-Feed-Observed-Through',
+    );
+  });
+
   it('omits all CORS headers on /api/admin/* routes', () => {
     const mw = buildMiddleware('*');
     const getRes = invoke(mw, '/api/admin/workflows');

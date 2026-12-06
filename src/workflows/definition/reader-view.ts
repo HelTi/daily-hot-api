@@ -6,6 +6,7 @@ import type {
   WorkflowReaderViewModel,
   WorkflowValidationIssue,
 } from '../workflow.types';
+import type { ContractBindingTypes } from './contract-consistency';
 import { VERIFIED_EVIDENCE_URL_BINDINGS } from './limits';
 import type { ShapeBindingIndex } from './projector';
 
@@ -19,6 +20,11 @@ function unescapePointer(segment: string): string {
 
 function isValidJsonPointer(pointer: string): boolean {
   return pointer === '' || pointer.startsWith('/');
+}
+
+/** 阅读卡片渲染器只能读取具体路径；带 `*` 的路径会静默渲染 0 条。 */
+function containsWildcardSegment(pointer: string): boolean {
+  return pointer.split('/').includes('*');
 }
 
 function normalizeRelativePointer(base: string, relative: string): string {
@@ -80,6 +86,7 @@ function checkItemFields(
   itemObjectBase: string,
   readerView: WorkflowReaderView,
   shapeIndex: ShapeBindingIndex,
+  bindingTypes: ContractBindingTypes | undefined,
   issues: WorkflowValidationIssue[],
 ): void {
   if (shapeIndex.nodeKinds[itemObjectBase] !== 'object') {
@@ -98,6 +105,17 @@ function checkItemFields(
       code: 'reader_view_invalid_title',
       message: '选择条目标题：title 必须指向条目中的公开字段',
     });
+  } else if (bindingTypes) {
+    const titleType = bindingTypes.types[titlePath];
+    if (titleType !== 'string' || bindingTypes.nullable.has(titlePath)) {
+      issues.push({
+        path: '/output/readerView/title',
+        code: 'reader_view_invalid_title_type',
+        message: `选择条目标题：title 必须绑定非空的字符串字段（当前为 ${
+          titleType ?? '未知类型'
+        }${bindingTypes.nullable.has(titlePath) ? '，且可能为 null' : ''}）`,
+      });
+    }
   }
 
   const sourceUrlPath = normalizeRelativePointer(
@@ -124,6 +142,16 @@ function checkItemFields(
           code: 'reader_view_invalid_optional_field',
           message: `阅读映射字段 ${optionalKey} 必须指向条目中的公开字段`,
         });
+      } else if (
+        bindingTypes &&
+        bindingTypes.types[targetPath] !== undefined &&
+        bindingTypes.types[targetPath] !== 'string'
+      ) {
+        issues.push({
+          path: `/output/readerView/${optionalKey}`,
+          code: 'reader_view_invalid_optional_field_type',
+          message: `阅读映射字段 ${optionalKey} 必须绑定字符串字段（当前为 ${bindingTypes.types[targetPath]}）`,
+        });
       }
     }
   }
@@ -136,6 +164,7 @@ export function validateReaderView(
   deliveryMode: WorkflowDeliveryMode,
   readerView: WorkflowReaderView | null | undefined,
   shapeIndex: ShapeBindingIndex,
+  bindingTypes?: ContractBindingTypes,
 ): WorkflowValidationIssue[] {
   const issues: WorkflowValidationIssue[] = [];
 
@@ -159,6 +188,15 @@ export function validateReaderView(
       });
       return issues;
     }
+    if (containsWildcardSegment(readerView.items)) {
+      issues.push({
+        path: '/output/readerView/items',
+        code: 'reader_view_unsupported_items_pointer',
+        message:
+          '列表阅读映射 items 不能包含通配符 "*"：阅读卡片渲染器只支持根数组或具体路径，请改用分组布局（grouped）',
+      });
+      return issues;
+    }
     if (shapeIndex.nodeKinds[readerView.items] !== 'each') {
       issues.push({
         path: '/output/readerView/items',
@@ -168,11 +206,26 @@ export function validateReaderView(
       return issues;
     }
     const itemObjectBase = `${readerView.items}/*`;
-    checkItemFields(itemObjectBase, readerView, shapeIndex, issues);
+    checkItemFields(
+      itemObjectBase,
+      readerView,
+      shapeIndex,
+      bindingTypes,
+      issues,
+    );
     return issues;
   }
 
   if (readerView.layout === 'grouped') {
+    if (containsWildcardSegment(readerView.items)) {
+      issues.push({
+        path: '/output/readerView/items',
+        code: 'reader_view_unsupported_items_pointer',
+        message:
+          '分组阅读映射 items 是分组对象内的相对路径，不能包含通配符 "*"',
+      });
+      return issues;
+    }
     if (!isValidJsonPointer(readerView.groups)) {
       issues.push({
         path: '/output/readerView/groups',
@@ -216,7 +269,13 @@ export function validateReaderView(
       return issues;
     }
 
-    checkItemFields(`${itemsArrayPath}/*`, readerView, shapeIndex, issues);
+    checkItemFields(
+      `${itemsArrayPath}/*`,
+      readerView,
+      shapeIndex,
+      bindingTypes,
+      issues,
+    );
     return issues;
   }
 

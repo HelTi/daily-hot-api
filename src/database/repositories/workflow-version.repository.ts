@@ -118,6 +118,11 @@ export class WorkflowVersionRepository {
       .exec();
   }
 
+  /** 删除刚创建但未能提交进版本链头的孤儿版本（并发冲突补偿）。 */
+  async deleteById(releaseId: string): Promise<void> {
+    await this.model.deleteOne({ _id: releaseId }).exec();
+  }
+
   async deleteByWorkflow(workflowId: string): Promise<void> {
     await this.model.deleteMany({ workflowId }).exec();
   }

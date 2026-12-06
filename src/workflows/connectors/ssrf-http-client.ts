@@ -47,6 +47,41 @@ export interface SsrfFetchResult {
   byteLength: number;
 }
 
+export interface PinnedAddress {
+  address: string;
+  family: number;
+}
+
+type PinnedLookupCallback = (
+  err: NodeJS.ErrnoException | null,
+  address: string | PinnedAddress[],
+  family?: number,
+) => void;
+
+/**
+ * 构造绑定到已校验 IP 的 DNS lookup（DNS Pinning）。
+ *
+ * Node 20+ 的 `autoSelectFamily` 默认开启，`https.request`/`net.connect` 会以
+ * `{ all: true }` 调用自定义 lookup，此时回调必须返回 `LookupAddress[]`；
+ * 仍按旧式 `(address, family)` 返回会抛 `ERR_INVALID_IP_ADDRESS`，导致所有
+ * 官网原文抓取失败。这里按 `options.all` 同时兼容两种回调契约。
+ */
+export function createPinnedLookup(
+  pinned: PinnedAddress,
+): (
+  hostname: string,
+  options: { all?: boolean },
+  callback: PinnedLookupCallback,
+) => void {
+  return (_hostname, options, callback) => {
+    if (options?.all) {
+      callback(null, [{ address: pinned.address, family: pinned.family }]);
+      return;
+    }
+    callback(null, pinned.address, pinned.family);
+  };
+}
+
 export type DnsResolverFn = (
   hostname: string,
 ) => Promise<Array<{ address: string; family: number }>>;
@@ -338,7 +373,7 @@ export class SsrfHttpClient {
   private performSingleHttpsRequest(
     url: URL,
     hostname: string,
-    pinned: { address: string; family: number },
+    pinned: PinnedAddress,
     timeoutMs: number,
     maxBytes: number,
     externalSignal?: AbortSignal,
@@ -351,6 +386,13 @@ export class SsrfHttpClient {
         byteLength: number;
       }
   > {
+    // 取消可能发生在 DNS 解析期间；此时若继续创建请求并在已 abort 分支里
+    // destroy(err)，错误监听尚未注册会触发 unhandled 'error' 并让进程退出。
+    if (externalSignal?.aborted) {
+      return Promise.reject(
+        new SsrfFetchError('official_network_error', '请求已取消'),
+      );
+    }
     return new Promise((resolve, reject) => {
       const req = https.request(
         {
@@ -367,10 +409,8 @@ export class SsrfHttpClient {
             'User-Agent': 'daily-hot-api-workflow/1.0 (+official-read)',
             'Accept-Encoding': 'identity',
           },
-          // 强制绑定到刚刚校验过的公网 IP，杜绝 DNS Rebinding
-          lookup: (_host, _opts, cb) => {
-            cb(null, pinned.address, pinned.family);
-          },
+          // 强制绑定到刚刚校验过的公网 IP，杜绝 DNS Rebinding。
+          lookup: createPinnedLookup(pinned),
           timeout: timeoutMs,
         },
         (res) => {
@@ -477,7 +517,9 @@ export class SsrfHttpClient {
       };
       if (externalSignal) {
         if (externalSignal.aborted) {
-          onAbort();
+          // 尚未注册 error 监听，必须无错误地销毁，避免 unhandled 'error'。
+          req.destroy();
+          reject(new SsrfFetchError('official_network_error', '请求已取消'));
           return;
         }
         externalSignal.addEventListener('abort', onAbort, { once: true });

@@ -28,7 +28,11 @@ import {
   type ChatCompletionAdapter,
 } from './ai-workflow.client';
 import { QuotaLedgerService } from './quota-ledger.service';
-import { computeWorkflowWindow, previewScheduleWindows } from './window';
+import {
+  computeWorkflowWindow,
+  findPreviousScheduledSlot,
+  previewScheduleWindows,
+} from './window';
 import {
   WorkflowExecutorService,
   diffJsonPayloads,
@@ -278,6 +282,63 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
         '2026-12-04T00:30:00.000Z',
       );
       expect(prevSlot.truncatedByMaxHours).toBe(false);
+    });
+
+    it('finds the real previous slot for hourly and monthly plans (regression: 500-slot scan truncation)', () => {
+      // 按小时计划：asOf=13:30Z 的上一档必须是 13:00Z，而不是旧实现返回的 09:00Z
+      const hourly = findPreviousScheduledSlot(
+        '0 * * * *',
+        'Asia/Shanghai',
+        new Date('2026-12-15T13:30:00.000Z'),
+        168,
+      );
+      expect(hourly.previousSlot?.toISOString()).toBe(
+        '2026-12-15T13:00:00.000Z',
+      );
+      expect(hourly.hitMaxHoursBound).toBe(false);
+
+      // 月度计划：上一档是真实发行时刻 12-01 09:00 上海时间（01:00Z），
+      // 不能把 maxHours 下界（now-168h）伪装成档期，也不能返回 null。
+      const monthly = findPreviousScheduledSlot(
+        '0 9 1 * *',
+        'Asia/Shanghai',
+        new Date('2026-12-15T01:30:00.000Z'),
+        168,
+      );
+      expect(monthly.previousSlot?.toISOString()).toBe(
+        '2026-12-01T01:00:00.000Z',
+      );
+      expect(monthly.hitMaxHoursBound).toBe(true);
+
+      // 同一月度计划在 maxHours 能覆盖的范围内不应标记截断
+      const monthlyWithinBound = findPreviousScheduledSlot(
+        '0 9 1 * *',
+        'Asia/Shanghai',
+        new Date('2026-12-05T01:30:00.000Z'),
+        336,
+      );
+      expect(monthlyWithinBound.previousSlot?.toISOString()).toBe(
+        '2026-12-01T01:00:00.000Z',
+      );
+      expect(monthlyWithinBound.hitMaxHoursBound).toBe(false);
+    });
+
+    it('clamps previous_slot window to maxHours while keeping the real slot separately', () => {
+      const computed = computeWorkflowWindow(
+        {
+          mode: 'previous_slot',
+          initialHours: 24,
+          maxHours: 96,
+          basis: 'observedAt',
+        },
+        new Date('2026-12-15T01:30:00.000Z'),
+        { cronExpression: '0 9 1 * *', timezone: 'Asia/Shanghai' },
+      );
+      // 真实上一档为 12-01T01:00Z，距 asOf 超过 96h，窗口按 maxHours 截断
+      expect(computed.windowStart.toISOString()).toBe(
+        '2026-12-11T01:30:00.000Z',
+      );
+      expect(computed.truncatedByMaxHours).toBe(true);
     });
 
     it('rejects minutes frequency and previews next 3 slots & 7-day count with DST timezone', () => {
@@ -1112,6 +1173,77 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
       });
     });
 
+    it('keeps window-sampled hot list items when execution runs after asOf (regression: hot templates published empty issues)', async () => {
+      const asOf = new Date('2026-12-01T08:30:00+08:00');
+      const windowStart = new Date('2026-11-30T08:30:00+08:00');
+      // 定时槽位/手动受理后总是晚于 asOf 才真正执行；旧实现会把所有条目过滤掉。
+      const executedAt = new Date(asOf.getTime() + 2_000);
+
+      const fetchHotData = jest.fn((source: string) =>
+        Promise.resolve({
+          sourceName: source,
+          success: true,
+          duration: 5,
+          savedCount: 2,
+          totalCount: 2,
+          items: [
+            {
+              title: '甲1',
+              url: 'https://example.org/a/1',
+              timestamp: asOf.getTime() - 1_000,
+            },
+            {
+              title: '甲2',
+              url: 'https://example.org/a/2',
+              timestamp: asOf.getTime() - 2_000,
+            },
+          ],
+        }),
+      );
+
+      const harness = buildHarness({ fetchHotData });
+      const windowSpec = clone(HOT_LIST_DIGEST_ARRAY_SPEC);
+      windowSpec.nodes = [
+        {
+          id: 'hot',
+          kind: 'hot.list',
+          inputs: [],
+          params: { sources: ['cls'], topPerSource: 10, sampling: 'window' },
+        },
+      ];
+      windowSpec.coverage.requiredInputs = ['hot'];
+      windowSpec.output.rows = 'hot';
+
+      const result = await harness.executor.execute({
+        workflowId: 'wf-hot-window-regression',
+        runId: randomUUID(),
+        attemptSeq: 1,
+        spec: windowSpec,
+        windowStart,
+        asOf,
+        dailyLimits: { searchCalls: 0, articleReads: 0, modelCalls: 0 },
+        now: () => executedAt,
+      });
+
+      expect(result.state).toBe('success');
+      expect(result.outcome).toBe('edition');
+      expect(result.validItemCount).toBe(2);
+      expect(result.payload).toEqual([
+        {
+          title: '甲1',
+          url: 'https://example.org/a/1',
+          source: 'cls',
+        },
+        {
+          title: '甲2',
+          url: 'https://example.org/a/2',
+          source: 'cls',
+        },
+      ]);
+      // window 采样不记录实时 observedThrough
+      expect(result.observedThrough).toBeNull();
+    });
+
     it('diffs nested JSON payloads cleanly for replay comparison', () => {
       expect(
         diffJsonPayloads(OFFICIAL_SAMPLE_PAYLOAD, {
@@ -1390,7 +1522,17 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
             },
           },
         ],
-        output: clone(OFFICIAL_ANNOUNCEMENTS_SPEC.output),
+        // 该用例允许缺发布时间的条目，契约必须同步声明 publishedAt 可空：
+        // 否则静态一致性校验会拒绝“编译通过但可能输出 null”的定义。
+        output: (() => {
+          const output = clone(OFFICIAL_ANNOUNCEMENTS_SPEC.output);
+          const updates = output.schema.properties!.updates;
+          updates.items!.properties!.publishedAt = {
+            type: ['string', 'null'],
+            format: 'date-time',
+          };
+          return output;
+        })(),
       };
 
       const directRes = await harness.executor.execute({

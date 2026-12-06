@@ -2,12 +2,18 @@ import { z } from 'zod';
 import type {
   WorkflowCompiledHashes,
   WorkflowDeliveryMode,
+  WorkflowNodeKind,
   WorkflowNodeSpec,
   WorkflowPortType,
   WorkflowSpecV1,
   WorkflowValidationIssue,
 } from '../workflow.types';
 import { computeWorkflowHashes } from './canonical-hash';
+import {
+  type ContractBindingTypes,
+  buildContractBindingTypes,
+  validateContractConsistency,
+} from './contract-consistency';
 import {
   EVIDENCE_META_FIELDS,
   WORKFLOW_HARD_LIMITS,
@@ -25,6 +31,18 @@ import { validateReaderView } from './reader-view';
 import { compileRestrictedSchema } from './schema-validator';
 
 const windowBasisSchema = z.enum(['publishedAt', 'observedAt']);
+
+/**
+ * 必查输入只能指向有“可用/不可用”语义的采集节点。若允许指向
+ * `evidence.select` 等处理节点，上游采集全部失败时它仍被视为可用，
+ * 栏目会把“没查清”发成“正常零命中”空刊。
+ */
+const ACQUISITION_NODE_KINDS = new Set<WorkflowNodeKind>([
+  'web.search',
+  'official.read',
+  'hot.list',
+  'history.read',
+]);
 
 const fixedWindowSchema = z
   .object({
@@ -509,6 +527,13 @@ export function compileWorkflowSpec(
         message: `必查输入 "${reqId}" 无法到达最终输出节点 "${outputRowsId}"`,
         nodeId: reqId,
       });
+    } else if (!ACQUISITION_NODE_KINDS.has(nodeMap.get(reqId)!.kind)) {
+      issues.push({
+        path: `/coverage/requiredInputs/${i}`,
+        code: 'coverage_required_input_not_acquisition',
+        message: `必查输入 "${reqId}" 必须指向采集节点（web.search / official.read / hot.list / history.read），处理节点无法表达“上游是否可用”`,
+        nodeId: reqId,
+      });
     }
   }
 
@@ -588,6 +613,33 @@ export function compileWorkflowSpec(
     );
   }
 
+  // 交叉校验输出投影、公开契约与节点产出字段的类型一致性。
+  // 只分别校验 shape 与 schema 会放过“编译通过但运行必然 output_invalid”的定义，
+  // 而这类修改会作为同主版修订被立即激活，导致下一期起每期执行失败。
+  let bindingTypes: ContractBindingTypes | undefined;
+  if (shapeCheck.issues.length === 0) {
+    bindingTypes = buildContractBindingTypes({
+      shapeIndex: shapeCheck.index,
+      nodes: normalizedNodes,
+      outputRowsId,
+    });
+    if (schemaCompile.ok) {
+      const consistency = validateContractConsistency({
+        shapeIndex: shapeCheck.index,
+        schema: parsed.output.schema as WorkflowSpecV1['output']['schema'],
+        nodes: normalizedNodes,
+        outputRowsId,
+      });
+      bindingTypes = consistency.bindingTypes;
+      issues.push(
+        ...consistency.issues.map((issue) => ({
+          ...issue,
+          nodeId: issue.nodeId ?? WORKFLOW_OUTPUT_NODE_ID,
+        })),
+      );
+    }
+  }
+
   // 校验 readerView
   const effectiveDeliveryMode: WorkflowDeliveryMode =
     options?.deliveryMode ?? parsed.output.deliveryMode ?? 'reader_and_api';
@@ -597,6 +649,7 @@ export function compileWorkflowSpec(
         effectiveDeliveryMode,
         parsed.output.readerView,
         shapeCheck.index,
+        bindingTypes,
       ).map((issue) => ({
         ...issue,
         nodeId: issue.nodeId ?? WORKFLOW_OUTPUT_NODE_ID,

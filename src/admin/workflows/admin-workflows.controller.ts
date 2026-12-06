@@ -114,13 +114,8 @@ export class AdminWorkflowsController {
   removeDraft(
     @Param('id') id: string,
     @Query('baseRevision') baseRevisionRaw: string,
-    @Query('force') forceRaw?: string,
   ) {
-    return this.service.deleteDraft(
-      id,
-      Number(baseRevisionRaw),
-      forceRaw === 'true',
-    );
+    return this.service.deleteDraft(id, Number(baseRevisionRaw));
   }
 
   @Patch(':id/settings')

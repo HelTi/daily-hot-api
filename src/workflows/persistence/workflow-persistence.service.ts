@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { TaskSchedulePlan } from '../../admin/contracts';
+import { isMongoDuplicate } from '../../database/mongo-error';
 import { WorkflowEvidenceRepository } from '../../database/repositories/workflow-evidence.repository';
 import { WorkflowPreviewRepository } from '../../database/repositories/workflow-preview.repository';
 import { WorkflowQuotaUsageRepository } from '../../database/repositories/workflow-quota-usage.repository';
@@ -166,6 +167,8 @@ function checkMajorContractCompatibility(
  */
 @Injectable()
 export class WorkflowPersistenceService {
+  private readonly logger = new Logger(WorkflowPersistenceService.name);
+
   constructor(
     private readonly workflows: WorkflowRepository,
     private readonly versions: WorkflowVersionRepository,
@@ -299,22 +302,39 @@ export class WorkflowPersistenceService {
       (await this.versions.findLatestReleaseNo(workflow._id)) + 1;
     const deps = extractDependencies(compiled.compiled.spec);
 
-    const version = await this.versions.createImmutable({
-      id: releaseId,
-      workflowId: workflow._id,
-      releaseNo,
-      parentReleaseId: workflow.latestReleaseId,
-      contractMajor: input.contractMajor,
-      spec: compiled.compiled.spec,
-      draftHash,
-      schemaHash,
-      semanticsHash,
-      acquisitionHash,
-      nodeDependencies: deps.nodeDependencies,
-      sourceDependencies: deps.sourceDependencies,
-      createdBy: input.actor,
-      createdAt: input.now ?? new Date(),
-    });
+    let version: WorkflowVersion;
+    try {
+      version = await this.versions.createImmutable({
+        id: releaseId,
+        workflowId: workflow._id,
+        releaseNo,
+        parentReleaseId: workflow.latestReleaseId,
+        contractMajor: input.contractMajor,
+        spec: compiled.compiled.spec,
+        draftHash,
+        schemaHash,
+        semanticsHash,
+        acquisitionHash,
+        nodeDependencies: deps.nodeDependencies,
+        sourceDependencies: deps.sourceDependencies,
+        createdBy: input.actor,
+        createdAt: input.now ?? new Date(),
+      });
+    } catch (error) {
+      // 并发保存执行版本时两个请求可能拿到同一个 releaseNo（唯一索引兜底），
+      // 应返回可重试的 409 而不是被统一映射成 503“存储不可用”。
+      if (isMongoDuplicate(error)) {
+        return {
+          ok: false,
+          code: 'revision_conflict',
+          message: '保存执行版本时发生并发冲突，请刷新后重试',
+          currentRevision: workflow.editRevision,
+          currentEditorRevision: workflow.editorRevision ?? 0,
+          currentLayoutRevision: workflow.layoutRevision ?? 0,
+        };
+      }
+      throw error;
+    }
 
     const committed = await this.workflows.commitReleaseHead({
       workflowId: workflow._id,
@@ -326,6 +346,14 @@ export class WorkflowPersistenceService {
     });
 
     if (!committed.ok) {
+      // 版本已写入但未能提交进链头：删除本次创建的孤儿版本，避免它出现在版本历史里。
+      await this.versions.deleteById(version._id).catch((error: unknown) => {
+        this.logger.warn(
+          `清理未提交的执行版本失败（${version._id}）：${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
       if (committed.reason === 'editor_draft_pending') {
         return {
           ok: false,
@@ -429,23 +457,38 @@ export class WorkflowPersistenceService {
     const releaseNo =
       (await this.versions.findLatestReleaseNo(workflow._id)) + 1;
 
-    const version = await this.versions.createImmutable({
-      id: releaseId,
-      workflowId: workflow._id,
-      releaseNo,
-      parentReleaseId: workflow.latestReleaseId,
-      restoredFromReleaseId: target._id,
-      contractMajor: target.contractMajor,
-      spec: target.spec,
-      draftHash: target.draftHash,
-      schemaHash: target.schemaHash,
-      semanticsHash: target.semanticsHash,
-      acquisitionHash: target.acquisitionHash,
-      nodeDependencies: target.nodeDependencies,
-      sourceDependencies: target.sourceDependencies,
-      createdBy: input.actor,
-      createdAt: input.now ?? new Date(),
-    });
+    let version: WorkflowVersion;
+    try {
+      version = await this.versions.createImmutable({
+        id: releaseId,
+        workflowId: workflow._id,
+        releaseNo,
+        parentReleaseId: workflow.latestReleaseId,
+        restoredFromReleaseId: target._id,
+        contractMajor: target.contractMajor,
+        spec: target.spec,
+        draftHash: target.draftHash,
+        schemaHash: target.schemaHash,
+        semanticsHash: target.semanticsHash,
+        acquisitionHash: target.acquisitionHash,
+        nodeDependencies: target.nodeDependencies,
+        sourceDependencies: target.sourceDependencies,
+        createdBy: input.actor,
+        createdAt: input.now ?? new Date(),
+      });
+    } catch (error) {
+      if (isMongoDuplicate(error)) {
+        return {
+          ok: false,
+          code: 'revision_conflict',
+          message: '回滚版本时发生并发冲突，请刷新后重试',
+          currentRevision: workflow.editRevision,
+          currentEditorRevision: workflow.editorRevision ?? 0,
+          currentLayoutRevision: workflow.layoutRevision ?? 0,
+        };
+      }
+      throw error;
+    }
 
     const committed = await this.workflows.commitReleaseHead({
       workflowId: workflow._id,
@@ -457,6 +500,13 @@ export class WorkflowPersistenceService {
     });
 
     if (!committed.ok) {
+      await this.versions.deleteById(version._id).catch((error: unknown) => {
+        this.logger.warn(
+          `清理未提交的回滚版本失败（${version._id}）：${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
       if (committed.reason === 'editor_draft_pending') {
         return {
           ok: false,
@@ -624,11 +674,21 @@ export class WorkflowPersistenceService {
       };
     }
 
-    await this.results.stampFirstIssuePublished(
-      workflow._id,
-      firstIssue._id,
-      now,
-    );
+    // 公开状态已经原子提交；首期 issuedAt 属于展示元数据的补写，
+    // 失败不应让客户端收到 503 后重试（重试会得到 409 的自相矛盾状态）。
+    try {
+      await this.results.stampFirstIssuePublished(
+        workflow._id,
+        firstIssue._id,
+        now,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `补写首期 issuedAt 失败（${firstIssue._id}）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
 
     return { ok: true, workflow: committed.workflow };
   }

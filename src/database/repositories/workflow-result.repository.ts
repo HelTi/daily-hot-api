@@ -927,6 +927,8 @@ export class WorkflowResultRepository {
         workflowId: workflow._id,
         contractMajor: batch.major,
         state: 'success',
+        // 已撤回的期次不再算作“本档已检查/已交付”，否则读者会看到更旧一期被标“当前最新”。
+        withdrawnAt: null,
         outcome: { $in: ['edition', 'no_change'] },
         $or: [{ _id: batch.firstIssueId }, inBatchCheckFilter],
       })
@@ -944,6 +946,33 @@ export class WorkflowResultRepository {
           '_id' | 'asOf' | 'lastCheckedAt' | 'outcome' | 'issuedAt'
         >
       >()
+      .exec();
+  }
+
+  /**
+   * 共享公开查询：某主版本当前公开批次最近一次失败尝试。
+   * 公开状态用它实现“本轮已确认失败立即显示延迟”，而不是等宽限期走完。
+   */
+  findLatestFailedCheck(
+    workflow: Pick<Workflow, '_id' | 'publication'>,
+    major: number,
+  ): Promise<Pick<WorkflowResult, '_id' | 'asOf' | 'lastCheckedAt'> | null> {
+    const batch = findBatchForMajor(workflow, major);
+    if (!batch || !workflow.publication.cycleId) {
+      return Promise.resolve(null);
+    }
+    return this.model
+      .findOne({
+        workflowId: workflow._id,
+        contractMajor: batch.major,
+        cycleId: workflow.publication.cycleId,
+        batchId: batch.batchId,
+        state: 'failed',
+        ...(batch.closedAt ? { startedAt: { $lte: batch.closedAt } } : {}),
+      })
+      .sort({ asOf: -1, lastCheckedAt: -1, _id: -1 })
+      .select({ _id: 1, asOf: 1, lastCheckedAt: 1 })
+      .lean<Pick<WorkflowResult, '_id' | 'asOf' | 'lastCheckedAt'>>()
       .exec();
   }
 

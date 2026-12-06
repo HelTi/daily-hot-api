@@ -20,6 +20,8 @@ export interface ShapeBindingIndex {
   nodeKinds: Record<string, ShapeNodeKindTag>;
   // 每个标量字段输出路径对应的源字段绑定，例如 /updates/<item>/sourceUrl -> evidence.canonicalUrl。
   fieldBindings: Record<string, string>;
+  // 每个 groupBy 输出路径对应的分组字段绑定，例如 /groups -> evidence.source。
+  groupByBindings: Record<string, string>;
 }
 
 interface ShapeScope {
@@ -31,6 +33,7 @@ interface ShapeWalkState {
   fieldCount: number;
   nodeKinds: Record<string, ShapeNodeKindTag>;
   fieldBindings: Record<string, string>;
+  groupByBindings: Record<string, string>;
 }
 
 function escapePointer(segment: string): string {
@@ -276,6 +279,9 @@ function walkShape(
       issues,
     );
     state.nodeKinds[outputPath] = 'groupBy';
+    if (typeof groupConfig.by === 'string' && groupConfig.by.trim() !== '') {
+      state.groupByBindings[outputPath] = groupConfig.by;
+    }
     walkShape(
       groupConfig.item,
       `${specPath}/groupBy/item`,
@@ -343,6 +349,7 @@ export function validateShapeBindings(
     fieldCount: 0,
     nodeKinds: {},
     fieldBindings: {},
+    groupByBindings: {},
   };
 
   walkShape(
@@ -361,6 +368,7 @@ export function validateShapeBindings(
     index: {
       nodeKinds: state.nodeKinds,
       fieldBindings: state.fieldBindings,
+      groupByBindings: state.groupByBindings,
     },
   };
 }

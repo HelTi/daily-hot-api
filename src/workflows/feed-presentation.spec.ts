@@ -169,6 +169,59 @@ describe('feed-presentation', () => {
     expect(pastGrace.updateState).toBe('delayed');
   });
 
+  it('uses the real previous hourly slot for expectedFor and delay detection (regression: 500-slot truncation)', () => {
+    const wf = makeWorkflow({
+      schedulePlan: { frequency: 'hours', interval: 1, minute: 0 },
+      cronExpression: '0 * * * *',
+    });
+    const batch = makeBatch();
+    // 上一期是 12:00Z（20:00 上海时间），13:00Z 档期尚未交付
+    const oldEdition = makeEdition({
+      asOf: new Date('2026-12-15T12:00:00.000Z'),
+      issuedAt: new Date('2026-12-15T12:01:00.000Z'),
+    });
+    const status = computeFeedStatus({
+      workflow: wf,
+      major: 1,
+      batch,
+      latestEdition: oldEdition,
+      latestCheck: null,
+      now: new Date('2026-12-15T13:30:00.000Z'),
+    });
+
+    // 旧实现会把上一档算成 4–5 小时前并误判为 current
+    expect(status.expectedFor).toBe('2026-12-15T13:00:00.000Z');
+    expect(status.updateState).toBe('delayed');
+  });
+
+  it('does not report a healthy monthly channel as delayed (regression: monthly previous slot)', () => {
+    const wf = makeWorkflow({
+      schedulePlan: { frequency: 'monthly', dayOfMonth: 1, time: '09:00' },
+      cronExpression: '0 9 1 * *',
+    });
+    const batch = makeBatch();
+    // 12-01 09:00 上海时间（01:00Z）正常出刊，12-15 查询
+    const edition = makeEdition({
+      asOf: new Date('2026-12-01T01:00:00.000Z'),
+      issuedAt: new Date('2026-12-01T01:01:00.000Z'),
+    });
+    const status = computeFeedStatus({
+      workflow: wf,
+      major: 1,
+      batch,
+      latestEdition: edition,
+      latestCheck: {
+        asOf: new Date('2026-12-01T01:00:00.000Z'),
+        lastCheckedAt: new Date('2026-12-01T01:01:00.000Z'),
+        outcome: 'edition',
+      },
+      now: new Date('2026-12-15T02:00:00.000Z'),
+    });
+
+    expect(status.expectedFor).toBe('2026-12-01T01:00:00.000Z');
+    expect(status.updateState).toBe('current');
+  });
+
   it('keeps current when no_change check covers expected slot and surfaces lastChecked info', () => {
     const wf = makeWorkflow();
     const batch = makeBatch();
@@ -236,6 +289,43 @@ describe('feed-presentation', () => {
     ]);
     expect(presentation.coverageFootnote).toContain('部分可选来源暂不可用');
     expect(presentation.migratedToHref).toBe('/feeds/ai-tool-updates');
+  });
+
+  it('summarizes hourly plans with the real `hours` frequency enum', () => {
+    expect(
+      formatScheduleSummary(
+        { frequency: 'hours', interval: 1, minute: 0 },
+        true,
+      ),
+    ).toBe('每小时更新');
+    expect(
+      formatScheduleSummary(
+        { frequency: 'hours', interval: 6, minute: 30 },
+        true,
+      ),
+    ).toBe('每 6 小时更新');
+    expect(formatScheduleSummary(null, true)).toBe('按需更新');
+  });
+
+  it('marks the current slot delayed immediately when a failed attempt exists', () => {
+    const wf = makeWorkflow({
+      schedulePlan: { frequency: 'hours', interval: 1, minute: 0 },
+      cronExpression: '0 * * * *',
+    });
+    const oldEdition = makeEdition({
+      asOf: new Date('2026-12-15T12:00:00.000Z'),
+    });
+    const status = computeFeedStatus({
+      workflow: wf,
+      major: 1,
+      batch: makeBatch(),
+      latestEdition: oldEdition,
+      latestCheck: null,
+      // 13:00Z 档失败，当前 13:05Z 仍在 10 分钟宽限期内
+      latestFailedCheck: { asOf: new Date('2026-12-15T13:00:00.000Z') },
+      now: new Date('2026-12-15T13:05:00.000Z'),
+    });
+    expect(status.updateState).toBe('delayed');
   });
 
   it('handles fixed issue view, none contentState, and timezone label fallbacks', () => {

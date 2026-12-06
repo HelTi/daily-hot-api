@@ -33,7 +33,9 @@ export function installPathScopedCors(
   allowedDomain: string,
 ): void {
   app.use((req, res, next) => {
-    const path = req.path;
+    // Express 路由匹配大小写不敏感，这里做同样的规范化，
+    // 避免 /API/ADMIN/* 被当作公开 API 下发 CORS 头。
+    const path = req.path.toLowerCase();
     const isAdminRequest =
       path === ADMIN_API_PREFIX || path.startsWith(`${ADMIN_API_PREFIX}/`);
 

@@ -632,6 +632,8 @@ export class WorkflowExecutorService {
           topPerSource: params.topPerSource,
           sampling: params.sampling,
           now: nowFn(),
+          // window 采样按运行窗口截止归一观测时间；执行时刻晚于 asOf 时不丢条目
+          windowAsOf: input.asOf,
           memo: hotMemo,
         });
         nodeAvailability.set(nodeId, hotOut.available);
@@ -758,9 +760,10 @@ export class WorkflowExecutorService {
       }
     }
 
-    // 2. 必查输入整体可用性判定（未核实输入整体不可用时绝不进入空刊或模型提取）
+    // 2. 必查输入整体可用性判定（未核实输入整体不可用时绝不进入空刊或模型提取）；
+    //    没有可用性记录的节点（如把处理节点误配为必查输入）一律按不可用处理。
     for (const reqId of compiled.spec.coverage.requiredInputs) {
-      if (nodeAvailability.get(reqId) === false) {
+      if (nodeAvailability.get(reqId) !== true) {
         return this.failedResult({
           errorCode: 'coverage_incomplete',
           errorMessage: `必查输入 "${reqId}" 不可用，已保留上期内容`,

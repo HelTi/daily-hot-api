@@ -37,15 +37,26 @@ export class HotHistoryConnector {
   /**
    * `hot.list` 节点：复用 FetchHotDataTask（尊重来源启停配置与历史写入规则），
    * 同次运行内通过 `memo` 合并重复来源抓取；`sampling='live'` 时记录 `observedThrough`。
+   *
+   * `sampling='window'` 表示按本次运行的窗口口径消费当次刷新结果：抓取发生在
+   * `asOf` 之后（定时槽位或手动受理时刻 vs 实际执行时刻），此时条目的观测时间
+   * 必须归一为窗口截止 `windowAsOf`，否则会被 `(windowStart, asOf]` 全部过滤，
+   * 让热榜类栏目稳定产出“正常空刊”。`live` 仍保留真实观测时间并记录
+   * `observedThrough`，由执行器放宽窗口右界。
    */
   async readHotLists(input: {
     sources: string[];
     topPerSource: number;
     sampling: 'window' | 'live';
     now: Date;
+    /** 运行窗口截止时刻（asOf）；window 采样时作为条目的观测时间。 */
+    windowAsOf?: Date;
     memo?: Map<string, Promise<FetchResult>>;
   }): Promise<HotHistoryOutput> {
     const memo = input.memo ?? new Map<string, Promise<FetchResult>>();
+    const observedAt = (
+      input.sampling === 'live' ? input.now : (input.windowAsOf ?? input.now)
+    ).toISOString();
     const items: WorkflowEvidenceItem[] = [];
     const sourceStatuses: HotSourceRunStatus[] = [];
     let succeededSources = 0;
@@ -91,7 +102,7 @@ export class HotHistoryConnector {
           canonicalUrl: canonical,
           title: row.title.trim(),
           excerpt: row.desc?.trim() || '',
-          observedAt: input.now.toISOString(),
+          observedAt,
           publishedAt: ts,
           publishedAtSource: ts ? 'hot-source' : 'none',
         });

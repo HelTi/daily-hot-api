@@ -192,12 +192,14 @@ export class FeedsPublicService implements OnApplicationBootstrap {
       slug,
       major,
     );
-    const [latestEdition, latestCheck] = await this.withStorage(() =>
-      Promise.all([
-        this.results.findLatestPublicEdition(workflow, major),
-        this.results.findLatestPublicCheck(workflow, major),
-      ]),
-    );
+    const [latestEdition, latestCheck, latestFailedCheck] =
+      await this.withStorage(() =>
+        Promise.all([
+          this.results.findLatestPublicEdition(workflow, major),
+          this.results.findLatestPublicCheck(workflow, major),
+          this.results.findLatestFailedCheck(workflow, major),
+        ]),
+      );
 
     return computeFeedStatus({
       workflow,
@@ -205,6 +207,7 @@ export class FeedsPublicService implements OnApplicationBootstrap {
       batch,
       latestEdition,
       latestCheck,
+      latestFailedCheck,
       now,
     });
   }
@@ -286,16 +289,17 @@ export class FeedsPublicService implements OnApplicationBootstrap {
       );
     }
 
-    const [latestCheck, recentRaw, editionVersion] = await this.withStorage(
-      () =>
+    const [latestCheck, latestFailedCheck, recentRaw, editionVersion] =
+      await this.withStorage(() =>
         Promise.all([
           this.results.findLatestPublicCheck(workflow, displayMajor),
+          this.results.findLatestFailedCheck(workflow, displayMajor),
           this.results.listRecentPublicEditions(workflow, activeMajor, 10),
           targetEdition
             ? this.versions.findById(targetEdition.releaseId)
             : Promise.resolve(null),
         ]),
-    );
+      );
 
     const status = computeFeedStatus({
       workflow,
@@ -303,6 +307,7 @@ export class FeedsPublicService implements OnApplicationBootstrap {
       batch: displayBatch,
       latestEdition: targetEdition,
       latestCheck,
+      latestFailedCheck,
       now,
     });
     const presentation = presentReaderStatus(status, { isFixedIssue });

@@ -154,7 +154,7 @@ export function formatScheduleSummary(
   }
   const freq = plan.frequency;
   const time = typeof plan.time === 'string' ? plan.time : '09:00';
-  if (freq === 'hourly') {
+  if (freq === 'hours' || freq === 'hourly') {
     const interval =
       typeof plan.interval === 'number' && plan.interval > 1
         ? plan.interval
@@ -203,6 +203,8 @@ export function computeFeedStatus(params: {
     outcome: WorkflowRunOutcome | null;
   } | null;
   expectedSlotState?: 'none' | 'running' | 'failed';
+  /** 当前公开批次最近一次失败尝试（用于“本轮已确认失败立即显示延迟”）。 */
+  latestFailedCheck?: { asOf: Date } | null;
   now?: Date;
 }): PublicFeedStatusDto {
   const now = params.now ?? new Date();
@@ -248,10 +250,14 @@ export function computeFeedStatus(params: {
       const latestEditionCoversSlot =
         latestEdition !== null &&
         latestEdition.asOf.getTime() >= expectedForDate.getTime();
+      const failedForExpectedSlot =
+        params.expectedSlotState === 'failed' ||
+        (params.latestFailedCheck != null &&
+          params.latestFailedCheck.asOf.getTime() >= expectedForDate.getTime());
 
       if (latestCheckCoversSlot || latestEditionCoversSlot) {
         updateState = 'current';
-      } else if (params.expectedSlotState === 'failed') {
+      } else if (failedForExpectedSlot) {
         updateState = 'delayed';
       } else if (
         now.getTime() - expectedForDate.getTime() <=

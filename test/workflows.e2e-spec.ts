@@ -388,6 +388,12 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
       const wfId: string = created.body.id;
       const draftHash: string = created.body.draftHash;
 
+      // 5b. 内联请求体校验：非法 dailyLimits 必须在写库前被拒绝，且列表仍可读
+      await adminWrite('patch', `/${wfId}/settings`)
+        .send({ baseRevision: created.body.editRevision, dailyLimits: null })
+        .expect(400);
+      await adminRead('').expect(200);
+
       // 6. 触发实时试跑并轮询到完成
       let releaseExtraction: () => void = () => undefined;
       pauseNextExtraction = new Promise<void>((resolve) => {
@@ -479,7 +485,16 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
         previewDetail.payload,
       );
 
-      // 7. 发布 v1 不可变版本
+      // 7. 发布 v1 不可变版本（先验证非法主版本号被拒绝）
+      const badMajor = await adminWrite('post', `/${wfId}/publish`)
+        .send({
+          baseRevision: created.body.editRevision,
+          draftHash,
+          contractMajor: 0,
+        })
+        .expect(422);
+      expect(badMajor.body.code).toBe('workflow_invalid_contract_major');
+
       const publishedVer = await adminWrite('post', `/${wfId}/publish`)
         .send({
           baseRevision: created.body.editRevision,
@@ -532,6 +547,13 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
         .expect(200);
       expect(madeVisible.body.visible).toBe(true);
       expect(madeVisible.body.activeMajor).toBe(1);
+
+      // 10b. 曾公开栏目不可物理删除（force 参数已移除/忽略，仍返回 409）
+      const deletePublished = await adminWrite(
+        'delete',
+        `/${wfId}?baseRevision=${madeVisible.body.editRevision}&force=true`,
+      ).expect(409);
+      expect(deletePublished.body.code).toBe('workflow_already_published');
 
       // 11. 验证公开 JSON API（schema / latest / status + Cache-Control + CORS Expose-Headers + X-Feed-*）
       const schemaRes = await api()
@@ -622,6 +644,8 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
         .get('/api/feeds/ai-tool-updates/v1/status')
         .expect(200);
       expect(statusAfterWithdraw.body.contentState).toBe('none');
+      // 撤回的期次不再算作“本档已检查”：checkOutcome 必须清空
+      expect(statusAfterWithdraw.body.checkOutcome).toBeNull();
 
       // 14. 取消公开：公开页与公开 API 立即 404
       await adminWrite('patch', `/${wfId}/visibility`)
@@ -639,6 +663,25 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
         .get('/api/feeds/ai-tool-updates/v1/latest')
         .expect(404);
       expect(afterUnpubApi.headers['cache-control']).toBe('no-store');
+
+      // 15. 归档后停止受理新的试跑与运行重试
+      const afterUnpub = await adminRead(`/${wfId}`).expect(200);
+      await adminWrite('patch', `/${wfId}/lifecycle`)
+        .send({ baseRevision: afterUnpub.body.editRevision, action: 'archive' })
+        .expect(200);
+      const archivedPreview = await adminWrite('post', `/${wfId}/previews`)
+        .set('Idempotency-Key', randomUUID())
+        .send({ draftHash, inputMode: 'live' })
+        .expect(409);
+      expect(archivedPreview.body.code).toBe('workflow_archived');
+      const archivedRetry = await adminWrite(
+        'post',
+        `/${wfId}/runs/${runId}/retry`,
+      )
+        .set('Idempotency-Key', randomUUID())
+        .send({ expectedAttempt: 1 })
+        .expect(409);
+      expect(archivedRetry.body.code).toBe('workflow_archived');
     }, 30_000);
 
     it('supports legacy workflows without migration, pending canvas drafts, 409 guards, and immutable preview snapshots across mid-flight canvas edits', async () => {

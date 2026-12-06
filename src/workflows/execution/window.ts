@@ -5,7 +5,12 @@ import { compileSchedulePlan } from '../../task-schedules/task-schedule-plan';
 import type { WorkflowWindowSpec } from '../workflow.types';
 
 const HOUR_MS = 3_600_000;
-const SEVEN_DAYS_MS = 7 * 24 * HOUR_MS;
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * HOUR_MS;
+const SEVEN_DAYS_MS = 7 * DAY_MS;
+
+/** 无法识别 cron 频率时的保守回溯窗口（覆盖月度计划的最大间隔）。 */
+const FALLBACK_PROBE_MS = 62 * DAY_MS;
 
 export const ALLOWED_WORKFLOW_FREQUENCIES = new Set<
   TaskSchedulePlan['frequency']
@@ -15,6 +20,13 @@ export interface ComputedWorkflowWindow {
   windowStart: Date;
   asOf: Date;
   truncatedByMaxHours: boolean;
+}
+
+export interface PreviousScheduledSlotResult {
+  /** 严格早于 `asOf` 的实际上一档计划时刻；估算窗口内没有档期时为 null。 */
+  previousSlot: Date | null;
+  /** 上一档距 `asOf` 超过 `maxHours`（窗口应按 `maxHours` 截断）。 */
+  hitMaxHoursBound: boolean;
 }
 
 export interface ScheduleWindowPreviewItem {
@@ -50,20 +62,63 @@ export function compileWorkflowSchedulePlan(
   return compileSchedulePlan(plan);
 }
 
+/** 解析星号、步长（星号斜杠 n）与固定值；无法解析时返回 null。 */
+function cronFieldStep(field: string): number | null {
+  if (field === '*') return 1;
+  const step = /^\*\/(\d+)$/.exec(field);
+  return step ? Number(step[1]) : null;
+}
+
 /**
- * 精确查找严格早于 `asOf` 的同一计划上一档执行时刻（使用 cron 库显式传 IANA 时区，
- * 兼容夏令时跳变，搜索上界由 `maxHours` 限定）。
+ * 估算同一 cron 表达式相邻两档之间的最大间隔，用于确定回溯起点。
+ *
+ * 工作流计划由 `compileSchedulePlan` 生成，只可能是按小时/天/周/月四类；
+ * 该函数必须覆盖它们的最坏间隔（月度 `dayOfMonth=31` 相邻档可达 59 天），
+ * 否则会漏掉真实上一档，退回按 `maxHours` 截断的旧缺陷。
+ */
+function estimateMaxGapMs(cronExpression: string): number {
+  const fields = cronExpression.trim().split(/\s+/);
+  if (fields.length !== 5 && fields.length !== 6) {
+    return FALLBACK_PROBE_MS;
+  }
+  const [minute, hour, dayOfMonth, , dayOfWeek] =
+    fields.length === 6 ? fields.slice(1) : fields;
+
+  const minuteStep = cronFieldStep(minute);
+  const hourStep = cronFieldStep(hour);
+  // 小时/分钟级：相邻档期不超过步长（DST 偏移再加 1 小时缓冲）。
+  if (hour === '*' && minuteStep !== null) {
+    return minuteStep * MINUTE_MS;
+  }
+  if (hourStep !== null) {
+    return hourStep * HOUR_MS;
+  }
+  // 每日：24 小时（夏令时 +1 小时缓冲由调用方 probe 缓冲覆盖）。
+  if (dayOfMonth === '*' && dayOfWeek === '*') {
+    return DAY_MS;
+  }
+  // 每周：最长间隔为 7 天，加 1 天缓冲覆盖周末与 DST。
+  if (dayOfWeek !== '*') {
+    return 8 * DAY_MS;
+  }
+  return FALLBACK_PROBE_MS;
+}
+
+/**
+ * 精确查找严格早于 `asOf` 的同一计划上一档执行时刻（显式传 IANA 时区，
+ * 兼容夏令时跳变）。
+ *
+ * 实现从「`asOf - 估算最大间隔 - 1 小时」开始正向推进，最多几步即可命中；
+ * 旧实现从未知起点线性扫描 500 档，按小时计划会返回 4–5 小时前的错误档期，
+ * 月度计划还会把 `maxHours` 下界伪装成档期。返回值为**真实档期**，窗口截断
+ * 只通过 `hitMaxHoursBound` 表达，由 `computeWorkflowWindow` 决定是否夹紧。
  */
 export function findPreviousScheduledSlot(
   cronExpression: string,
   timezone: string,
   asOf: Date,
   maxHours: number,
-): { previousSlot: Date | null; hitMaxHoursBound: boolean } {
-  const searchFloorMs = asOf.getTime() - maxHours * HOUR_MS;
-  // 从略早于 searchFloor 开始推进，以便能探测是否存在更早的档期导致被 maxHours 截短
-  const probeStart = new Date(searchFloorMs - 14 * 24 * HOUR_MS);
-
+): PreviousScheduledSlotResult {
   let cronTime: CronTime;
   try {
     cronTime = new CronTime(cronExpression, timezone);
@@ -71,34 +126,42 @@ export function findPreviousScheduledSlot(
     return { previousSlot: null, hitMaxHoursBound: false };
   }
 
-  let cursor = probeStart;
-  let lastBeforeAsOf: Date | null = null;
+  const maxGapMs = estimateMaxGapMs(cronExpression);
+  // 额外留 1 小时缓冲，覆盖 DST 跳变与估算误差。
+  const probeStart = new Date(asOf.getTime() - maxGapMs - HOUR_MS);
   const asOfMs = asOf.getTime();
-  // 防御上限（最多扫描 500 档，覆盖 2 周内按小时计划）
-  for (let i = 0; i < 500; i += 1) {
-    const nextDate = cronTime.getNextDateFrom(cursor, timezone).toJSDate();
+
+  let cursor = probeStart;
+  let previousSlot: Date | null = null;
+  // 估算窗口内正常只需 1–3 次；上限用于防御异常的 cron 表达式。
+  for (let i = 0; i < 64; i += 1) {
+    let nextDate: Date;
+    try {
+      nextDate = cronTime.getNextDateFrom(cursor, timezone).toJSDate();
+    } catch {
+      return { previousSlot: null, hitMaxHoursBound: false };
+    }
     const nextMs = nextDate.getTime();
-    if (nextMs >= asOfMs) break;
-    lastBeforeAsOf = nextDate;
+    if (!Number.isFinite(nextMs) || nextMs >= asOfMs) break;
+    previousSlot = nextDate;
     cursor = new Date(nextMs + 1_000);
   }
 
-  if (!lastBeforeAsOf) {
+  if (!previousSlot) {
     return { previousSlot: null, hitMaxHoursBound: false };
   }
-  if (lastBeforeAsOf.getTime() < searchFloorMs) {
-    return {
-      previousSlot: new Date(searchFloorMs),
-      hitMaxHoursBound: true,
-    };
-  }
-  return { previousSlot: lastBeforeAsOf, hitMaxHoursBound: false };
+
+  return {
+    previousSlot,
+    hitMaxHoursBound: previousSlot.getTime() < asOfMs - maxHours * HOUR_MS,
+  };
 }
 
 /**
  * 统一的时间窗口计算器（调度器、执行器与计划预览共用同一函数）：
  * - 固定窗口：`(asOf - hours, asOf]`
- * - 上一档窗口（`previous_slot`）：取严格早于 `asOf` 的上一计划时刻，受 `maxHours` 限制；
+ * - 上一档窗口（`previous_slot`）：取严格早于 `asOf` 的上一计划时刻；
+ *   超过 `maxHours` 时窗口起点夹紧到 `asOf - maxHours` 并标记截断；
  *   首档/无有效计划时回退 `initialHours`。
  */
 export function computeWorkflowWindow(
@@ -145,10 +208,14 @@ export function computeWorkflowWindow(
     };
   }
 
+  const maxHoursFloorMs = asOf.getTime() - windowSpec.maxHours * HOUR_MS;
+  const truncated =
+    hitMaxHoursBound || previousSlot.getTime() < maxHoursFloorMs;
+
   return {
-    windowStart: previousSlot,
+    windowStart: new Date(truncated ? maxHoursFloorMs : previousSlot.getTime()),
     asOf,
-    truncatedByMaxHours: hitMaxHoursBound,
+    truncatedByMaxHours: truncated,
   };
 }
 

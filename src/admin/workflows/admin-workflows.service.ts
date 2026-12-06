@@ -54,7 +54,10 @@ import {
   validateEditorDraftStructure,
   validateEditorLayoutStructure,
 } from '../../workflows/definition';
-import { AiWorkflowClient } from '../../workflows/execution/ai-workflow.client';
+import {
+  AiWorkflowClient,
+  WorkflowAiOutputError,
+} from '../../workflows/execution/ai-workflow.client';
 import { QuotaLedgerService } from '../../workflows/execution/quota-ledger.service';
 import {
   compileWorkflowSchedulePlan,
@@ -176,6 +179,159 @@ export class AdminWorkflowsService {
     }
   }
 
+  private requireNonNegativeInt(value: unknown, field: string): number {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: `${field} 必须是非负整数`,
+        fieldErrors: [{ field, message: '必须是非负整数' }],
+      });
+    }
+    return value;
+  }
+
+  private requireOptionalTrimmedString(
+    value: unknown,
+    field: string,
+    maxLength: number,
+  ): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: `${field} 必须是字符串`,
+        fieldErrors: [{ field, message: '必须是字符串' }],
+      });
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > maxLength) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: `${field} 不能超过 ${maxLength} 个字符`,
+        fieldErrors: [{ field, message: `不能超过 ${maxLength} 个字符` }],
+      });
+    }
+    return trimmed;
+  }
+
+  /**
+   * 校验每日额度。管理端请求体是内联对象（无 DTO 校验），若把 `dailyLimits`
+   * 写成 null/字符串会直接落库，随后栏目列表与详情读取 `dailyLimits.modelCalls`
+   * 时抛 TypeError，整个工作流后台 500。这里在写库前拒绝非法结构。
+   */
+  private validateDailyLimits(
+    value: unknown,
+  ):
+    | { searchCalls: number; articleReads: number; modelCalls: number }
+    | undefined {
+    if (value === undefined) return undefined;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message:
+          'dailyLimits 必须是包含 searchCalls/articleReads/modelCalls 的对象',
+        fieldErrors: [{ field: 'dailyLimits', message: '必须是对象' }],
+      });
+    }
+    const record = value as Record<string, unknown>;
+    const limits = { searchCalls: 0, articleReads: 0, modelCalls: 0 };
+    for (const key of ['searchCalls', 'articleReads', 'modelCalls'] as const) {
+      const raw = record[key];
+      if (
+        typeof raw !== 'number' ||
+        !Number.isInteger(raw) ||
+        raw < 0 ||
+        raw > 1_000_000
+      ) {
+        throw new BadRequestException({
+          code: 'invalid_request',
+          message: `dailyLimits.${key} 必须是 0–1000000 的整数`,
+          fieldErrors: [
+            {
+              field: `dailyLimits.${key}`,
+              message: '必须是 0–1000000 的整数',
+            },
+          ],
+        });
+      }
+      limits[key] = raw;
+    }
+    return limits;
+  }
+
+  private requireContractMajor(value: unknown): number {
+    if (
+      typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < 1 ||
+      value > 99
+    ) {
+      throw new UnprocessableEntityException({
+        code: 'workflow_invalid_contract_major',
+        message: 'contractMajor 必须是 1–99 的整数',
+        fieldErrors: [
+          { field: 'contractMajor', message: '必须是 1–99 的整数' },
+        ],
+      });
+    }
+    return value;
+  }
+
+  /** 计划预览直接接收窗口定义；非法结构会让窗口计算抛 RangeError → 500。 */
+  private validateScheduleWindow(value: unknown): void {
+    const invalid = (message: string): never => {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message,
+        fieldErrors: [{ field: 'window', message }],
+      });
+    };
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      invalid('window 参数不合法');
+    }
+    const record = value as Record<string, unknown>;
+    const isInt = (raw: unknown, min: number, max: number): boolean =>
+      typeof raw === 'number' &&
+      Number.isInteger(raw) &&
+      raw >= min &&
+      raw <= max;
+    const basisOk =
+      record.basis === 'publishedAt' || record.basis === 'observedAt';
+    if (record.mode === 'previous_slot') {
+      if (
+        !isInt(record.initialHours, 1, 168) ||
+        !isInt(record.maxHours, 1, 336) ||
+        (record.maxHours as number) < (record.initialHours as number) ||
+        !basisOk
+      ) {
+        invalid('previous_slot 窗口参数不合法');
+      }
+      return;
+    }
+    if (record.mode === undefined || record.mode === 'fixed') {
+      if (!isInt(record.hours, 1, 168) || !basisOk) {
+        invalid('固定窗口参数不合法');
+      }
+      return;
+    }
+    invalid('仅支持固定窗口与上一档窗口');
+  }
+
+  private requireOptionalNonEmptyString(
+    value: unknown,
+    field: string,
+  ): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: `${field} 必须是非空字符串`,
+        fieldErrors: [{ field, message: '必须是非空字符串' }],
+      });
+    }
+    return value.trim();
+  }
+
   getCapabilities(): AdminWorkflowCapabilitiesResponse {
     this.assertManageEnabled();
     const officialPolicies = Object.entries(this.config.officialSources).map(
@@ -220,6 +376,7 @@ export class AdminWorkflowsService {
         message: '请提供 plan、timezone 与 window',
       });
     }
+    this.validateScheduleWindow(input.window);
     const preview = previewScheduleWindows({
       plan: input.plan,
       timezone: input.timezone,
@@ -377,19 +534,17 @@ export class AdminWorkflowsService {
     return this.buildWorkflowDetail(wf);
   }
 
-  async deleteDraft(
-    id: string,
-    baseRevision: number,
-    force = false,
-  ): Promise<void> {
+  async deleteDraft(id: string, baseRevisionRaw: number): Promise<void> {
     this.assertManageEnabled();
-    const res = force
-      ? await this.withStorage(() =>
-          this.workflows.deleteAnyWorkflow(id, baseRevision),
-        )
-      : await this.withStorage(() =>
-          this.workflows.deleteUnpublishedDraft(id, baseRevision),
-        );
+    const baseRevision = this.requireNonNegativeInt(
+      baseRevisionRaw,
+      'baseRevision',
+    );
+    // 产品不变量：曾公开上线的栏目只允许下架/归档，slug 永久保留；
+    // 因此删除接口只处理从未公开的私有草稿，不提供 force 物理删除。
+    const res = await this.withStorage(() =>
+      this.workflows.deleteUnpublishedDraft(id, baseRevision),
+    );
 
     if (res.ok) {
       await this.withStorage(() =>
@@ -411,8 +566,7 @@ export class AdminWorkflowsService {
     if (res.reason === 'already_published') {
       throw new ConflictException({
         code: 'workflow_already_published',
-        message:
-          '已曾公开上线的栏目需显式确认强制删除（force=true），或改用下线/归档',
+        message: '已曾公开上线的栏目不可物理删除，请改用下线或归档',
         currentRevision: res.currentRevision,
       });
     }
@@ -439,14 +593,27 @@ export class AdminWorkflowsService {
     actor: string,
   ): Promise<AdminWorkflowDetail> {
     this.assertManageEnabled();
+    const baseRevision = this.requireNonNegativeInt(
+      input.baseRevision,
+      'baseRevision',
+    );
+    const dailyLimits = this.validateDailyLimits(input.dailyLimits);
     const updated = await this.withStorage(() =>
       this.workflows.updateSettings({
         workflowId: id,
-        baseRevision: input.baseRevision,
-        name: input.name?.trim(),
-        purpose: input.purpose?.trim(),
-        maintenanceNote: input.maintenanceNote?.trim(),
-        dailyLimits: input.dailyLimits,
+        baseRevision,
+        name: this.requireOptionalTrimmedString(input.name, 'name', 64),
+        purpose: this.requireOptionalTrimmedString(
+          input.purpose,
+          'purpose',
+          500,
+        ),
+        maintenanceNote: this.requireOptionalTrimmedString(
+          input.maintenanceNote,
+          'maintenanceNote',
+          2000,
+        ),
+        dailyLimits,
         updatedBy: actor,
       }),
     );
@@ -459,6 +626,7 @@ export class AdminWorkflowsService {
     actor: string,
   ): Promise<AdminWorkflowDetail> {
     this.assertManageEnabled();
+    this.requireNonNegativeInt(input.baseRevision, 'baseRevision');
     const current = await this.requireWorkflow(id);
     if (current.editorDraft != null) {
       throw new ConflictException({
@@ -535,6 +703,8 @@ export class AdminWorkflowsService {
     actor: string,
   ): Promise<AdminWorkflowSaveEditorDraftResponse> {
     this.assertManageEnabled();
+    this.requireNonNegativeInt(input.baseRevision, 'baseRevision');
+    this.requireNonNegativeInt(input.baseEditorRevision, 'baseEditorRevision');
     const current = await this.requireWorkflow(id);
     if (current.archivedAt) {
       throw new ConflictException({
@@ -731,6 +901,8 @@ export class AdminWorkflowsService {
     },
   ): Promise<AdminWorkflowSaveEditorLayoutResponse> {
     this.assertManageEnabled();
+    this.requireNonNegativeInt(input.baseEditorRevision, 'baseEditorRevision');
+    this.requireNonNegativeInt(input.baseLayoutRevision, 'baseLayoutRevision');
     const current = await this.requireWorkflow(id);
     if (current.archivedAt) {
       throw new ConflictException({
@@ -802,6 +974,8 @@ export class AdminWorkflowsService {
     actor: string,
   ): Promise<AdminWorkflowDetail> {
     this.assertManageEnabled();
+    this.requireNonNegativeInt(input.baseRevision, 'baseRevision');
+    this.requireNonNegativeInt(input.baseEditorRevision, 'baseEditorRevision');
     const current = await this.requireWorkflow(id);
     if (current.archivedAt) {
       throw new ConflictException({
@@ -860,10 +1034,45 @@ export class AdminWorkflowsService {
     },
   ) {
     this.assertManageEnabled();
+    const baseRevision = this.requireNonNegativeInt(
+      input.baseRevision,
+      'baseRevision',
+    );
+    if (input.baseEditorRevision !== undefined) {
+      this.requireNonNegativeInt(
+        input.baseEditorRevision,
+        'baseEditorRevision',
+      );
+    }
+    const instruction =
+      typeof input.instruction === 'string' ? input.instruction.trim() : '';
+    if (!instruction) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '请填写希望生成的自然语言描述',
+        fieldErrors: [{ field: 'instruction', message: '不能为空' }],
+      });
+    }
+    if (instruction.length > 2000) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'instruction 不能超过 2000 个字符',
+        fieldErrors: [
+          { field: 'instruction', message: '不能超过 2000 个字符' },
+        ],
+      });
+    }
+    if (!this.config.openaiConfigured) {
+      throw new UnprocessableEntityException({
+        code: 'workflow_model_unconfigured',
+        message:
+          '未配置 OPENAI_API_KEY，无法使用自然语言生成草稿；请配置模型连接后重启服务',
+      });
+    }
     const wf = await this.requireWorkflow(id);
     const curEditorRev = wf.editorRevision ?? 0;
     if (
-      wf.editRevision !== input.baseRevision ||
+      wf.editRevision !== baseRevision ||
       (input.baseEditorRevision !== undefined &&
         curEditorRev !== input.baseEditorRevision)
     ) {
@@ -900,16 +1109,41 @@ export class AdminWorkflowsService {
       );
     }
 
-    const result = await this.aiClient.compileDraft({
-      instruction: input.instruction,
-      sampleJson: input.sampleJson,
-      allowedPolicies: Object.keys(this.config.officialSources),
-      hotSources: this.hotListsService.getAllSources(),
-      reserveRepairCall: async () => {
-        const extra = await budget.reserve('model', 2);
-        return extra.allowed;
-      },
-    });
+    let result: Awaited<ReturnType<AiWorkflowClient['compileDraft']>>;
+    try {
+      result = await this.aiClient.compileDraft({
+        instruction,
+        sampleJson: input.sampleJson,
+        allowedPolicies: Object.keys(this.config.officialSources),
+        hotSources: this.hotListsService.getAllSources(),
+        reserveRepairCall: async () => {
+          const extra = await budget.reserve('model', 2);
+          return extra.allowed;
+        },
+      });
+    } catch (error) {
+      // 失败必须归还本次额度预留，避免一次编译失败白耗当日模型额度。
+      await reservation.release();
+      if (
+        error instanceof WorkflowAiOutputError &&
+        error.code === 'ai_not_configured'
+      ) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_model_unconfigured',
+          message: error.message,
+        });
+      }
+      if (error instanceof WorkflowAiOutputError) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_compile_failed',
+          message: `自然语言草稿生成失败：${error.message}`,
+        });
+      }
+      throw new ServiceUnavailableException({
+        code: 'workflow_ai_unavailable',
+        message: '模型服务暂不可用，请稍后重试',
+      });
+    }
 
     return {
       draftHash: wf.draftHash,
@@ -934,6 +1168,36 @@ export class AdminWorkflowsService {
     this.assertManageEnabled();
     await this.runner.ensureIndexesReady();
     const wf = await this.requireWorkflow(id);
+    if (wf.archivedAt) {
+      throw new ConflictException({
+        code: 'workflow_archived',
+        message: '已归档栏目停止受理新的试跑',
+      });
+    }
+    if (input.inputMode !== 'live' && input.inputMode !== 'replay') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'inputMode 仅支持 live 或 replay',
+        fieldErrors: [{ field: 'inputMode', message: '仅支持 live 或 replay' }],
+      });
+    }
+    if (typeof input.draftHash !== 'string' || input.draftHash.trim() === '') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'draftHash 必须是非空字符串',
+        fieldErrors: [{ field: 'draftHash', message: '必须是非空字符串' }],
+      });
+    }
+    if (
+      input.snapshotId !== undefined &&
+      (typeof input.snapshotId !== 'string' || input.snapshotId.trim() === '')
+    ) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'snapshotId 必须是非空字符串',
+        fieldErrors: [{ field: 'snapshotId', message: '必须是非空字符串' }],
+      });
+    }
     const trimmedKey = idempotencyKey.trim();
     if (!trimmedKey) {
       throw new BadRequestException({
@@ -1147,12 +1411,24 @@ export class AdminWorkflowsService {
     actor: string,
   ) {
     this.assertManageEnabled();
+    const baseRevision = this.requireNonNegativeInt(
+      input.baseRevision,
+      'baseRevision',
+    );
+    const contractMajor = this.requireContractMajor(input.contractMajor);
+    if (typeof input.draftHash !== 'string' || input.draftHash.trim() === '') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'draftHash 必须是非空字符串',
+        fieldErrors: [{ field: 'draftHash', message: '必须是非空字符串' }],
+      });
+    }
     const res = await this.withStorage(() =>
       this.persistence.saveReleaseVersion({
         workflowId: id,
-        baseRevision: input.baseRevision,
+        baseRevision,
         draftHash: input.draftHash,
-        contractMajor: input.contractMajor,
+        contractMajor,
         actor,
       }),
     );
@@ -1185,11 +1461,28 @@ export class AdminWorkflowsService {
     actor: string,
   ) {
     this.assertManageEnabled();
+    const baseRevision = this.requireNonNegativeInt(
+      input.baseRevision,
+      'baseRevision',
+    );
+    const targetReleaseId = this.requireOptionalNonEmptyString(
+      input.targetReleaseId,
+      'targetReleaseId',
+    );
+    if (!targetReleaseId) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '必须指定要回滚的目标版本',
+        fieldErrors: [
+          { field: 'targetReleaseId', message: '必须指定目标版本' },
+        ],
+      });
+    }
     const res = await this.withStorage(() =>
       this.persistence.rollbackVersion({
         workflowId: id,
-        baseRevision: input.baseRevision,
-        targetReleaseId: input.targetReleaseId,
+        baseRevision,
+        targetReleaseId,
         actor,
       }),
     );
@@ -1222,9 +1515,19 @@ export class AdminWorkflowsService {
     actor: string,
   ): Promise<AdminWorkflowDetail> {
     this.assertManageEnabled();
+    const baseRevision = this.requireNonNegativeInt(
+      input.baseRevision,
+      'baseRevision',
+    );
+    if (typeof input.visible !== 'boolean') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'visible 必须是布尔值',
+      });
+    }
     if (!input.visible) {
       const unpub = await this.withStorage(() =>
-        this.workflows.unpublish(id, input.baseRevision, actor),
+        this.workflows.unpublish(id, baseRevision, actor),
       );
       const wf = this.unwrapCas(unpub);
       this.feedsPublic.invalidateHomeDirectoryCache();
@@ -1235,6 +1538,26 @@ export class AdminWorkflowsService {
       throw new BadRequestException({
         code: 'invalid_request',
         message: '上线栏目必须明确指定 releaseId、issueId 与 deliveryMode',
+      });
+    }
+    if (
+      input.deliveryMode !== 'reader_and_api' &&
+      input.deliveryMode !== 'api_only'
+    ) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'deliveryMode 仅支持 reader_and_api 或 api_only',
+      });
+    }
+    if (
+      input.schedule !== undefined &&
+      (!input.schedule ||
+        typeof input.schedule !== 'object' ||
+        Array.isArray(input.schedule))
+    ) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'schedule 必须是对象',
       });
     }
 
@@ -1255,7 +1578,7 @@ export class AdminWorkflowsService {
     const res = await this.withStorage(() =>
       this.persistence.publishOrSwitchMajor({
         workflowId: id,
-        baseRevision: input.baseRevision,
+        baseRevision,
         releaseId: input.releaseId!,
         issueId: input.issueId!,
         deliveryMode: input.deliveryMode!,
@@ -1307,11 +1630,15 @@ export class AdminWorkflowsService {
     actor: string,
   ): Promise<AdminWorkflowDetail> {
     this.assertManageEnabled();
+    const baseRevision = this.requireNonNegativeInt(
+      input.baseRevision,
+      'baseRevision',
+    );
     const fields = this.buildScheduleFields(input);
     const updated = await this.withStorage(() =>
       this.workflows.updateSchedule({
         workflowId: id,
-        baseRevision: input.baseRevision,
+        baseRevision,
         ...fields,
         updatedBy: actor,
       }),
@@ -1325,13 +1652,23 @@ export class AdminWorkflowsService {
     actor: string,
   ): Promise<AdminWorkflowDetail> {
     this.assertManageEnabled();
+    if (input.action !== 'archive' && input.action !== 'restore') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'action 仅支持 archive 或 restore',
+      });
+    }
+    const baseRevision = this.requireNonNegativeInt(
+      input.baseRevision,
+      'baseRevision',
+    );
     const res =
       input.action === 'archive'
         ? await this.withStorage(() =>
-            this.workflows.archive(id, input.baseRevision, actor),
+            this.workflows.archive(id, baseRevision, actor),
           )
         : await this.withStorage(() =>
-            this.workflows.restoreFromArchive(id, input.baseRevision, actor),
+            this.workflows.restoreFromArchive(id, baseRevision, actor),
           );
     const wf = this.unwrapCas(res);
     this.feedsPublic.invalidateHomeDirectoryCache();
@@ -1363,6 +1700,27 @@ export class AdminWorkflowsService {
         code: 'invalid_request',
         message: '缺少 Idempotency-Key 请求头',
       });
+    }
+
+    for (const field of [
+      'releaseId',
+      'correctsIssueId',
+      'snapshotId',
+      'fromPreviewId',
+    ] as const) {
+      const value = input[field];
+      if (
+        value !== undefined &&
+        (typeof value !== 'string' || value.trim() === '')
+      ) {
+        return Promise.reject(
+          new BadRequestException({
+            code: 'invalid_request',
+            message: `${field} 必须是非空字符串`,
+            fieldErrors: [{ field, message: '必须是非空字符串' }],
+          }),
+        );
+      }
     }
 
     const targetReleaseId = input.releaseId ?? wf.activeReleaseId;
@@ -1739,6 +2097,29 @@ export class AdminWorkflowsService {
         message: '缺少 Idempotency-Key 请求头',
       });
     }
+    const wf = await this.requireWorkflow(id);
+    if (wf.archivedAt) {
+      throw new ConflictException({
+        code: 'workflow_archived',
+        message: '已归档栏目停止受理运行重试',
+      });
+    }
+    if (
+      typeof input.expectedAttempt !== 'number' ||
+      !Number.isInteger(input.expectedAttempt) ||
+      input.expectedAttempt < 1
+    ) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'expectedAttempt 必须是正整数',
+        fieldErrors: [{ field: 'expectedAttempt', message: '必须是正整数' }],
+      });
+    }
+    const retryReason = this.requireOptionalTrimmedString(
+      input.reason,
+      'reason',
+      500,
+    );
     const res = await this.withStorage(() =>
       this.results.retryFailedRun({
         workflowId: id,
@@ -1746,7 +2127,7 @@ export class AdminWorkflowsService {
         expectedAttempt: input.expectedAttempt,
         retryKey: idempotencyKey.trim(),
         actor,
-        reason: input.reason,
+        reason: retryReason,
       }),
     );
     if (!res.ok) {
@@ -1876,6 +2257,29 @@ export class AdminWorkflowsService {
     plan: TaskSchedulePlan | null;
     timezone: string;
   }) {
+    if (typeof input.enabled !== 'boolean') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'enabled 必须是布尔值',
+      });
+    }
+    if (
+      input.plan !== null &&
+      (typeof input.plan !== 'object' || Array.isArray(input.plan))
+    ) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'plan 必须是对象或 null',
+        fieldErrors: [{ field: 'plan', message: '必须是对象或 null' }],
+      });
+    }
+    if (input.timezone !== undefined && typeof input.timezone !== 'string') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'timezone 必须是字符串',
+        fieldErrors: [{ field: 'timezone', message: '必须是字符串' }],
+      });
+    }
     const timezone = input.timezone?.trim() || 'Asia/Shanghai';
     if (!isValidIanaTimeZone(timezone)) {
       throw new BadRequestException({
