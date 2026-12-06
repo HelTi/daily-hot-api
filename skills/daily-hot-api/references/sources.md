@@ -23,7 +23,7 @@
 | `v2ex` | V2EX | 主题榜 |
 | `hostloc` | 全球主机交流论坛 | 最新动态 |
 | `nodeseek` | NodeSeek | 最新 |
-| `linuxdo` | Linux.do | 热门文章 |
+| `linuxdo` | Linux.do | 热门文章，备用为热门话题（社区镜像） |
 | `52pojie` | 吾爱破解 | 热榜 |
 | `coolapk` | 酷安 | 热榜 |
 | `acfun` | AcFun | 排行榜 |
@@ -42,7 +42,7 @@
 | `github` | GitHub | 趋势 |
 | `hellogithub` | HelloGitHub | 热门仓库 |
 | `hackernews` | Hacker News | Popular |
-| `producthunt` | Product Hunt | Today |
+| `producthunt` | Product Hunt | Feed（官方产品订阅） |
 | `sspai` | 少数派 | 热榜 |
 | `ifanr` | 爱范儿 | 快讯 |
 | `ithome` | IT之家 | 热榜 |

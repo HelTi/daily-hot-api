@@ -13,40 +13,31 @@ export const extractRss = (content: string): string | null => {
 };
 
 /**
- * 解析 RSS 内容
- * @param rssContent RSS 内容
+ * 解析已经下载的 RSS 或 Atom 内容
+ * @param rssContent XML 内容
  * @returns 解析后的 RSS 内容
  */
-export const parseRSS = async (rssContent: string) => {
-  const parser = new RSSParser();
-  // 是否为网址
-  const isUrl = (url: string) => {
-    try {
-      new URL(url);
-      return true;
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    } catch (error) {
-      return false;
-    }
+export const parseRSSFeed = async (rssContent: string) => {
+  const parser = new RSSParser<
+    { lastBuildDate?: string },
+    { id?: string; author?: string }
+  >();
+  const feed = await parser.parseString(rssContent);
+  return {
+    lastBuildDate: feed.lastBuildDate,
+    items: feed.items.map((item) => ({
+      title: item.title,
+      link: item.link,
+      pubDate: item.pubDate,
+      author: item.creator ?? item.author,
+      content: item.content,
+      contentSnippet: item.contentSnippet,
+      guid: item.guid,
+      id: item.id,
+      categories: item.categories,
+    })),
   };
-  try {
-    const feed = isUrl(rssContent)
-      ? await parser.parseURL(rssContent)
-      : await parser.parseString(rssContent);
-    const items = feed.items.map((item) => ({
-      title: item.title, // 文章标题
-      link: item.link, // 文章链接
-      pubDate: item.pubDate, // 发布日期
-      author: item.creator ?? item.author, // 作者
-      content: item.content, // 内容
-      contentSnippet: item.contentSnippet, // 内容摘要
-      guid: item.guid, // 全局唯一标识符
-      categories: item.categories, // 分类
-    }));
-    // 返回解析数据
-    return items;
-  } catch (error) {
-    console.error('❌ [RSS] An error occurred while parsing RSS content');
-    throw error;
-  }
 };
+
+export const parseRSS = async (rssContent: string) =>
+  (await parseRSSFeed(rssContent)).items;

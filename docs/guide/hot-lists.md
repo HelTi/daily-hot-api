@@ -48,6 +48,10 @@ curl 'http://localhost:6689/hot-lists/zhihu?limit=10'
 
 当前支持的来源特定查询参数包括：纽约时报 `area`、历史上的今天 `month/day`、气象预警 `province`、虎扑 `page/pageSize/cursor`、米游社 `game`。这些参数按字符串传入；未知参数会被全局校验拒绝并返回 400。新增来源参数时需同步扩展 `HotListQueryDto`。
 
+- `nytimes` 默认读取中文网 RSS，传 `area=global` 可读取全球版国际新闻 RSS。
+- `producthunt` 读取官方 Atom 订阅，响应的 `type` 为 `Feed`。条目按订阅顺序返回，订阅未提供 `hot`。
+- `linuxdo` 依次尝试官方周榜 JSON 和 RSS。两个入口都失败时，按镜像的订阅顺序返回 `热门话题（社区镜像）`，有订阅生成时间时将其用作 `updateTime`。两份 RSS 均省略 `hot`。遇到官方接口限流会返回错误信息。[Linux.do 社区 RSS 镜像](https://linuxdorss.longpink.com/)
+
 典型 JSON 响应：
 
 ```json

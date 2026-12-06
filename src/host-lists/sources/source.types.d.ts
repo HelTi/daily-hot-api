@@ -422,14 +422,6 @@ export type RouterType = {
     url: string;
     mobileUrl: string;
   };
-  producthunt: {
-    id: string;
-    title: string;
-    hot: number | undefined;
-    timestamp: number | undefined;
-    url: string;
-    mobileUrl: string;
-  };
   cls: {
     id: string;
     title: string;

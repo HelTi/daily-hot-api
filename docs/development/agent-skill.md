@@ -134,6 +134,7 @@ node evals/daily-hot-api/run-trigger-eval.mjs --provider codex --runs 1
 - **新增热榜来源**：同步 `references/sources.md`，CI 会对比来源注册表与该文档，不一致直接失败。
 - **Node/CLI 升级**：更新 `CLI_PIN`、`compatibility`、CI matrix，跑发布 SOP 第 4 步。
 - **上游失效**：项目侧修 source；skill 侧只需更新排障提示。
+- **来源字段变化**：`producthunt` 官方 Atom 订阅与 `linuxdo` 的 RSS 数据都省略 `hot`。`linuxdo` 通过 `type` 标明社区镜像，脚本沿用可选字段处理。
 
 ## 已知风险
 

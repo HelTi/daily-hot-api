@@ -382,14 +382,16 @@ docker run -d --name daily-hot-api \
 
 ### TODO：失效接口改造
 
-以下数据源接口目前可能失效，待改造修复。完成后可将对应行的 `[ ]` 勾选为 `[x]`。
+完成改造并通过接口验收的数据源已勾选。
 
 | 状态 | 图标 | 站点名称 | 数据源 ID |
 |:----:|:----:|----------|-----------|
-| [ ] | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" /> | NodeSeek | `nodeseek` |
-| [ ] | <img src="https://www.google.com/s2/favicons?domain=nytimes.com&sz=32" width="20" height="20" /> | 纽约时报 | `nytimes` |
-| [ ] | <img src="https://www.google.com/s2/favicons?domain=linux.do&sz=32" width="20" height="20" /> | Linux.do | `linuxdo` |
-| [ ] | <img src="https://www.google.com/s2/favicons?domain=producthunt.com&sz=32" width="20" height="20" /> | Product Hunt | `producthunt` |
+| [x] | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" /> | NodeSeek | `nodeseek` |
+| [x] | <img src="https://www.google.com/s2/favicons?domain=nytimes.com&sz=32" width="20" height="20" /> | 纽约时报 | `nytimes` |
+| [x] | <img src="https://www.google.com/s2/favicons?domain=linux.do&sz=32" width="20" height="20" /> | Linux.do | `linuxdo` |
+| [x] | <img src="https://www.google.com/s2/favicons?domain=producthunt.com&sz=32" width="20" height="20" /> | Product Hunt | `producthunt` |
+
+Linux.do 的官方周榜请求失败时可返回社区镜像的热门话题。Product Hunt 提供官方 Atom 订阅，条目省略 `hot`。详见[来源说明](docs/guide/hot-lists.md#获取指定来源)。
 
 ## 📢 免责声明
 
