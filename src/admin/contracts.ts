@@ -753,12 +753,7 @@ export interface AdminUpsertOfficialSourceRequest {
 export interface AdminWorkflowCapabilitiesResponse {
   nodes: WorkflowNodeCapabilityInfo[];
   templates: WorkflowTemplateDefinition[];
-  officialPolicies: Array<{
-    policy: string;
-    prefixes: string[];
-    description?: string;
-    origin?: AdminWorkflowOfficialSourceOrigin;
-  }>;
+  officialPolicies: Array<{ policy: string; prefixes: string[] }>;
   hotSources: string[];
   hotSourceCatalog: AdminWorkflowHotSourceOption[];
   providers: {

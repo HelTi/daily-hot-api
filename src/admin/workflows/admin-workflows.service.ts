@@ -349,27 +349,8 @@ export class AdminWorkflowsService {
   async getCapabilities(): Promise<AdminWorkflowCapabilitiesResponse> {
     this.assertManageEnabled();
     await this.config.refreshOfficialSources?.();
-    const managedMap = this.config.getManagedOfficialSources?.() ?? {};
-    const envMap = this.config.getEnvOfficialSources?.() ?? {};
     const officialPolicies = Object.entries(this.config.officialSources).map(
-      ([policy, prefixes]) => {
-        const hasManaged = Object.prototype.hasOwnProperty.call(
-          managedMap,
-          policy,
-        );
-        const hasEnv = Object.prototype.hasOwnProperty.call(envMap, policy);
-        const origin: AdminWorkflowOfficialSourceOrigin =
-          hasManaged && hasEnv ? 'override' : hasManaged ? 'managed' : 'env';
-        const description = hasManaged
-          ? managedMap[policy].description
-          : undefined;
-        return {
-          policy,
-          prefixes,
-          ...(description ? { description } : {}),
-          origin,
-        };
-      },
+      ([policy, prefixes]) => ({ policy, prefixes }),
     );
     return {
       nodes: listNodeCapabilities(),

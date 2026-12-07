@@ -313,7 +313,10 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
       api()
         .get('/api/admin/workflows' + path)
         .set('Cookie', cookie);
-    const adminWrite = (method: 'post' | 'patch' | 'delete', path: string) =>
+    const adminWrite = (
+      method: 'post' | 'put' | 'patch' | 'delete',
+      path: string,
+    ) =>
       api()
         [method]('/api/admin/workflows' + path)
         .set('Cookie', cookie)
@@ -333,6 +336,52 @@ runWithMongo('自定义简报工作流模块 (e2e)', () => {
       const caps = await adminRead('/capabilities').expect(200);
       expect(caps.body.templates.length).toBeGreaterThanOrEqual(2);
       expect(caps.body.officialPolicies).toEqual([
+        {
+          policy: 'tool-official',
+          prefixes: ['https://cursor.com/changelog'],
+        },
+      ]);
+
+      // 2.5 官网白名单策略管理：查看 / 新增 / 刷新 / 删除
+      const initialSources = await adminRead('/official-sources').expect(200);
+      expect(initialSources.body.items).toEqual([
+        expect.objectContaining({
+          policy: 'tool-official',
+          origin: 'env',
+          prefixes: ['https://cursor.com/changelog'],
+        }),
+      ]);
+
+      const upsertedSources = await adminWrite(
+        'put',
+        '/official-sources/custom-e2e',
+      )
+        .send({
+          prefixes: ['https://docs.example.org/releases/'],
+          description: 'E2E 策略',
+        })
+        .expect(200);
+      expect(
+        upsertedSources.body.items.find(
+          (item: { policy: string }) => item.policy === 'custom-e2e',
+        ),
+      ).toMatchObject({
+        policy: 'custom-e2e',
+        origin: 'managed',
+        description: 'E2E 策略',
+        prefixes: ['https://docs.example.org/releases/'],
+      });
+
+      const capsAfterUpsert = await adminRead('/capabilities').expect(200);
+      expect(
+        capsAfterUpsert.body.officialPolicies.map(
+          (p: { policy: string }) => p.policy,
+        ),
+      ).toEqual(expect.arrayContaining(['tool-official', 'custom-e2e']));
+
+      await adminWrite('delete', '/official-sources/custom-e2e').expect(200);
+      const capsAfterDelete = await adminRead('/capabilities').expect(200);
+      expect(capsAfterDelete.body.officialPolicies).toEqual([
         {
           policy: 'tool-official',
           prefixes: ['https://cursor.com/changelog'],
