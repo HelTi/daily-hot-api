@@ -54,6 +54,8 @@ jobs:
           package-manager-cache: false
 
       - uses: pnpm/action-setup@v6
+        with:
+          cache: true
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

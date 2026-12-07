@@ -6,8 +6,114 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run_code: ${{ steps.detect.outputs.run_code }}
+      run_docs: ${{ steps.detect.outputs.run_docs }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          node - <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          const writeOutputs = (runCode, runDocs) => {
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `run_code=${runCode}\nrun_docs=${runDocs}\n`,
+            );
+            console.log(`run_code=${runCode} run_docs=${runDocs}`);
+          };
+
+          const eventName = process.env.EVENT_NAME;
+          if (eventName === 'workflow_dispatch') {
+            writeOutputs(true, true);
+            process.exit(0);
+          }
+
+          let diffRange = null;
+          if (eventName === 'pull_request' && process.env.PR_BASE_SHA) {
+            diffRange = `${process.env.PR_BASE_SHA}...HEAD`;
+          } else if (
+            eventName === 'push' &&
+            process.env.PUSH_BEFORE_SHA &&
+            !/^0+$/.test(process.env.PUSH_BEFORE_SHA)
+          ) {
+            diffRange = `${process.env.PUSH_BEFORE_SHA}..${process.env.GITHUB_SHA}`;
+          }
+
+          if (!diffRange) {
+            writeOutputs(true, true);
+            process.exit(0);
+          }
+
+          let files = [];
+          try {
+            const raw = execFileSync(
+              'git',
+              ['diff', '--name-only', diffRange],
+              { encoding: 'utf8' },
+            );
+            files = raw
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean);
+          } catch (error) {
+            console.warn(`git diff failed (${error.message}), running all jobs`);
+            writeOutputs(true, true);
+            process.exit(0);
+          }
+
+          if (files.length === 0) {
+            writeOutputs(true, true);
+            process.exit(0);
+          }
+
+          const isDocsOnlyFile = (file) =>
+            file.startsWith('docs/') ||
+            file === 'README.md' ||
+            /^README\.[^/]+\.md$/.test(file) ||
+            file === 'LICENSE' ||
+            file === 'AGENTS.md' ||
+            file === 'CLAUDE.md' ||
+            file === '.gitignore' ||
+            file === '.github/workflows/docs.yml';
+
+          const isSkillOnlyFile = (file) =>
+            file.startsWith('skills/') ||
+            file.startsWith('evals/') ||
+            file.startsWith('test/skill/') ||
+            file === '.github/workflows/skill-ci.yml';
+
+          const runCode = files.some(
+            (file) => !isDocsOnlyFile(file) && !isSkillOnlyFile(file),
+          );
+          const runDocs = runCode || files.some((file) => isDocsOnlyFile(file));
+
+          console.log('Changed files:', files);
+          writeOutputs(runCode, runDocs);
+          NODE
+
   verify:
+    needs: changes
+    if: needs.changes.outputs.run_code == 'true'
     runs-on: ubuntu-latest
     # job 级变量让所有步骤（含 `pnpm exec jest`）都能拿到测试库地址。
     # workflows 与 x-posts 的 e2e 都需要真实 MongoDB；没有变量时相关用例会整组 skip。
@@ -27,7 +133,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -49,5 +155,22 @@ jobs:
       # CLI 的派生后台进程、状态文件与健康轮询只有真实跑一遍才能覆盖。
       - run: pnpm run test:cli
       - run: pnpm run test:package
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.run_docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
       # PR 阶段就校验文档能构建（VitePress 死链/语法错误在这里暴露）。
       - run: pnpm run docs:build
