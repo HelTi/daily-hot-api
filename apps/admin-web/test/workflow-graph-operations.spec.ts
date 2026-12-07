@@ -18,6 +18,7 @@ import {
   insertNodeOnEdge,
   listCompatibleNodeKindsForAppend,
   listCompatibleNodeKindsForEdgeInsert,
+  listConnectableExistingTargetNodes,
   mergeLayoutForCompiledSpec,
   reorderNodeInputs,
 } from '../src/pages/workflows/utils/workflowGraphOperations';
@@ -362,5 +363,28 @@ describe('workflowGraphOperations', () => {
       displayName: '重要热榜',
     });
     expect(Number.isFinite(merged.nodes[withExtra.addedNodeId].x)).toBe(true);
+  });
+
+  it('lists connectable existing target nodes while excluding full, source-only, self, and duplicate targets', () => {
+    const baseDraft = toWorkflowEditorDraft(BUILTIN_WORKFLOW_TEMPLATES[0].spec);
+    const added = addNodeToDraft(baseDraft, null, 'web.search', capabilities);
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+
+    // 新加入的 web.search 可以连到未满输入的 evidence.select，但不能连到 source-only（hot.list/history.read）或已满的 ai.extract/rows.select
+    const searchTargets = listConnectableExistingTargetNodes(
+      added.draft,
+      added.addedNodeId,
+      capabilities,
+    );
+    expect(searchTargets.map((n) => n.id)).toEqual(['selected']);
+
+    // 原先已经连到 selected 的 hot 节点，不能重复再连到 selected
+    const hotTargets = listConnectableExistingTargetNodes(
+      added.draft,
+      'hot',
+      capabilities,
+    );
+    expect(hotTargets).toEqual([]);
   });
 });

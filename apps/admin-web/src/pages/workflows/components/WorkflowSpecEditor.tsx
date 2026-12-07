@@ -150,6 +150,7 @@ export function WorkflowSpecEditor({
   disabled,
   onChange,
   onApplyScheduleSuggestion,
+  onOpenOfficialSources,
 }: {
   workflowId: string;
   baseRevision: number;
@@ -162,6 +163,7 @@ export function WorkflowSpecEditor({
     plan: TaskSchedulePlan,
     timezone: string,
   ) => void;
+  onOpenOfficialSources?: () => void;
 }) {
   const [instruction, setInstruction] = useState('');
   const [sampleJsonText, setSampleJsonText] = useState('');
@@ -839,19 +841,29 @@ export function WorkflowSpecEditor({
                       <Alert
                         type="warning"
                         showIcon
-                        message="尚未配置官网抓取白名单（WORKFLOWS_OFFICIAL_SOURCES）"
+                        message="尚未配置官网抓取白名单"
                         description={
                           <div style={{ fontSize: 12 }}>
                             该步骤由服务端直接抓取官网 HTML
                             核验发布时间与规范链接，与步骤 1 的搜索 Key
-                            无关；出于防 SSRF 安全约束，只能访问管理员在服务端{' '}
-                            <code>.env</code>{' '}
-                            显式授权的域名前缀。没有白名单时请改用「搜索线索追踪」模板（不核验原文发布时间）。示例：
-                            <br />
-                            <code>
-                              WORKFLOWS_OFFICIAL_SOURCES=&#123;&quot;tool-official&quot;:[&quot;https://cursor.com/changelog&quot;]&#125;
-                            </code>
+                            无关；出于防 SSRF 安全约束，只能访问已授权白名单内的
+                            HTTPS
+                            域名前缀。可直接点击右侧按钮在后台添加策略，或在服务端{' '}
+                            <code>.env</code> 配置{' '}
+                            <code>WORKFLOWS_OFFICIAL_SOURCES</code>
+                            ；不需要核验原文发布时间时也可改用「搜索线索追踪」模板。
                           </div>
+                        }
+                        action={
+                          onOpenOfficialSources ? (
+                            <Button
+                              size="small"
+                              type="primary"
+                              onClick={onOpenOfficialSources}
+                            >
+                              立即配置白名单
+                            </Button>
+                          ) : undefined
                         }
                       />
                     )}
@@ -861,9 +873,21 @@ export function WorkflowSpecEditor({
                         gap={4}
                         style={{ flex: 1, minWidth: 'min(240px, 100%)' }}
                       >
-                        <Typography.Text strong>
-                          授权官网白名单组
-                        </Typography.Text>
+                        <Flex justify="space-between" align="center" gap={8}>
+                          <Typography.Text strong>
+                            授权官网白名单组
+                          </Typography.Text>
+                          {onOpenOfficialSources ? (
+                            <Button
+                              type="link"
+                              size="small"
+                              style={{ padding: 0, height: 'auto' }}
+                              onClick={onOpenOfficialSources}
+                            >
+                              管理白名单
+                            </Button>
+                          ) : null}
+                        </Flex>
                         <Select
                           disabled={disabled}
                           value={

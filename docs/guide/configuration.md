@@ -66,6 +66,6 @@ ADMIN_SESSION_SECRET=<生成结果>
 - `ALLOWED_DOMAIN` 用于 CORS 的 `origin`，公开 API 可使用 `*`，限定前端时填写完整 Origin。
 - 被列入 `NOT_ALLOWED_REFRESH_SOURCE` 的来源会忽略客户端的 `noCache=true`。
 - 被列入 `IGNORE_SAVE_SOURCES` 的来源仍可实时访问，但不会保存到历史数据库。
-- 自定义简报工作流默认关闭：`WORKFLOWS_ENABLED=false`。开启需要同时配置 `ADMIN_MODE=read|manage` 与 MongoDB；`WORKFLOWS_OFFICIAL_SOURCES` 是官网白名单 JSON（只有官方原文节点需要），修改后必须重启。完整说明见[自定义简报工作流](/guide/brief-workflow#启用前置)。
+- 自定义简报工作流默认关闭：`WORKFLOWS_ENABLED=false`。开启需要同时配置 `ADMIN_MODE=read|manage` 与 MongoDB；`WORKFLOWS_OFFICIAL_SOURCES` 是官网白名单的环境变量基线（只有官方原文节点需要，修改 `.env` 需重启；也可直接在管理后台「简报工作流 → 官网白名单」在线增改）。完整说明见[自定义简报工作流](/guide/brief-workflow#启用前置)。
 
 所有字段、默认值和用途见[环境变量参考](/reference/environment-variables)。

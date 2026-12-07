@@ -1,10 +1,23 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InjectConnection } from '@nestjs/mongoose';
+import { Connection, ConnectionStates } from 'mongoose';
 import {
   type AdminModeValue,
   parseWorkflowsOfficialSources,
+  validateOfficialSourcePolicyName,
+  validateOfficialSourcePrefixes,
 } from '../config/validation.schema';
+import { WorkflowOfficialSourceRepository } from '../database/repositories/workflow-official-source.repository';
 import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
+
+const OFFICIAL_SOURCES_REFRESH_INTERVAL_MS = 15_000;
 
 export interface WorkflowRuntimeModelSnapshot {
   apiKey: string;
@@ -13,17 +26,55 @@ export interface WorkflowRuntimeModelSnapshot {
   timeoutMs: number;
 }
 
+export interface ManagedOfficialSourceRecord {
+  prefixes: string[];
+  description: string;
+  updatedAt: Date;
+  updatedBy: string;
+}
+
 @Injectable()
-export class WorkflowsConfigService {
-  private readonly officialSourcesMap: Record<string, string[]>;
+export class WorkflowsConfigService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(WorkflowsConfigService.name);
+  private readonly envOfficialSourcesMap: Record<string, string[]>;
+  private managedOfficialSourcesMap: Record<
+    string,
+    ManagedOfficialSourceRecord
+  > = Object.create(null) as Record<string, ManagedOfficialSourceRecord>;
+  private refreshTimer: NodeJS.Timeout | null = null;
+  private refreshing: Promise<void> | null = null;
+  private readonly onConnectionRestored = (): void => {
+    void this.refreshOfficialSources();
+  };
 
   constructor(
     private readonly configService: ConfigService,
     private readonly runtimeSettings: RuntimeSettingsService,
+    @Optional()
+    private readonly officialSourceRepo?: WorkflowOfficialSourceRepository,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {
-    this.officialSourcesMap = parseWorkflowsOfficialSources(
+    this.envOfficialSourcesMap = parseWorkflowsOfficialSources(
       this.configService.getOrThrow<string>('WORKFLOWS_OFFICIAL_SOURCES'),
     );
+  }
+
+  onModuleInit(): void {
+    if (!this.active || !this.officialSourceRepo) return;
+    this.connection?.on('connected', this.onConnectionRestored);
+    void this.refreshOfficialSources();
+    this.refreshTimer = setInterval(() => {
+      void this.refreshOfficialSources();
+    }, OFFICIAL_SOURCES_REFRESH_INTERVAL_MS);
+    this.refreshTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.refreshTimer) {
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    this.connection?.off('connected', this.onConnectionRestored);
   }
 
   get enabledFlag(): boolean {
@@ -50,16 +101,120 @@ export class WorkflowsConfigService {
     return this.runtimeSettings.isReady();
   }
 
+  async refreshOfficialSources(): Promise<void> {
+    if (!this.active || !this.officialSourceRepo) return;
+    if (
+      this.connection &&
+      this.connection.readyState !== ConnectionStates.connected
+    ) {
+      return;
+    }
+    if (this.refreshing) return this.refreshing;
+
+    const task = this.loadOfficialSources().finally(() => {
+      this.refreshing = null;
+    });
+    this.refreshing = task;
+    return task;
+  }
+
+  private async loadOfficialSources(): Promise<void> {
+    if (!this.officialSourceRepo) return;
+    try {
+      const docs = await this.officialSourceRepo.findAll();
+      const nextMap: Record<string, ManagedOfficialSourceRecord> =
+        Object.create(null) as Record<string, ManagedOfficialSourceRecord>;
+
+      for (const doc of docs) {
+        const policyCheck = validateOfficialSourcePolicyName(doc._id);
+        if (!policyCheck.ok) {
+          this.logger.warn(
+            `跳过不合法的官网白名单策略名称 "${String(doc._id)}": ${policyCheck.message}`,
+          );
+          continue;
+        }
+        const prefixCheck = validateOfficialSourcePrefixes(doc.prefixes);
+        if (!prefixCheck.ok) {
+          this.logger.warn(
+            `跳过不合法的官网白名单策略 "${policyCheck.policy}": ${prefixCheck.message}`,
+          );
+          continue;
+        }
+        nextMap[policyCheck.policy] = {
+          prefixes: prefixCheck.prefixes,
+          description:
+            typeof doc.description === 'string' ? doc.description : '',
+          updatedAt:
+            doc.updatedAt instanceof Date
+              ? doc.updatedAt
+              : new Date(doc.updatedAt ?? Date.now()),
+          updatedBy:
+            typeof doc.updatedBy === 'string' && doc.updatedBy
+              ? doc.updatedBy
+              : 'admin',
+        };
+      }
+
+      this.managedOfficialSourcesMap = nextMap;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`刷新官网白名单策略失败，保留当前内存缓存：${reason}`);
+    }
+  }
+
   get officialSources(): Record<string, string[]> {
     const copy: Record<string, string[]> = {};
-    for (const [policy, prefixes] of Object.entries(this.officialSourcesMap)) {
+    for (const [policy, prefixes] of Object.entries(
+      this.envOfficialSourcesMap,
+    )) {
       copy[policy] = [...prefixes];
+    }
+    for (const [policy, entry] of Object.entries(
+      this.managedOfficialSourcesMap,
+    )) {
+      copy[policy] = [...entry.prefixes];
     }
     return copy;
   }
 
   getOfficialPrefixes(policy: string): string[] {
-    return [...(this.officialSourcesMap[policy] ?? [])];
+    if (
+      Object.prototype.hasOwnProperty.call(
+        this.managedOfficialSourcesMap,
+        policy,
+      )
+    ) {
+      return [...this.managedOfficialSourcesMap[policy].prefixes];
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(this.envOfficialSourcesMap, policy)
+    ) {
+      return [...this.envOfficialSourcesMap[policy]];
+    }
+    return [];
+  }
+
+  getEnvOfficialSources(): Record<string, string[]> {
+    const copy: Record<string, string[]> = {};
+    for (const [policy, prefixes] of Object.entries(
+      this.envOfficialSourcesMap,
+    )) {
+      copy[policy] = [...prefixes];
+    }
+    return copy;
+  }
+
+  getManagedOfficialSources(): Record<string, ManagedOfficialSourceRecord> {
+    const copy: Record<string, ManagedOfficialSourceRecord> = {};
+    for (const [policy, entry] of Object.entries(
+      this.managedOfficialSourcesMap,
+    )) {
+      copy[policy] = {
+        ...entry,
+        prefixes: [...entry.prefixes],
+      };
+    }
+    return copy;
   }
 
   get openaiConfigured(): boolean {

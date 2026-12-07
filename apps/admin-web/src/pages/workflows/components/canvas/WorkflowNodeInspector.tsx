@@ -58,6 +58,7 @@ export interface WorkflowNodeInspectorProps {
     opts?: { recordHistory?: boolean; mergeKey?: string },
   ) => void;
   onDeleteNode: (nodeId: string) => void;
+  onOpenOfficialSources?: () => void;
 }
 
 function asStringArray(value: unknown): string[] {
@@ -83,6 +84,7 @@ export function WorkflowNodeInspector({
   issues,
   onApplyDraftAndLayout,
   onDeleteNode,
+  onOpenOfficialSources,
 }: WorkflowNodeInspectorProps) {
   const displayNameId = useId();
   const [newAiFieldKey, setNewAiFieldKey] = useState('');
@@ -410,9 +412,47 @@ export function WorkflowNodeInspector({
         return (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <div>
-              <Typography.Text strong className="wf-inspector-label">
-                官网白名单策略
-              </Typography.Text>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <Typography.Text strong className="wf-inspector-label">
+                  官网白名单策略
+                </Typography.Text>
+                {onOpenOfficialSources ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0, height: 'auto' }}
+                    onClick={onOpenOfficialSources}
+                  >
+                    管理白名单
+                  </Button>
+                ) : null}
+              </div>
+              {officialPolicies.length === 0 ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  style={{ marginTop: 6, marginBottom: 6 }}
+                  message="暂未配置任何官网白名单策略"
+                  action={
+                    onOpenOfficialSources ? (
+                      <Button
+                        size="small"
+                        type="primary"
+                        onClick={onOpenOfficialSources}
+                      >
+                        立即配置
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : null}
               <Select
                 size="small"
                 style={{ width: '100%', marginTop: 4 }}
@@ -605,6 +645,28 @@ export function WorkflowNodeInspector({
 
             {followUp.enabled ? (
               <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    定向补搜白名单策略
+                  </Typography.Text>
+                  {onOpenOfficialSources ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ padding: 0, height: 'auto' }}
+                      onClick={onOpenOfficialSources}
+                    >
+                      管理白名单
+                    </Button>
+                  ) : null}
+                </div>
                 <Select
                   size="small"
                   allowClear

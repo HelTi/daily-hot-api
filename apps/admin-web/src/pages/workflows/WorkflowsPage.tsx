@@ -3,6 +3,7 @@ import { navigate, useRoute } from '../../router';
 import { workflowRouteMatch, WORKFLOWS_PATH } from './navigation';
 import { WorkflowCreateView } from './WorkflowCreateView';
 import { WorkflowDetailEditorView } from './WorkflowDetailEditorView';
+import { WorkflowOfficialSourcesView } from './WorkflowOfficialSourcesView';
 import { WorkflowRunDetailView } from './WorkflowRunDetailView';
 import { WorkflowsListView } from './WorkflowsListView';
 
@@ -30,6 +31,9 @@ export function WorkflowsPage({ enabled }: { enabled: boolean }) {
   }
   if (matched.view === 'new') {
     return <WorkflowCreateView />;
+  }
+  if (matched.view === 'official-sources') {
+    return <WorkflowOfficialSourcesView />;
   }
   if (matched.view === 'detail') {
     return <WorkflowDetailEditorView workflowId={matched.id} />;

@@ -19,6 +19,7 @@ import {
   ExportOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SafetyOutlined,
 } from '@ant-design/icons';
 import type { AdminWorkflowSummary } from '@contracts';
 import {
@@ -28,7 +29,11 @@ import {
 } from '../../api/admin';
 import { navigate } from '../../router';
 import { DeleteDraftModal } from './components/WorkflowActionModals';
-import { workflowDetailPath, WORKFLOWS_NEW_PATH } from './navigation';
+import {
+  workflowDetailPath,
+  WORKFLOWS_NEW_PATH,
+  WORKFLOWS_OFFICIAL_SOURCES_PATH,
+} from './navigation';
 import { isDeletableDraft } from './utils/workflowLifecycle';
 import {
   describeSchedulePlan,
@@ -111,6 +116,12 @@ export function WorkflowsListView() {
             loading={loading}
           >
             刷新
+          </Button>
+          <Button
+            icon={<SafetyOutlined />}
+            onClick={() => navigate(WORKFLOWS_OFFICIAL_SOURCES_PATH)}
+          >
+            官网白名单
           </Button>
           <Button
             type="primary"

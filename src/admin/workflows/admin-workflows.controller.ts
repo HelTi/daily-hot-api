@@ -9,6 +9,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseFilters,
   UseGuards,
@@ -41,6 +42,43 @@ export class AdminWorkflowsController {
   @UseGuards(AdminModeGuard, AdminSessionGuard)
   getCapabilities() {
     return this.service.getCapabilities();
+  }
+
+  @Get('official-sources')
+  @UseGuards(AdminModeGuard, AdminSessionGuard)
+  listOfficialSources() {
+    return this.service.listOfficialSources();
+  }
+
+  @Put('official-sources/:policy')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  upsertOfficialSource(
+    @Param('policy') policy: string,
+    @Body()
+    body: {
+      prefixes?: unknown;
+      description?: unknown;
+    },
+  ) {
+    return this.service.upsertOfficialSource(policy, body, 'admin');
+  }
+
+  @Delete('official-sources/:policy')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  deleteOfficialSource(@Param('policy') policy: string) {
+    return this.service.deleteOfficialSource(policy);
   }
 
   @Post('schedule-preview')

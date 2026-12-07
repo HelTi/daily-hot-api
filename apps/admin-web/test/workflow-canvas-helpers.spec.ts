@@ -8,6 +8,7 @@ import {
   getNodeValidationSeverity,
   getWorkflowEdgeTransfer,
   groupCapabilitiesByCategory,
+  resolveWorkflowPaletteInteractionMode,
   shouldIgnoreCanvasShortcut,
   summarizeWorkflowNodeParams,
 } from '../src/pages/workflows/components/canvas/workflowCanvasHelpers';
@@ -242,5 +243,33 @@ describe('workflowCanvasHelpers', () => {
           selector.includes('.ant-select') ? {} : null,
       }),
     ).toBe(true);
+  });
+
+  it('uses drag-only palette on desktop canvas and click-add mode in list or compact drawer', () => {
+    expect(
+      resolveWorkflowPaletteInteractionMode({
+        viewMode: 'canvas',
+        isCompactViewport: false,
+      }),
+    ).toBe('drag');
+    expect(
+      resolveWorkflowPaletteInteractionMode({
+        viewMode: 'list',
+        isCompactViewport: false,
+      }),
+    ).toBe('click');
+    expect(
+      resolveWorkflowPaletteInteractionMode({
+        viewMode: 'canvas',
+        isCompactViewport: true,
+      }),
+    ).toBe('click');
+    expect(
+      resolveWorkflowPaletteInteractionMode({
+        viewMode: 'canvas',
+        isCompactViewport: false,
+        inDrawer: true,
+      }),
+    ).toBe('click');
   });
 });

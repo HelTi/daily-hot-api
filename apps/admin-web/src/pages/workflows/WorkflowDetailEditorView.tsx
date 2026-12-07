@@ -7,6 +7,7 @@ import {
   Card,
   Collapse,
   Descriptions,
+  Drawer,
   Flex,
   Input,
   InputNumber,
@@ -63,6 +64,7 @@ import {
   UnpublishChannelModal,
 } from './components/WorkflowActionModals';
 import { WorkflowSpecEditor } from './components/WorkflowSpecEditor';
+import { WorkflowOfficialSourcesPanel } from './components/WorkflowOfficialSourcesPanel';
 import { LazyWorkflowCanvasWorkspace } from './components/canvas/LazyWorkflowCanvas';
 import type { WorkflowCanvasFocusTarget } from './components/canvas/WorkflowCanvas';
 import type { WorkflowEditorViewMode } from './components/canvas/WorkflowCanvasToolbar';
@@ -79,7 +81,11 @@ import {
   useWorkflowPreviewPolling,
   useWorkflowRunPolling,
 } from './hooks/useWorkflowRunPolling';
-import { workflowRunDetailPath, WORKFLOWS_PATH } from './navigation';
+import {
+  workflowRunDetailPath,
+  WORKFLOWS_OFFICIAL_SOURCES_PATH,
+  WORKFLOWS_PATH,
+} from './navigation';
 import {
   collectInstantDraftIssues,
   mergeWorkflowValidationIssues,
@@ -159,6 +165,8 @@ export function WorkflowDetailEditorView({
   const [focusTarget, setFocusTarget] =
     useState<WorkflowCanvasFocusTarget | null>(null);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
+  const [officialSourcesDrawerOpen, setOfficialSourcesDrawerOpen] =
+    useState(false);
 
   const handleSelectNode = useCallback((nodeId: string | null) => {
     setSelectedNodeId(nodeId);
@@ -210,6 +218,15 @@ export function WorkflowDetailEditorView({
     void editor.reload({ keepLocalDraft: true });
   });
 
+  const loadCapabilities = useCallback(async () => {
+    try {
+      const cap = await getWorkflowCapabilities();
+      setCapabilities(cap);
+    } catch {
+      // 忽略能力目录瞬时异常
+    }
+  }, []);
+
   useEffect(() => {
     handleSelectNode(null);
     setSelectedEdgeId(null);
@@ -217,16 +234,9 @@ export function WorkflowDetailEditorView({
     setViewMode('canvas');
     setDebugOpen(false);
     setDebugTab('validation');
-    void (async () => {
-      try {
-        const cap = await getWorkflowCapabilities();
-        setCapabilities(cap);
-      } catch {
-        // 忽略能力目录瞬时异常
-      }
-    })();
+    void loadCapabilities();
     void loadRuns();
-  }, [handleSelectNode, loadRuns]);
+  }, [handleSelectNode, loadCapabilities, loadRuns]);
 
   useEffect(() => {
     if (!server) return;
@@ -1064,6 +1074,9 @@ export function WorkflowDetailEditorView({
                           })
                         }
                         onDeleteNode={handleDeleteNodeFromInspector}
+                        onOpenOfficialSources={() =>
+                          setOfficialSourcesDrawerOpen(true)
+                        }
                       />
                     ) : undefined
                   }
@@ -1092,6 +1105,9 @@ export function WorkflowDetailEditorView({
                         }}
                         onApplyScheduleSuggestion={
                           handleApplyScheduleSuggestion
+                        }
+                        onOpenOfficialSources={() =>
+                          setOfficialSourcesDrawerOpen(true)
                         }
                       />
                     ) : (
@@ -1886,6 +1902,31 @@ export function WorkflowDetailEditorView({
         onCancel={() => setDeleteDraftOpen(false)}
         onConfirm={() => void handleDeleteDraft()}
       />
+
+      <Drawer
+        title="官网白名单策略"
+        placement="right"
+        size="min(760px, 100vw)"
+        open={officialSourcesDrawerOpen}
+        onClose={() => setOfficialSourcesDrawerOpen(false)}
+        extra={
+          <Button
+            size="small"
+            onClick={() => {
+              setOfficialSourcesDrawerOpen(false);
+              navigate(WORKFLOWS_OFFICIAL_SOURCES_PATH);
+            }}
+          >
+            独立页面管理
+          </Button>
+        }
+      >
+        <WorkflowOfficialSourcesPanel
+          compact
+          onChanged={() => void loadCapabilities()}
+          onNavigateToWorkflow={() => setOfficialSourcesDrawerOpen(false)}
+        />
+      </Drawer>
     </Flex>
   );
 }

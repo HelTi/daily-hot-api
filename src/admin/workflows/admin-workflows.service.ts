@@ -6,14 +6,22 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  Optional,
   PayloadTooLargeException,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import {
+  WORKFLOW_OFFICIAL_DESCRIPTION_MAX_LENGTH,
+  WORKFLOW_OFFICIAL_MAX_MANAGED_POLICIES,
+  validateOfficialSourcePolicyName,
+  validateOfficialSourcePrefixes,
+} from '../../config/validation.schema';
 import { DeepseekSearchClient } from '../../daily-brief/clients/deepseek-search.client';
 import { TavilySearchClient } from '../../daily-brief/clients/tavily-search.client';
 import { WorkflowEvidenceRepository } from '../../database/repositories/workflow-evidence.repository';
+import { WorkflowOfficialSourceRepository } from '../../database/repositories/workflow-official-source.repository';
 import { WorkflowPreviewRepository } from '../../database/repositories/workflow-preview.repository';
 import {
   WorkflowQuotaUsageRepository,
@@ -86,6 +94,10 @@ import type {
   AdminWorkflowDetail,
   AdminWorkflowDiagnosticItem,
   AdminWorkflowEvidenceBrief,
+  AdminWorkflowOfficialSourceOrigin,
+  AdminWorkflowOfficialSourcePolicy,
+  AdminWorkflowOfficialSourceReference,
+  AdminWorkflowOfficialSourcesResponse,
   AdminWorkflowPreviewItem,
   AdminWorkflowRunDetail,
   AdminWorkflowRunItem,
@@ -168,6 +180,8 @@ export class AdminWorkflowsService {
     private readonly hotListsService: HotListsService,
     private readonly tavilyClient: TavilySearchClient,
     private readonly deepseekClient: DeepseekSearchClient,
+    @Optional()
+    private readonly officialSourcesRepo?: WorkflowOfficialSourceRepository,
   ) {}
 
   assertManageEnabled(): void {
@@ -332,8 +346,9 @@ export class AdminWorkflowsService {
     return value.trim();
   }
 
-  getCapabilities(): AdminWorkflowCapabilitiesResponse {
+  async getCapabilities(): Promise<AdminWorkflowCapabilitiesResponse> {
     this.assertManageEnabled();
+    await this.config.refreshOfficialSources?.();
     const officialPolicies = Object.entries(this.config.officialSources).map(
       ([policy, prefixes]) => ({ policy, prefixes }),
     );
@@ -362,6 +377,264 @@ export class AdminWorkflowsService {
         outputNodeId: WORKFLOW_OUTPUT_NODE_ID,
       },
     };
+  }
+
+  private collectOfficialPolicyReferences(
+    workflows: readonly Workflow[],
+  ): Map<string, AdminWorkflowOfficialSourceReference[]> {
+    const refsByPolicy = new Map<
+      string,
+      AdminWorkflowOfficialSourceReference[]
+    >();
+    const addRef = (policy: string, wf: Workflow) => {
+      const list = refsByPolicy.get(policy) ?? [];
+      if (!list.some((item) => item.workflowId === wf._id)) {
+        list.push({
+          workflowId: wf._id,
+          slug: wf.slug,
+          name: wf.name,
+          archived: Boolean(wf.archivedAt),
+        });
+        refsByPolicy.set(policy, list);
+      }
+    };
+
+    for (const wf of workflows) {
+      const nodeSets = [wf.draftSpec?.nodes ?? [], wf.editorDraft?.nodes ?? []];
+      for (const nodes of nodeSets) {
+        for (const node of nodes) {
+          if (node.kind === 'official.read') {
+            const policy =
+              typeof node.params?.sourcePolicy === 'string'
+                ? node.params.sourcePolicy.trim()
+                : '';
+            if (policy) addRef(policy, wf);
+          } else if (node.kind === 'web.search') {
+            const followUp = node.params?.followUp as
+              { enabled?: unknown; sourcePolicy?: unknown } | undefined;
+            if (
+              followUp?.enabled === true &&
+              typeof followUp.sourcePolicy === 'string' &&
+              followUp.sourcePolicy.trim()
+            ) {
+              addRef(followUp.sourcePolicy.trim(), wf);
+            }
+          }
+        }
+      }
+    }
+    return refsByPolicy;
+  }
+
+  async listOfficialSources(): Promise<AdminWorkflowOfficialSourcesResponse> {
+    this.assertManageEnabled();
+
+    const envMap =
+      this.config.getEnvOfficialSources?.() ?? this.config.officialSources;
+    const managedDocs = this.officialSourcesRepo
+      ? await this.withStorage(() => this.officialSourcesRepo!.findAll())
+      : null;
+
+    if (managedDocs) {
+      await this.config.refreshOfficialSources?.();
+    }
+
+    const managedByPolicy = new Map<
+      string,
+      {
+        prefixes: string[];
+        description: string;
+        updatedAt: string | null;
+        updatedBy: string | null;
+      }
+    >();
+
+    if (managedDocs) {
+      for (const doc of managedDocs) {
+        managedByPolicy.set(doc._id, {
+          prefixes: [...doc.prefixes],
+          description:
+            typeof doc.description === 'string' ? doc.description : '',
+          updatedAt:
+            doc.updatedAt instanceof Date
+              ? doc.updatedAt.toISOString()
+              : doc.updatedAt
+                ? new Date(doc.updatedAt).toISOString()
+                : null,
+          updatedBy: doc.updatedBy ?? null,
+        });
+      }
+    } else {
+      const fallbackManaged = this.config.getManagedOfficialSources?.() ?? {};
+      for (const [policy, entry] of Object.entries(fallbackManaged)) {
+        managedByPolicy.set(policy, {
+          prefixes: [...entry.prefixes],
+          description: entry.description,
+          updatedAt: entry.updatedAt.toISOString(),
+          updatedBy: entry.updatedBy,
+        });
+      }
+    }
+
+    const allWorkflows = await this.withStorage(() =>
+      this.workflows.listAdmin({ includeArchived: true }),
+    );
+    const refsByPolicy = this.collectOfficialPolicyReferences(allWorkflows);
+
+    const allPolicies = new Set<string>([
+      ...Object.keys(envMap),
+      ...managedByPolicy.keys(),
+    ]);
+    const items: AdminWorkflowOfficialSourcePolicy[] = [...allPolicies]
+      .sort((a, b) => a.localeCompare(b))
+      .map((policy) => {
+        const hasEnv = Object.prototype.hasOwnProperty.call(envMap, policy);
+        const managed = managedByPolicy.get(policy);
+        const origin: AdminWorkflowOfficialSourceOrigin =
+          managed && hasEnv ? 'override' : managed ? 'managed' : 'env';
+        return {
+          policy,
+          prefixes: managed ? managed.prefixes : [...envMap[policy]],
+          description: managed?.description ?? '',
+          origin,
+          ...(hasEnv ? { envPrefixes: [...envMap[policy]] } : {}),
+          updatedAt: managed?.updatedAt ?? null,
+          updatedBy: managed?.updatedBy ?? null,
+          referencedWorkflows: refsByPolicy.get(policy) ?? [],
+        };
+      });
+
+    return { items };
+  }
+
+  async upsertOfficialSource(
+    rawPolicy: string,
+    input: { prefixes?: unknown; description?: unknown },
+    actor: string,
+  ): Promise<AdminWorkflowOfficialSourcesResponse> {
+    this.assertManageEnabled();
+    if (!this.officialSourcesRepo) {
+      throw new ServiceUnavailableException({
+        code: 'unavailable',
+        message: '官网白名单存储服务未就绪',
+      });
+    }
+
+    const policyCheck = validateOfficialSourcePolicyName(rawPolicy);
+    if (!policyCheck.ok) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: policyCheck.message,
+        fieldErrors: [{ field: 'policy', message: policyCheck.message }],
+      });
+    }
+
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '请求体必须是 JSON 对象',
+      });
+    }
+
+    const prefixCheck = validateOfficialSourcePrefixes(input.prefixes);
+    if (!prefixCheck.ok) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: prefixCheck.message,
+        fieldErrors: [{ field: 'prefixes', message: prefixCheck.message }],
+      });
+    }
+
+    let description = '';
+    if (input.description !== undefined && input.description !== null) {
+      if (typeof input.description !== 'string') {
+        throw new BadRequestException({
+          code: 'invalid_request',
+          message: '备注说明必须是字符串',
+          fieldErrors: [
+            { field: 'description', message: '备注说明必须是字符串' },
+          ],
+        });
+      }
+      description = input.description.trim();
+      if (description.length > WORKFLOW_OFFICIAL_DESCRIPTION_MAX_LENGTH) {
+        const msg = `备注说明最多 ${WORKFLOW_OFFICIAL_DESCRIPTION_MAX_LENGTH} 字`;
+        throw new BadRequestException({
+          code: 'invalid_request',
+          message: msg,
+          fieldErrors: [{ field: 'description', message: msg }],
+        });
+      }
+    }
+
+    const existing = await this.withStorage(() =>
+      this.officialSourcesRepo!.findByPolicy(policyCheck.policy),
+    );
+    if (!existing) {
+      const total = await this.withStorage(() =>
+        this.officialSourcesRepo!.countAll(),
+      );
+      if (total >= WORKFLOW_OFFICIAL_MAX_MANAGED_POLICIES) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_official_source_limit_exceeded',
+          message: `后台最多管理 ${WORKFLOW_OFFICIAL_MAX_MANAGED_POLICIES} 组官网白名单策略`,
+        });
+      }
+    }
+
+    await this.withStorage(() =>
+      this.officialSourcesRepo!.upsertPolicy({
+        policy: policyCheck.policy,
+        prefixes: prefixCheck.prefixes,
+        description,
+        updatedBy: actor,
+      }),
+    );
+
+    await this.config.refreshOfficialSources?.();
+    return this.listOfficialSources();
+  }
+
+  async deleteOfficialSource(
+    rawPolicy: string,
+  ): Promise<AdminWorkflowOfficialSourcesResponse> {
+    this.assertManageEnabled();
+    if (!this.officialSourcesRepo) {
+      throw new ServiceUnavailableException({
+        code: 'unavailable',
+        message: '官网白名单存储服务未就绪',
+      });
+    }
+
+    const policyCheck = validateOfficialSourcePolicyName(rawPolicy);
+    if (!policyCheck.ok) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: policyCheck.message,
+        fieldErrors: [{ field: 'policy', message: policyCheck.message }],
+      });
+    }
+
+    const deleted = await this.withStorage(() =>
+      this.officialSourcesRepo!.deleteByPolicy(policyCheck.policy),
+    );
+    if (!deleted) {
+      const envMap = this.config.getEnvOfficialSources?.() ?? {};
+      if (Object.prototype.hasOwnProperty.call(envMap, policyCheck.policy)) {
+        throw new BadRequestException({
+          code: 'official_source_env_readonly',
+          message:
+            '该策略来自服务端环境变量 WORKFLOWS_OFFICIAL_SOURCES，请在部署环境中修改或移除',
+        });
+      }
+      throw new NotFoundException({
+        code: 'not_found',
+        message: `未找到官网白名单策略 "${policyCheck.policy}"`,
+      });
+    }
+
+    await this.config.refreshOfficialSources?.();
+    return this.listOfficialSources();
   }
 
   previewSchedule(input: {

@@ -9,9 +9,10 @@ import {
   WarningOutlined,
 } from '@ant-design/icons';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import type {
-  WorkflowCanvasBusinessNode,
-  WorkflowCanvasOutputNode,
+import {
+  WORKFLOW_OUTPUT_NODE_ID,
+  type WorkflowCanvasBusinessNode,
+  type WorkflowCanvasOutputNode,
 } from '../../utils/workflowGraphAdapter';
 import { useWorkflowCanvasInteraction } from './WorkflowCanvasContext';
 import { WorkflowKindIcon } from './WorkflowKindIcon';
@@ -28,8 +29,15 @@ export const WorkflowBusinessNodeCard = memo(function WorkflowBusinessNodeCard({
   data,
   selected,
 }: NodeProps<WorkflowCanvasBusinessNode>) {
-  const { hotSourceTitleMap, onQuickAppendFromNode, onDeleteNode } =
-    useWorkflowCanvasInteraction();
+  const {
+    hotSourceTitleMap,
+    connectableTargetIds,
+    connectableSourceIds,
+    onQuickAppendFromNode,
+    onDeleteNode,
+  } = useWorkflowCanvasInteraction();
+  const isConnectTarget = connectableTargetIds.has(id);
+  const isConnectSource = connectableSourceIds.has(id);
 
   const summary = summarizeWorkflowNodeParams(data.node, hotSourceTitleMap);
   const validation = getNodeValidationSeverity(data.issues);
@@ -60,6 +68,8 @@ export const WorkflowBusinessNodeCard = memo(function WorkflowBusinessNodeCard({
     selected ? 'is-selected' : '',
     statusTone === 'error' ? 'is-error' : '',
     data.isUnknownOrLegacy ? 'is-locked' : '',
+    isConnectTarget ? 'is-connect-target' : '',
+    isConnectSource ? 'is-connect-source' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -79,7 +89,7 @@ export const WorkflowBusinessNodeCard = memo(function WorkflowBusinessNodeCard({
         <Handle
           type="target"
           position={Position.Left}
-          className="wf-node-handle wf-node-handle-target"
+          className={`wf-node-handle wf-node-handle-target${isConnectTarget ? ' is-connectable' : ''}`}
           aria-label={`${data.displayName} 输入端口`}
         />
       ) : null}
@@ -161,7 +171,7 @@ export const WorkflowBusinessNodeCard = memo(function WorkflowBusinessNodeCard({
       <Handle
         type="source"
         position={Position.Right}
-        className="wf-node-handle wf-node-handle-source"
+        className={`wf-node-handle wf-node-handle-source${isConnectSource ? ' is-connectable' : ''}`}
         aria-label={`${data.displayName} 输出端口（${outputLabel}）`}
       />
     </div>
@@ -172,7 +182,9 @@ export const WorkflowOutputNodeCard = memo(function WorkflowOutputNodeCard({
   data,
   selected,
 }: NodeProps<WorkflowCanvasOutputNode>) {
-  const { nodeDisplayNameMap } = useWorkflowCanvasInteraction();
+  const { nodeDisplayNameMap, connectableTargetIds } =
+    useWorkflowCanvasInteraction();
+  const isConnectTarget = connectableTargetIds.has(WORKFLOW_OUTPUT_NODE_ID);
   const validation = getNodeValidationSeverity(data.issues);
 
   let statusTone: 'error' | 'warning' | 'ok' = 'ok';
@@ -200,6 +212,7 @@ export const WorkflowOutputNodeCard = memo(function WorkflowOutputNodeCard({
     'wf-node-output',
     selected ? 'is-selected' : '',
     statusTone === 'error' ? 'is-error' : '',
+    isConnectTarget ? 'is-connect-target' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -213,7 +226,7 @@ export const WorkflowOutputNodeCard = memo(function WorkflowOutputNodeCard({
       <Handle
         type="target"
         position={Position.Left}
-        className="wf-node-handle wf-node-handle-target"
+        className={`wf-node-handle wf-node-handle-target${isConnectTarget ? ' is-connectable' : ''}`}
         aria-label="简报输出终点输入端口（接受 1 路 rows 或 evidence）"
       />
 

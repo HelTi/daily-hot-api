@@ -1021,6 +1021,22 @@ export function listCompatibleNodeKindsForAppend(
 }
 
 /**
+ * 列出画布中可作为 `sourceId` 下游直接连线的已有节点（排除自身、已连线、已满输入、端口不兼容及会成环的节点）。
+ */
+export function listConnectableExistingTargetNodes(
+  draft: WorkflowEditorDraft,
+  sourceId: string,
+  capabilities: readonly WorkflowNodeCapabilityInfo[],
+  limits?: Partial<WorkflowGraphLimits>,
+): WorkflowEditorNodeSpec[] {
+  return draft.nodes.filter(
+    (candidate) =>
+      canConnectNodes(draft, sourceId, candidate.id, capabilities, { limits })
+        .ok,
+  );
+}
+
+/**
  * 列出在边 `edge.source -> edge.target` 上“+”插入时合法的节点类型。
  */
 export function listCompatibleNodeKindsForEdgeInsert(

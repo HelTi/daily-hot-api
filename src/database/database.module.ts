@@ -68,12 +68,17 @@ import {
   WorkflowQuotaUsage,
   WorkflowQuotaUsageSchema,
 } from './schemas/workflow-quota-usage.schema';
+import {
+  WorkflowOfficialSource,
+  WorkflowOfficialSourceSchema,
+} from './schemas/workflow-official-source.schema';
 import { WorkflowRepository } from './repositories/workflow.repository';
 import { WorkflowVersionRepository } from './repositories/workflow-version.repository';
 import { WorkflowResultRepository } from './repositories/workflow-result.repository';
 import { WorkflowEvidenceRepository } from './repositories/workflow-evidence.repository';
 import { WorkflowPreviewRepository } from './repositories/workflow-preview.repository';
 import { WorkflowQuotaUsageRepository } from './repositories/workflow-quota-usage.repository';
+import { WorkflowOfficialSourceRepository } from './repositories/workflow-official-source.repository';
 
 @Module({
   imports: [
@@ -118,6 +123,10 @@ import { WorkflowQuotaUsageRepository } from './repositories/workflow-quota-usag
       { name: WorkflowEvidence.name, schema: WorkflowEvidenceSchema },
       { name: WorkflowPreview.name, schema: WorkflowPreviewSchema },
       { name: WorkflowQuotaUsage.name, schema: WorkflowQuotaUsageSchema },
+      {
+        name: WorkflowOfficialSource.name,
+        schema: WorkflowOfficialSourceSchema,
+      },
     ]),
   ],
   providers: [
@@ -139,6 +148,7 @@ import { WorkflowQuotaUsageRepository } from './repositories/workflow-quota-usag
     WorkflowEvidenceRepository,
     WorkflowPreviewRepository,
     WorkflowQuotaUsageRepository,
+    WorkflowOfficialSourceRepository,
   ],
   exports: [
     HotItemRepository,
@@ -159,6 +169,7 @@ import { WorkflowQuotaUsageRepository } from './repositories/workflow-quota-usag
     WorkflowEvidenceRepository,
     WorkflowPreviewRepository,
     WorkflowQuotaUsageRepository,
+    WorkflowOfficialSourceRepository,
   ],
 })
 export class DatabaseModule {}
