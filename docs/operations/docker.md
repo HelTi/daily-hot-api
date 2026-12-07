@@ -123,6 +123,8 @@ WORKFLOWS_OFFICIAL_SOURCES={"tool-official":["https://releases.example.org/notes
 
 ## 使用预构建镜像
 
+预构建的多架构镜像（`linux/amd64`、`linux/arm64`）会在每次发布 `v*` 正式 Release 时自动构建并推送到 GHCR 与 Docker Hub，同时生成语义化版本标签（`:x.y.z`、`:x.y`、`:latest`）及提交哈希标签（`:sha-xxxxxxx`）；预发布版本（prerelease）仅推送对应版本标签，不覆盖 `:latest`。
+
 ```bash
 docker pull ghcr.io/helti/daily-hot-api:latest
 

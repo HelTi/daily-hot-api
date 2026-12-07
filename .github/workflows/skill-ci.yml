@@ -3,12 +3,28 @@ name: Skill CI
 # 校验 skills/daily-hot-api：规范、脚本语法、单元/集成测试、skills CLI 发现。
 on:
   pull_request:
+    paths:
+      - 'skills/**'
+      - 'evals/**'
+      - 'test/skill/**'
+      - 'src/host-lists/sources/**'
+      - '.github/workflows/skill-ci.yml'
   push:
     branches: [main]
+    paths:
+      - 'skills/**'
+      - 'evals/**'
+      - 'test/skill/**'
+      - 'src/host-lists/sources/**'
+      - '.github/workflows/skill-ci.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate-skill:
@@ -21,10 +37,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
 

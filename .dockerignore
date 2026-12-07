@@ -48,6 +48,10 @@ docker-compose.yml
 README*
 Makefile
 LICENSE
+docs
+skills
+evals
+.github
 
 # 测试
 test
