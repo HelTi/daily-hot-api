@@ -30,6 +30,8 @@ export {
   getNodeAddDisabledReason,
   getNodeValidationSeverity,
   groupCapabilitiesByCategory,
+  resolveWorkflowPaletteInteractionMode,
   shouldIgnoreCanvasShortcut,
   summarizeWorkflowNodeParams,
+  type WorkflowPaletteInteractionMode,
 } from './workflowCanvasHelpers';

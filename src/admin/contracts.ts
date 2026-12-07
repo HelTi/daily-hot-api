@@ -721,10 +721,44 @@ export interface AdminWorkflowPreviewItem {
   finishedAt: string | null;
 }
 
+export type AdminWorkflowOfficialSourceOrigin = 'managed' | 'env' | 'override';
+
+export interface AdminWorkflowOfficialSourceReference {
+  workflowId: string;
+  slug: string;
+  name: string;
+  archived: boolean;
+}
+
+export interface AdminWorkflowOfficialSourcePolicy {
+  policy: string;
+  prefixes: string[];
+  description: string;
+  origin: AdminWorkflowOfficialSourceOrigin;
+  envPrefixes?: string[];
+  updatedAt: string | null;
+  updatedBy: string | null;
+  referencedWorkflows: AdminWorkflowOfficialSourceReference[];
+}
+
+export interface AdminWorkflowOfficialSourcesResponse {
+  items: AdminWorkflowOfficialSourcePolicy[];
+}
+
+export interface AdminUpsertOfficialSourceRequest {
+  prefixes: string[];
+  description?: string;
+}
+
 export interface AdminWorkflowCapabilitiesResponse {
   nodes: WorkflowNodeCapabilityInfo[];
   templates: WorkflowTemplateDefinition[];
-  officialPolicies: Array<{ policy: string; prefixes: string[] }>;
+  officialPolicies: Array<{
+    policy: string;
+    prefixes: string[];
+    description?: string;
+    origin?: AdminWorkflowOfficialSourceOrigin;
+  }>;
   hotSources: string[];
   hotSourceCatalog: AdminWorkflowHotSourceOption[];
   providers: {

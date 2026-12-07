@@ -19,6 +19,7 @@ import {
   ArrowLeftOutlined,
   CheckCircleFilled,
   ExclamationCircleFilled,
+  SafetyOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type {
@@ -36,7 +37,11 @@ import {
 } from '../../api/admin';
 import { navigate } from '../../router';
 import { WorkflowReaderPreview } from './components/WorkflowReaderPreview';
-import { workflowDetailPath, WORKFLOWS_PATH } from './navigation';
+import {
+  workflowDetailPath,
+  WORKFLOWS_OFFICIAL_SOURCES_PATH,
+  WORKFLOWS_PATH,
+} from './navigation';
 import {
   buildSampleEvidenceMap,
   buildSampleReaderView,
@@ -87,7 +92,7 @@ function evaluateTemplateReadiness(
       ready: false,
       badgeText: '需配置官网白名单',
       badgeColor: 'warning',
-      hint: '该模板第 2 步会由服务端直接抓取官网页面核验发布时间（与搜索 Key 无关），出于防 SSRF 只能访问 WORKFLOWS_OFFICIAL_SOURCES 里显式授权的域名前缀；当前未配置该变量，直接试跑会失败。不想配置白名单可改用「搜索线索追踪」模板（搜索 + AI 提炼，不核验原文发布时间），或「热榜 AI 精选简报」。',
+      hint: '该模板第 2 步会由服务端直接抓取官网页面核验发布时间（与搜索 Key 无关），出于防 SSRF 只能访问授权白名单内的 HTTPS 域名前缀；当前尚未配置白名单，可前往「简报工作流 → 官网白名单」（或在服务端 .env 配置 WORKFLOWS_OFFICIAL_SOURCES）添加，或改用「搜索线索追踪」/「热榜 AI 精选简报」模板。',
     };
   }
   if (
@@ -333,6 +338,13 @@ export function WorkflowCreateView() {
             >
               官网白名单：{capabilities.officialPolicies.length} 组
             </Tag>
+            <Button
+              size="small"
+              icon={<SafetyOutlined />}
+              onClick={() => navigate(WORKFLOWS_OFFICIAL_SOURCES_PATH)}
+            >
+              配置白名单
+            </Button>
           </Space>
         )}
       </Flex>

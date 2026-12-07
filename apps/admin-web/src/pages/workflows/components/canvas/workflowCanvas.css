@@ -159,23 +159,37 @@
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  cursor: pointer;
+  cursor: default;
+  user-select: none;
   transition:
     border-color 0.16s ease,
     background-color 0.16s ease,
-    box-shadow 0.16s ease;
+    box-shadow 0.16s ease,
+    opacity 0.16s ease;
 }
 
-.wf-palette-item:hover:not(:disabled),
-.wf-palette-item:focus-visible:not(:disabled) {
+.wf-palette-item.is-draggable:not(.is-disabled) {
+  cursor: grab;
+}
+
+.wf-palette-item.is-draggable:not(.is-disabled):active {
+  cursor: grabbing;
+}
+
+.wf-palette-item.is-draggable:hover:not(.is-disabled),
+.wf-palette-item.is-draggable:focus-visible:not(.is-disabled) {
   background: #eff6ff;
   border-color: #60a5fa;
   outline: none;
   box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
 }
 
-.wf-palette-item.is-disabled,
-.wf-palette-item:disabled {
+.wf-palette-item.is-dragging {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.wf-palette-item.is-disabled {
   opacity: 0.56;
   cursor: not-allowed;
   background: #f1f5f9;
@@ -223,10 +237,65 @@
   color: #64748b;
 }
 
-.wf-palette-item-add {
-  color: #64748b;
+.wf-palette-item-drag-handle {
+  color: #94a3b8;
+  font-size: 13px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  transition: color 0.16s ease;
+}
+
+.wf-palette-item.is-draggable:hover:not(.is-disabled)
+  .wf-palette-item-drag-handle {
+  color: #2563eb;
+}
+
+.wf-palette-item-add-btn {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.wf-palette-popover {
+  max-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wf-palette-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wf-palette-popover-head code {
+  font-size: 11px;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.wf-palette-popover-desc {
   font-size: 12px;
-  margin-top: 3px;
+  line-height: 1.45;
+  color: #334155;
+}
+
+.wf-palette-popover-meta {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.wf-palette-popover-tip {
+  font-size: 11px;
+  color: #2563eb;
+  font-weight: 500;
+}
+
+.wf-palette-popover-tip.is-disabled {
+  color: #b91c1c;
 }
 
 /* 中央画布舞台 */
@@ -237,6 +306,33 @@
   height: 100%;
   overflow: hidden;
   background: #f8fafc;
+}
+
+.wf-canvas-stage.is-drop-active::after {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border: 2px dashed #3b82f6;
+  border-radius: 10px;
+  background: rgba(37, 99, 235, 0.04);
+  pointer-events: none;
+  z-index: 20;
+}
+
+.wf-canvas-drop-hint {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #1d4ed8;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.22);
+  pointer-events: none;
+  z-index: 21;
 }
 
 .wf-canvas-stage .react-flow {
@@ -320,6 +416,12 @@
 .wf-node-card.is-locked {
   border-style: dashed;
   background: #f8fafc;
+}
+
+.wf-node-card.is-connect-target,
+.wf-node-card.is-connect-source {
+  border-color: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
 }
 
 .wf-node-header {
@@ -500,14 +602,34 @@
 
 /* 端口 Handle */
 .wf-node-handle {
-  width: 10px;
-  height: 10px;
-  border: 2px solid #ffffff;
+  width: 14px;
+  height: 14px;
+  border: 2.5px solid #ffffff;
   background: #2563eb;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.35);
+  transition:
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.wf-node-handle::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 999px;
+}
+
+.wf-node-handle:hover {
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.24);
 }
 
 .wf-node-handle-target {
   background: #0284c7;
+}
+
+.wf-node-handle.is-connectable {
+  background: #16a34a;
+  box-shadow: 0 0 0 5px rgba(22, 163, 74, 0.3);
 }
 
 /* 沿 SVG 路径从上游向下游传递。 */
@@ -675,6 +797,20 @@
 
 .wf-picker-empty {
   padding: 16px 8px;
+}
+
+.wf-picker-section-title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+  letter-spacing: 0.02em;
+}
+
+.wf-picker-section-title:not(:first-child) {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
 }
 
 .wf-picker-item {

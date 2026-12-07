@@ -16,6 +16,7 @@ import {
   canConnectNodes,
   listCompatibleNodeKindsForAppend,
   listCompatibleNodeKindsForEdgeInsert,
+  listConnectableExistingTargetNodes,
 } from '../../utils/workflowGraphOperations';
 import { WorkflowKindIcon } from './WorkflowKindIcon';
 import {
@@ -32,7 +33,9 @@ export interface WorkflowNodePickerProps {
   sourceId: string;
   targetId?: string;
   anchorPosition?: { left: number; top: number } | null;
+  nodeDisplayNameMap?: ReadonlyMap<string, string>;
   onSelectKind: (kind: WorkflowNodeKind) => void;
+  onConnectExistingNode?: (targetNodeId: string) => void;
   onConnectOutput?: () => void;
   onClose: () => void;
 }
@@ -46,13 +49,40 @@ export function WorkflowNodePicker({
   sourceId,
   targetId,
   anchorPosition,
+  nodeDisplayNameMap,
   onSelectKind,
+  onConnectExistingNode,
   onConnectOutput,
   onClose,
 }: WorkflowNodePickerProps) {
   const [keyword, setKeyword] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const searchInputRef = useRef<InputRef>(null);
+
+  const capByKind = useMemo(
+    () => new Map(capabilities.map((cap) => [cap.kind as string, cap])),
+    [capabilities],
+  );
+
+  const existingTargets = useMemo(() => {
+    if (!open || mode !== 'append' || !sourceId || !onConnectExistingNode) {
+      return [];
+    }
+    return listConnectableExistingTargetNodes(
+      draft,
+      sourceId,
+      capabilities,
+      limits,
+    );
+  }, [
+    capabilities,
+    draft,
+    limits,
+    mode,
+    onConnectExistingNode,
+    open,
+    sourceId,
+  ]);
 
   const candidates = useMemo(() => {
     if (!open || !sourceId) return [];
@@ -83,6 +113,23 @@ export function WorkflowNodePicker({
     ).ok;
   }, [capabilities, draft, limits, mode, onConnectOutput, open, sourceId]);
 
+  const filteredExistingTargets = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    if (!q) return existingTargets;
+    return existingTargets.filter((node) => {
+      const cap = capByKind.get(node.kind);
+      const displayName =
+        nodeDisplayNameMap?.get(node.id) ?? cap?.label ?? node.kind;
+      return (
+        displayName.toLowerCase().includes(q) ||
+        node.id.toLowerCase().includes(q) ||
+        node.kind.toLowerCase().includes(q) ||
+        (cap?.label.toLowerCase().includes(q) ?? false) ||
+        (cap?.description.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [capByKind, existingTargets, keyword, nodeDisplayNameMap]);
+
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase();
     if (!q) return candidates;
@@ -94,7 +141,10 @@ export function WorkflowNodePicker({
     );
   }, [candidates, keyword]);
 
-  const totalActionCount = filtered.length + (canConnectToOutput ? 1 : 0);
+  const totalActionCount =
+    filteredExistingTargets.length +
+    filtered.length +
+    (canConnectToOutput ? 1 : 0);
 
   useEffect(() => {
     if (!open) return;
@@ -128,11 +178,20 @@ export function WorkflowNodePicker({
       : undefined;
 
   const handleSelectAtIndex = (index: number) => {
-    if (index < filtered.length) {
-      onSelectKind(filtered[index].kind);
+    if (index < filteredExistingTargets.length) {
+      onConnectExistingNode?.(filteredExistingTargets[index].id);
       return;
     }
-    if (canConnectToOutput && index === filtered.length && onConnectOutput) {
+    const candidateIndex = index - filteredExistingTargets.length;
+    if (candidateIndex < filtered.length) {
+      onSelectKind(filtered[candidateIndex].kind);
+      return;
+    }
+    if (
+      canConnectToOutput &&
+      candidateIndex === filtered.length &&
+      onConnectOutput
+    ) {
       onConnectOutput();
     }
   };
@@ -212,56 +271,126 @@ export function WorkflowNodePicker({
           role="listbox"
           aria-label="可用节点候选"
         >
-          {filtered.length === 0 && !canConnectToOutput ? (
+          {filteredExistingTargets.length === 0 &&
+          filtered.length === 0 &&
+          !canConnectToOutput ? (
             <div className="wf-picker-empty">
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
-                  candidates.length === 0
+                  existingTargets.length === 0 && candidates.length === 0
                     ? '当前没有兼容且未达上限（16 节点 / 单 AI 节点）的可选节点'
-                    : '没有匹配的节点类型'
+                    : '没有匹配的节点'
                 }
               />
             </div>
           ) : (
             <>
-              {filtered.map((cap, index) => (
-                <button
-                  key={cap.kind}
-                  type="button"
-                  role="option"
-                  aria-selected={index === activeIndex}
-                  className={`wf-picker-item ${index === activeIndex ? 'is-active' : ''}`}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => onSelectKind(cap.kind)}
-                >
-                  <span className="wf-picker-item-icon" aria-hidden="true">
-                    <WorkflowKindIcon kind={cap.kind} />
-                  </span>
-                  <span className="wf-picker-item-body">
-                    <span className="wf-picker-item-top">
-                      <span className="wf-picker-item-title">{cap.label}</span>
-                      <Tag bordered={false}>
-                        {WORKFLOW_CATEGORY_META[cap.category].label}
-                      </Tag>
+              {filteredExistingTargets.length > 0 ? (
+                <>
+                  <div className="wf-picker-section-title">
+                    连接到画布已有节点
+                  </div>
+                  {filteredExistingTargets.map((node, index) => {
+                    const cap = capByKind.get(node.kind);
+                    const displayName =
+                      nodeDisplayNameMap?.get(node.id) ??
+                      cap?.label ??
+                      node.kind;
+                    const maxInputsText = cap
+                      ? `（当前 ${node.inputs.length}/${cap.maxInputs} 路输入）`
+                      : '';
+                    return (
+                      <button
+                        key={node.id}
+                        type="button"
+                        role="option"
+                        aria-selected={index === activeIndex}
+                        className={`wf-picker-item ${index === activeIndex ? 'is-active' : ''}`}
+                        onMouseEnter={() => setActiveIndex(index)}
+                        onClick={() => onConnectExistingNode?.(node.id)}
+                      >
+                        <span
+                          className="wf-picker-item-icon"
+                          aria-hidden="true"
+                        >
+                          <WorkflowKindIcon kind={node.kind} />
+                        </span>
+                        <span className="wf-picker-item-body">
+                          <span className="wf-picker-item-top">
+                            <span className="wf-picker-item-title">
+                              {displayName}
+                            </span>
+                            <Tag color="blue" bordered={false}>
+                              #{node.id}
+                            </Tag>
+                          </span>
+                          <span className="wf-picker-item-desc">
+                            已有节点 · {cap?.label ?? node.kind}
+                            {maxInputsText}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              ) : null}
+
+              {filtered.length > 0 && mode === 'append' ? (
+                <div className="wf-picker-section-title">
+                  新建并连接下游节点
+                </div>
+              ) : null}
+
+              {filtered.map((cap, capIndex) => {
+                const index = filteredExistingTargets.length + capIndex;
+                return (
+                  <button
+                    key={cap.kind}
+                    type="button"
+                    role="option"
+                    aria-selected={index === activeIndex}
+                    className={`wf-picker-item ${index === activeIndex ? 'is-active' : ''}`}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => onSelectKind(cap.kind)}
+                  >
+                    <span className="wf-picker-item-icon" aria-hidden="true">
+                      <WorkflowKindIcon kind={cap.kind} />
                     </span>
-                    <span className="wf-picker-item-desc">
-                      {cap.description}
+                    <span className="wf-picker-item-body">
+                      <span className="wf-picker-item-top">
+                        <span className="wf-picker-item-title">
+                          {cap.label}
+                        </span>
+                        <Tag bordered={false}>
+                          {WORKFLOW_CATEGORY_META[cap.category].label}
+                        </Tag>
+                      </span>
+                      <span className="wf-picker-item-desc">
+                        {cap.description}
+                      </span>
+                      <span className="wf-picker-item-ports">
+                        输出：{WORKFLOW_PORT_LABELS[cap.outputPort]}
+                      </span>
                     </span>
-                    <span className="wf-picker-item-ports">
-                      输出：{WORKFLOW_PORT_LABELS[cap.outputPort]}
-                    </span>
-                  </span>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
 
               {canConnectToOutput ? (
                 <button
                   type="button"
                   role="option"
-                  aria-selected={activeIndex === filtered.length}
-                  className={`wf-picker-item wf-picker-item-output ${activeIndex === filtered.length ? 'is-active' : ''}`}
-                  onMouseEnter={() => setActiveIndex(filtered.length)}
+                  aria-selected={
+                    activeIndex ===
+                    filteredExistingTargets.length + filtered.length
+                  }
+                  className={`wf-picker-item wf-picker-item-output ${activeIndex === filteredExistingTargets.length + filtered.length ? 'is-active' : ''}`}
+                  onMouseEnter={() =>
+                    setActiveIndex(
+                      filteredExistingTargets.length + filtered.length,
+                    )
+                  }
                   onClick={onConnectOutput}
                 >
                   <span className="wf-picker-item-icon" aria-hidden="true">

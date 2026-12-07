@@ -4,6 +4,154 @@ import { z } from 'zod';
 // 依赖 config，因此这里直接引用不会造成循环依赖。
 import { NEWS_CATEGORY_PROFILES } from '../news-brief/categories/news-category.registry';
 
+export const WORKFLOW_OFFICIAL_POLICY_PATTERN =
+  /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+export const WORKFLOW_OFFICIAL_MAX_PREFIXES_PER_POLICY = 50;
+export const WORKFLOW_OFFICIAL_MAX_MANAGED_POLICIES = 100;
+export const WORKFLOW_OFFICIAL_PREFIX_MAX_LENGTH = 512;
+export const WORKFLOW_OFFICIAL_DESCRIPTION_MAX_LENGTH = 200;
+
+export const FORBIDDEN_OFFICIAL_POLICY_NAMES = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+export type OfficialSourcePrefixErrorReason =
+  | 'empty'
+  | 'too_long'
+  | 'invalid_url'
+  | 'https'
+  | 'port'
+  | 'credentials'
+  | 'query_or_hash'
+  | 'ip_or_localhost';
+
+export function validateOfficialSourcePolicyName(
+  raw: unknown,
+): { ok: true; policy: string } | { ok: false; message: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, message: '策略名称必须是字符串' };
+  }
+  const policy = raw.trim();
+  if (!policy) {
+    return { ok: false, message: '策略名称不能为空' };
+  }
+  if (
+    FORBIDDEN_OFFICIAL_POLICY_NAMES.has(policy) ||
+    !WORKFLOW_OFFICIAL_POLICY_PATTERN.test(policy)
+  ) {
+    return {
+      ok: false,
+      message:
+        '策略名称须以字母或数字开头，仅允许字母、数字、_ 或 -（1–64 字符）',
+    };
+  }
+  return { ok: true, policy };
+}
+
+export function validateOfficialSourcePrefix(
+  raw: unknown,
+):
+  | { ok: true; normalized: string }
+  | { ok: false; reason: OfficialSourcePrefixErrorReason; message: string } {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { ok: false, reason: 'empty', message: 'URL 前缀不能为空' };
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length > WORKFLOW_OFFICIAL_PREFIX_MAX_LENGTH) {
+    return {
+      ok: false,
+      reason: 'too_long',
+      message: `URL 前缀长度不能超过 ${WORKFLOW_OFFICIAL_PREFIX_MAX_LENGTH} 字符`,
+    };
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      reason: 'invalid_url',
+      message: `不是合法的 URL：${trimmed}`,
+    };
+  }
+  const host = parsedUrl.hostname.replace(/^\[|\]$/g, '');
+  if (parsedUrl.protocol !== 'https:') {
+    return {
+      ok: false,
+      reason: 'https',
+      message: `仅允许 https:// 协议：${trimmed}`,
+    };
+  }
+  if (parsedUrl.port !== '' && parsedUrl.port !== '443') {
+    return {
+      ok: false,
+      reason: 'port',
+      message: `仅允许默认 443 端口：${trimmed}`,
+    };
+  }
+  if (parsedUrl.username || parsedUrl.password) {
+    return {
+      ok: false,
+      reason: 'credentials',
+      message: `不允许在 URL 中包含用户名或密码：${trimmed}`,
+    };
+  }
+  if (parsedUrl.search || parsedUrl.hash) {
+    return {
+      ok: false,
+      reason: 'query_or_hash',
+      message: `URL 前缀不允许包含查询参数（?）或锚点（#）：${trimmed}`,
+    };
+  }
+  const lowerHost = host.toLowerCase();
+  if (
+    isIP(host) !== 0 ||
+    lowerHost === 'localhost' ||
+    lowerHost.endsWith('.localhost')
+  ) {
+    return {
+      ok: false,
+      reason: 'ip_or_localhost',
+      message: `不允许使用 IP 字面量或 localhost：${trimmed}`,
+    };
+  }
+  return { ok: true, normalized: `${parsedUrl.origin}${parsedUrl.pathname}` };
+}
+
+export function validateOfficialSourcePrefixes(
+  rawList: unknown,
+):
+  | { ok: true; prefixes: string[] }
+  | { ok: false; index?: number; message: string } {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return {
+      ok: false,
+      message: '请至少填写 1 条允许的 HTTPS 官网前缀',
+    };
+  }
+  if (rawList.length > WORKFLOW_OFFICIAL_MAX_PREFIXES_PER_POLICY) {
+    return {
+      ok: false,
+      message: `单条策略最多配置 ${WORKFLOW_OFFICIAL_MAX_PREFIXES_PER_POLICY} 个 URL 前缀`,
+    };
+  }
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < rawList.length; index += 1) {
+    const res = validateOfficialSourcePrefix(rawList[index]);
+    if (!res.ok) {
+      return { ok: false, index, message: res.message };
+    }
+    if (!seen.has(res.normalized)) {
+      seen.add(res.normalized);
+      normalized.push(res.normalized);
+    }
+  }
+  return { ok: true, prefixes: normalized };
+}
+
 /**
  * 校验 `WORKFLOWS_OFFICIAL_SOURCES`：JSON 对象，键为策略名，值为允许的 HTTPS 站点及路径前缀数组。
  * 拒绝非 HTTPS、非默认 443 端口、含凭据、含查询/片段及所有 IP 字面量。
@@ -21,7 +169,10 @@ export function parseWorkflowsOfficialSources(
   for (const [policy, urls] of Object.entries(
     parsed as Record<string, unknown>,
   )) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(policy)) {
+    if (
+      FORBIDDEN_OFFICIAL_POLICY_NAMES.has(policy) ||
+      !WORKFLOW_OFFICIAL_POLICY_PATTERN.test(policy)
+    ) {
       throw new Error(`Invalid official source policy name: ${policy}`);
     }
     if (!Array.isArray(urls) || urls.length === 0) {
@@ -54,7 +205,12 @@ export function parseWorkflowsOfficialSources(
           `Policy "${policy}" URL prefix must not contain query or hash: ${entry}`,
         );
       }
-      if (isIP(host) !== 0 || host.toLowerCase() === 'localhost') {
+      const lowerHost = host.toLowerCase();
+      if (
+        isIP(host) !== 0 ||
+        lowerHost === 'localhost' ||
+        lowerHost.endsWith('.localhost')
+      ) {
         throw new Error(
           `Policy "${policy}" URL must not target IP literals or localhost: ${entry}`,
         );

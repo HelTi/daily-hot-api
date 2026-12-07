@@ -152,9 +152,9 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
 | `WORKFLOWS_ENABLED` | `false` | 是否启用自定义简报工作流模块（需配合 `ADMIN_MODE=read\|manage` 与 MongoDB；`ADMIN_MODE=off` 时自动跳过） |
-| `WORKFLOWS_OFFICIAL_SOURCES` | `{}` | 允许 `official.read` 节点访问的官方来源策略映射（JSON 对象，如 `{"tool-official":["https://releases.example.org/notes/"]}`；仅允许 HTTPS 默认 443 端口且禁止 IP 字面量与凭据） |
+| `WORKFLOWS_OFFICIAL_SOURCES` | `{}` | 官网来源白名单基线策略映射（JSON 对象，如 `{"tool-official":["https://releases.example.org/notes/"]}`；仅允许 HTTPS 默认 443 端口且禁止 IP 字面量与凭据；也可在管理后台在线新增与覆盖） |
 
-`WORKFLOWS_OFFICIAL_SOURCES` 的每个 URL 前缀还必须不含 `localhost`、用户名密码、query 与 hash；策略名需字母/数字开头（可含 `_`、`-`，≤ 64 字符），值必须是非空数组。JSON 或任一 URL 不合法会在**启动时**失败而不是运行中静默跳过。两个变量都只在启动时读取，修改后需重启；它们是启动层配置，不在管理后台运行时白名单内。启用流程见[自定义简报工作流](/guide/brief-workflow#启用前置)。
+`WORKFLOWS_OFFICIAL_SOURCES` 的每个 URL 前缀还必须不含 `localhost`、用户名密码、query 与 hash；策略名需字母/数字开头（可含 `_`、`-`，≤ 64 字符），值必须是非空数组。JSON 或任一 URL 不合法会在**启动时**失败而不是运行中静默跳过。环境变量修改后需重启进程；若在管理后台「简报工作流 → 官网白名单」配置策略，会存入 MongoDB 并与 `.env` 基线合并（同名以管理后台为准）。启用流程见[自定义简报工作流](/guide/brief-workflow#启用前置)。
 
 ## 修改配置
 

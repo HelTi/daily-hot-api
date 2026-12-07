@@ -13,6 +13,7 @@ import {
   compileWorkflowSpec,
   computeWorkflowHashes,
   evidenceItemsToRows,
+  getNodeDefinition,
   getWorkflowTemplate,
   isValidWorkflowSlug,
   listNodeCapabilities,
@@ -842,6 +843,71 @@ describe('Workflow Stage 1: executable output contracts', () => {
       expect(isValidWorkflowSlug('admin')).toBe(false);
       expect(isValidWorkflowSlug('AI_Tools')).toBe(false);
       expect(isValidWorkflowSlug('a')).toBe(false);
+    });
+
+    it('returns clear Chinese validation messages for missing required node parameters', () => {
+      const webSearchResult = getNodeDefinition(
+        'web.search',
+      ).paramsSchema.safeParse({
+        queries: [],
+        providers: [],
+      });
+      expect(webSearchResult.success).toBe(false);
+      if (!webSearchResult.success) {
+        const messages = webSearchResult.error.issues.map((i) => i.message);
+        expect(messages).toContain('请至少填写 1 条搜索关键词');
+        expect(messages).toContain('请至少选择 1 个搜索供应商');
+      }
+
+      const hotListResult = getNodeDefinition(
+        'hot.list',
+      ).paramsSchema.safeParse({
+        sources: [],
+      });
+      expect(hotListResult.success).toBe(false);
+      if (!hotListResult.success) {
+        expect(hotListResult.error.issues[0]?.message).toBe(
+          '请至少选择 1 个热榜来源',
+        );
+      }
+
+      const historyResult = getNodeDefinition(
+        'history.read',
+      ).paramsSchema.safeParse({
+        sources: [],
+      });
+      expect(historyResult.success).toBe(false);
+      if (!historyResult.success) {
+        expect(historyResult.error.issues[0]?.message).toBe(
+          '请至少选择 1 个历史来源',
+        );
+      }
+
+      const officialResult = getNodeDefinition(
+        'official.read',
+      ).paramsSchema.safeParse({
+        sourcePolicy: '',
+        maxCandidates: 8,
+      });
+      expect(officialResult.success).toBe(false);
+      if (!officialResult.success) {
+        expect(officialResult.error.issues[0]?.message).toBe(
+          '请选择允许的官方来源策略',
+        );
+      }
+
+      const aiExtractResult = getNodeDefinition(
+        'ai.extract',
+      ).paramsSchema.safeParse({
+        fields: { title: 'string' },
+        instruction: '',
+      });
+      expect(aiExtractResult.success).toBe(false);
+      if (!aiExtractResult.success) {
+        expect(aiExtractResult.error.issues[0]?.message).toBe(
+          '请填写 AI 提取说明',
+        );
+      }
     });
   });
 });

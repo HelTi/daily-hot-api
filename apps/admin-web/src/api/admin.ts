@@ -28,8 +28,10 @@ import type {
   AdminXPostFeedPage,
   AdminXPostFilters,
   AdminXPostPreview,
+  AdminUpsertOfficialSourceRequest,
   AdminWorkflowCapabilitiesResponse,
   AdminWorkflowDetail,
+  AdminWorkflowOfficialSourcesResponse,
   AdminWorkflowPreviewItem,
   AdminWorkflowRunDetail,
   AdminWorkflowRunItem,
@@ -178,7 +180,7 @@ function parseRetryAfter(value: string | null): number | undefined {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** 可选幂等键（用于工作流试跑、手动出刊、重试）。 */
   idempotencyKey?: string;
@@ -591,6 +593,31 @@ function workflowPath(id: string): string {
 
 export function getWorkflowCapabilities(): Promise<AdminWorkflowCapabilitiesResponse> {
   return request<AdminWorkflowCapabilitiesResponse>('/workflows/capabilities');
+}
+
+export function listWorkflowOfficialSources(): Promise<AdminWorkflowOfficialSourcesResponse> {
+  return request<AdminWorkflowOfficialSourcesResponse>(
+    '/workflows/official-sources',
+  );
+}
+
+export function upsertWorkflowOfficialSource(
+  policy: string,
+  body: AdminUpsertOfficialSourceRequest,
+): Promise<AdminWorkflowOfficialSourcesResponse> {
+  return request<AdminWorkflowOfficialSourcesResponse>(
+    `/workflows/official-sources/${encodeURIComponent(policy)}`,
+    { method: 'PUT', body },
+  );
+}
+
+export function deleteWorkflowOfficialSource(
+  policy: string,
+): Promise<AdminWorkflowOfficialSourcesResponse> {
+  return request<AdminWorkflowOfficialSourcesResponse>(
+    `/workflows/official-sources/${encodeURIComponent(policy)}`,
+    { method: 'DELETE' },
+  );
 }
 
 export function previewWorkflowSchedule(body: {

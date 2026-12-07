@@ -21,6 +21,7 @@ function createService(
     workflows?: Record<string, unknown>;
     quotaLedger?: Record<string, unknown>;
     aiClient?: Record<string, unknown>;
+    officialSourcesRepo?: Record<string, unknown>;
   } = {},
 ) {
   const config = {
@@ -31,6 +32,7 @@ function createService(
   };
   const workflows = {
     findById: jest.fn().mockResolvedValue(buildWorkflow()),
+    listAdmin: jest.fn().mockResolvedValue([]),
     updateSettings: jest.fn(),
     ...overrides.workflows,
   };
@@ -58,6 +60,7 @@ function createService(
     { getAllSources: () => [] } as never,
     {} as never,
     {} as never,
+    overrides.officialSourcesRepo as never,
   );
   return { service, config, workflows, quotaLedger, aiClient };
 }
@@ -232,5 +235,246 @@ describe('AdminWorkflowsService 请求体校验与错误映射', () => {
     } catch (error) {
       expect((error as HttpException).getStatus()).toBe(400);
     }
+  });
+
+  describe('官网白名单策略管理', () => {
+    it('合并环境变量与后台白名单，并统计 official.read 与 web.search.followUp 的栏目引用', async () => {
+      const refreshOfficialSources = jest.fn().mockResolvedValue(undefined);
+      const officialSourcesRepo = {
+        findAll: jest.fn().mockResolvedValue([
+          {
+            _id: 'tool-official',
+            prefixes: ['https://cursor.com/changelog'],
+            description: 'Cursor 更新日志',
+            createdAt: new Date('2026-01-01T00:00:00.000Z'),
+            updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+            updatedBy: 'admin',
+          },
+          {
+            _id: 'managed-only',
+            prefixes: ['https://docs.anthropic.com/en/release-notes'],
+            description: 'Anthropic',
+            createdAt: new Date('2026-01-01T00:00:00.000Z'),
+            updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+            updatedBy: 'admin',
+          },
+        ]),
+      };
+      const { service } = createService({
+        config: {
+          officialSources: {
+            'tool-official': ['https://cursor.com/changelog'],
+            'managed-only': ['https://docs.anthropic.com/en/release-notes'],
+            'env-only': ['https://env.example.org/'],
+          },
+          getEnvOfficialSources: () => ({
+            'tool-official': ['https://old.example.org/'],
+            'env-only': ['https://env.example.org/'],
+          }),
+          refreshOfficialSources,
+        },
+        workflows: {
+          listAdmin: jest.fn().mockResolvedValue([
+            {
+              _id: 'wf-a',
+              slug: 'ai-tools',
+              name: 'AI 工具动态',
+              archivedAt: null,
+              draftSpec: {
+                nodes: [
+                  {
+                    id: 'official',
+                    kind: 'official.read',
+                    params: { sourcePolicy: 'tool-official' },
+                  },
+                ],
+              },
+              editorDraft: null,
+            },
+            {
+              _id: 'wf-b',
+              slug: 'search-follow',
+              name: '搜索补搜栏目',
+              archivedAt: new Date('2026-01-03T00:00:00.000Z'),
+              draftSpec: { nodes: [] },
+              editorDraft: {
+                nodes: [
+                  {
+                    id: 'search',
+                    kind: 'web.search',
+                    params: {
+                      followUp: {
+                        enabled: true,
+                        sourcePolicy: 'managed-only',
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ]),
+        },
+        officialSourcesRepo,
+      });
+
+      const res = await service.listOfficialSources();
+      expect(refreshOfficialSources).toHaveBeenCalled();
+      expect(res.items.map((i) => [i.policy, i.origin])).toEqual([
+        ['env-only', 'env'],
+        ['managed-only', 'managed'],
+        ['tool-official', 'override'],
+      ]);
+      expect(res.items[2].envPrefixes).toEqual(['https://old.example.org/']);
+      expect(res.items[2].referencedWorkflows).toEqual([
+        {
+          workflowId: 'wf-a',
+          slug: 'ai-tools',
+          name: 'AI 工具动态',
+          archived: false,
+        },
+      ]);
+      expect(res.items[1].referencedWorkflows).toEqual([
+        {
+          workflowId: 'wf-b',
+          slug: 'search-follow',
+          name: '搜索补搜栏目',
+          archived: true,
+        },
+      ]);
+    });
+
+    it('upsertOfficialSource 校验策略名与 HTTPS/IP/query 边界并在成功后刷新配置', async () => {
+      const refreshOfficialSources = jest.fn().mockResolvedValue(undefined);
+      const upsertPolicy = jest.fn().mockResolvedValue({
+        _id: 'tool-official',
+        prefixes: ['https://cursor.com/changelog'],
+        description: 'Cursor',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        updatedBy: 'admin',
+      });
+      const officialSourcesRepo = {
+        findAll: jest.fn().mockResolvedValue([
+          {
+            _id: 'tool-official',
+            prefixes: ['https://cursor.com/changelog'],
+            description: 'Cursor',
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            updatedBy: 'admin',
+          },
+        ]),
+        findByPolicy: jest.fn().mockResolvedValue(null),
+        countAll: jest.fn().mockResolvedValue(0),
+        upsertPolicy,
+      };
+      const { service } = createService({
+        config: {
+          getEnvOfficialSources: () => ({}),
+          refreshOfficialSources,
+        },
+        officialSourcesRepo,
+      });
+
+      await expectHttpError(
+        () =>
+          service.upsertOfficialSource(
+            '__proto__',
+            { prefixes: ['https://cursor.com/changelog'] },
+            'admin',
+          ),
+        400,
+        'invalid_request',
+      );
+      await expectHttpError(
+        () =>
+          service.upsertOfficialSource(
+            'tool-official',
+            { prefixes: ['http://cursor.com/changelog'] },
+            'admin',
+          ),
+        400,
+        'invalid_request',
+      );
+      await expectHttpError(
+        () =>
+          service.upsertOfficialSource(
+            'tool-official',
+            { prefixes: ['https://127.0.0.1/changelog'] },
+            'admin',
+          ),
+        400,
+        'invalid_request',
+      );
+      await expectHttpError(
+        () =>
+          service.upsertOfficialSource(
+            'tool-official',
+            { prefixes: ['https://cursor.com/changelog?foo=1'] },
+            'admin',
+          ),
+        400,
+        'invalid_request',
+      );
+      expect(upsertPolicy).not.toHaveBeenCalled();
+
+      const res = await service.upsertOfficialSource(
+        'tool-official',
+        {
+          prefixes: [
+            'https://cursor.com/changelog',
+            'https://cursor.com/changelog',
+          ],
+          description: '  Cursor  ',
+        },
+        'admin',
+      );
+      expect(upsertPolicy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          policy: 'tool-official',
+          prefixes: ['https://cursor.com/changelog'],
+          description: 'Cursor',
+          updatedBy: 'admin',
+        }),
+      );
+      expect(refreshOfficialSources).toHaveBeenCalled();
+      expect(res.items[0].policy).toBe('tool-official');
+    });
+
+    it('deleteOfficialSource 删除后台策略、拒绝纯环境变量策略并返回 404 于未知策略', async () => {
+      const refreshOfficialSources = jest.fn().mockResolvedValue(undefined);
+      const deleteByPolicy = jest
+        .fn()
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(false);
+      const officialSourcesRepo = {
+        findAll: jest.fn().mockResolvedValue([]),
+        deleteByPolicy,
+      };
+      const { service } = createService({
+        config: {
+          getEnvOfficialSources: () => ({
+            'env-only': ['https://env.example.org/'],
+          }),
+          refreshOfficialSources,
+        },
+        officialSourcesRepo,
+      });
+
+      await service.deleteOfficialSource('managed');
+      expect(refreshOfficialSources).toHaveBeenCalled();
+
+      await expectHttpError(
+        () => service.deleteOfficialSource('env-only'),
+        400,
+        'official_source_env_readonly',
+      );
+      await expectHttpError(
+        () => service.deleteOfficialSource('unknown'),
+        404,
+        'not_found',
+      );
+    });
   });
 });

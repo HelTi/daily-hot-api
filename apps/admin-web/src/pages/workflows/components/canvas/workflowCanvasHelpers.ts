@@ -280,3 +280,21 @@ export function shouldIgnoreCanvasShortcut(target: unknown): boolean {
   }
   return false;
 }
+
+export type WorkflowPaletteInteractionMode = 'drag' | 'click';
+
+/**
+ * 决定节点库的交互模式：
+ * 桌面端画布视图采用纯拖拽（避免点击误添加）；
+ * 窄屏抽屉或列表等无法拖拽的场景保留显式「+」按钮添加。
+ */
+export function resolveWorkflowPaletteInteractionMode(opts: {
+  viewMode: 'canvas' | 'list' | 'form' | 'json';
+  isCompactViewport: boolean;
+  inDrawer?: boolean;
+}): WorkflowPaletteInteractionMode {
+  if (opts.inDrawer || opts.isCompactViewport || opts.viewMode !== 'canvas') {
+    return 'click';
+  }
+  return 'drag';
+}

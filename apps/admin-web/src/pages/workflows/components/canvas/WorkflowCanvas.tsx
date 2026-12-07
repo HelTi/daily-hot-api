@@ -24,6 +24,7 @@ import {
   type NodeChangeset,
   type NodeTypes,
   type OnConnectEnd,
+  type OnConnectStart,
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -71,6 +72,7 @@ import {
 import { WorkflowNodePicker } from './WorkflowNodePicker';
 import {
   getWorkflowEdgeTransfer,
+  resolveWorkflowPaletteInteractionMode,
   shouldIgnoreCanvasShortcut,
 } from './workflowCanvasHelpers';
 import './workflowCanvas.css';
@@ -178,6 +180,11 @@ function WorkflowCanvasInner({
 
   const dragStartLayoutRef = useRef<WorkflowEditorLayout | null>(null);
   const [picker, setPicker] = useState<PickerState>(CLOSED_PICKER);
+  const [isPaletteDragOver, setIsPaletteDragOver] = useState(false);
+  const [connectingFrom, setConnectingFrom] = useState<{
+    nodeId: string;
+    handleType: 'source' | 'target';
+  } | null>(null);
 
   const derived = useMemo(
     () => draftToGraph(draft, layout, capabilities, { issues }),
@@ -570,15 +577,115 @@ function WorkflowCanvasInner({
     ],
   );
 
+  const { connectableTargetIds, connectableSourceIds } = useMemo(() => {
+    const targetIds = new Set<string>();
+    const sourceIds = new Set<string>();
+    if (!connectingFrom) {
+      return {
+        connectableTargetIds: targetIds,
+        connectableSourceIds: sourceIds,
+      };
+    }
+    if (connectingFrom.handleType === 'source') {
+      for (const node of draft.nodes) {
+        if (
+          canConnectNodes(draft, connectingFrom.nodeId, node.id, capabilities, {
+            limits,
+          }).ok
+        ) {
+          targetIds.add(node.id);
+        }
+      }
+      if (
+        canConnectNodes(
+          draft,
+          connectingFrom.nodeId,
+          WORKFLOW_OUTPUT_NODE_ID,
+          capabilities,
+          { limits },
+        ).ok
+      ) {
+        targetIds.add(WORKFLOW_OUTPUT_NODE_ID);
+      }
+    } else {
+      for (const node of draft.nodes) {
+        if (
+          canConnectNodes(draft, node.id, connectingFrom.nodeId, capabilities, {
+            limits,
+          }).ok
+        ) {
+          sourceIds.add(node.id);
+        }
+      }
+    }
+    return {
+      connectableTargetIds: targetIds,
+      connectableSourceIds: sourceIds,
+    };
+  }, [capabilities, connectingFrom, draft, limits]);
+
+  const handleConnectStart: OnConnectStart = useCallback((_event, params) => {
+    if (params.nodeId && params.handleType) {
+      setConnectingFrom({
+        nodeId: params.nodeId,
+        handleType: params.handleType,
+      });
+    }
+  }, []);
+
   const handleConnectEnd: OnConnectEnd = useCallback(
     (event, connectionState) => {
+      setConnectingFrom(null);
       if (connectionState.isValid) return;
-      if (connectionState.toNode) return;
-      if (connectionState.fromHandle?.type !== 'source') return;
+
       const fromNodeId = connectionState.fromNode?.id;
-      if (!fromNodeId || fromNodeId === WORKFLOW_OUTPUT_NODE_ID) return;
+      const fromHandleType = connectionState.fromHandle?.type;
+      if (!fromNodeId || !fromHandleType) return;
 
       const clientPoint = getClientPointFromEvent(event);
+      let targetNodeId = connectionState.toNode?.id ?? null;
+      if (!targetNodeId) {
+        const eventEl =
+          event.target instanceof Element
+            ? event.target.closest<HTMLElement>('.react-flow__node')
+            : null;
+        const pointEl =
+          typeof document !== 'undefined'
+            ? document
+                .elementFromPoint(clientPoint.x, clientPoint.y)
+                ?.closest<HTMLElement>('.react-flow__node')
+            : null;
+        targetNodeId = (pointEl ?? eventEl)?.getAttribute('data-id') ?? null;
+      }
+
+      if (targetNodeId && targetNodeId !== fromNodeId) {
+        const [sourceId, targetId] =
+          fromHandleType === 'target'
+            ? [targetNodeId, fromNodeId]
+            : [fromNodeId, targetNodeId];
+        const check = canConnectNodes(draft, sourceId, targetId, capabilities, {
+          limits,
+        });
+        if (check.ok) {
+          handleConnect({
+            source: sourceId,
+            target: targetId,
+            sourceHandle: null,
+            targetHandle: null,
+          });
+        } else {
+          message.warning(check.message);
+        }
+        return;
+      }
+
+      if (
+        fromHandleType !== 'source' ||
+        fromNodeId === WORKFLOW_OUTPUT_NODE_ID
+      ) {
+        return;
+      }
+
       const flowPosition = reactFlow.screenToFlowPosition(clientPoint);
 
       setPicker({
@@ -589,26 +696,38 @@ function WorkflowCanvasInner({
         flowPosition,
       });
     },
-    [reactFlow],
+    [capabilities, draft, handleConnect, limits, message, reactFlow],
   );
 
   const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
     if (event.dataTransfer.types.includes(WORKFLOW_PALETTE_DRAG_MIME)) {
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
+      setIsPaletteDragOver(true);
+    }
+  }, []);
+
+  const handleDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsPaletteDragOver(false);
     }
   }, []);
 
   const handleDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
+      setIsPaletteDragOver(false);
       const kind = event.dataTransfer.getData(WORKFLOW_PALETTE_DRAG_MIME);
       if (!kind) return;
       event.preventDefault();
 
-      const position = reactFlow.screenToFlowPosition({
+      const rawPosition = reactFlow.screenToFlowPosition({
         x: event.clientX,
         y: event.clientY,
       });
+      const position = {
+        x: rawPosition.x - 120,
+        y: rawPosition.y - 36,
+      };
       const res = addNodeToDraft(draft, derived.layout, kind, capabilities, {
         position,
         limits,
@@ -691,6 +810,37 @@ function WorkflowCanvasInner({
     ],
   );
 
+  const handlePickerConnectExistingNode = useCallback(
+    (targetNodeId: string) => {
+      if (!picker.sourceId) return;
+      const connectRes = connectEdgeInDraft(
+        draft,
+        derived.layout,
+        picker.sourceId,
+        targetNodeId,
+        capabilities,
+        { limits },
+      );
+      setPicker(CLOSED_PICKER);
+      if (!connectRes.ok) {
+        message.warning(connectRes.message);
+        return;
+      }
+      onApplyDraftAndLayout(connectRes.draft, connectRes.layout);
+      onSelectNode(targetNodeId);
+    },
+    [
+      capabilities,
+      derived.layout,
+      draft,
+      limits,
+      message,
+      onApplyDraftAndLayout,
+      onSelectNode,
+      picker.sourceId,
+    ],
+  );
+
   const handlePickerConnectOutput = useCallback(() => {
     if (!picker.sourceId) return;
     const connectRes = connectEdgeInDraft(
@@ -723,12 +873,16 @@ function WorkflowCanvasInner({
     () => ({
       hotSourceTitleMap,
       nodeDisplayNameMap,
+      connectableTargetIds,
+      connectableSourceIds,
       onQuickAppendFromNode: openQuickAppendPicker,
       onDeleteNode: handleDeleteNode,
       onRequestInsertOnEdge: openInsertEdgePicker,
       onDisconnectEdge: handleDisconnectEdge,
     }),
     [
+      connectableSourceIds,
+      connectableTargetIds,
       handleDeleteNode,
       handleDisconnectEdge,
       hotSourceTitleMap,
@@ -742,10 +896,11 @@ function WorkflowCanvasInner({
     <WorkflowCanvasInteractionContext.Provider value={interactionValue}>
       <div
         ref={stageRef}
-        className="wf-canvas-stage"
+        className={`wf-canvas-stage${isPaletteDragOver ? ' is-drop-active' : ''}`}
         tabIndex={0}
         aria-label="工作流可视化画布"
         onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
         <ReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>
@@ -758,6 +913,7 @@ function WorkflowCanvasInner({
           maxZoom={2}
           deleteKeyCode={null}
           selectNodesOnDrag={false}
+          connectionRadius={32}
           isValidConnection={checkValidConnection}
           onNodesChange={handleNodesChange}
           onNodeDragStart={handleNodeDragStart}
@@ -774,6 +930,7 @@ function WorkflowCanvasInner({
             onSelectNode(null);
             onSelectEdge(null);
           }}
+          onConnectStart={handleConnectStart}
           onConnect={handleConnect}
           onConnectEnd={handleConnectEnd}
         >
@@ -792,6 +949,12 @@ function WorkflowCanvasInner({
           />
         </ReactFlow>
 
+        {isPaletteDragOver ? (
+          <div className="wf-canvas-drop-hint" aria-hidden="true">
+            松开鼠标添加到此处
+          </div>
+        ) : null}
+
         <WorkflowNodePicker
           open={picker.open}
           mode={picker.mode}
@@ -801,7 +964,9 @@ function WorkflowCanvasInner({
           sourceId={picker.sourceId}
           targetId={picker.targetId}
           anchorPosition={picker.anchorPosition}
+          nodeDisplayNameMap={nodeDisplayNameMap}
           onSelectKind={handlePickerSelectKind}
+          onConnectExistingNode={handlePickerConnectExistingNode}
           onConnectOutput={handlePickerConnectOutput}
           onClose={() => setPicker(CLOSED_PICKER)}
         />
@@ -917,6 +1082,10 @@ export function WorkflowCanvasWorkspace({
   const inspectorVisible = isGraphView && hasInspector && inspectorOpen;
   const inspectorTitle =
     selectedNodeId === WORKFLOW_OUTPUT_NODE_ID ? '输出属性' : '节点属性';
+  const sidebarPaletteMode = resolveWorkflowPaletteInteractionMode({
+    viewMode,
+    isCompactViewport,
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1081,8 +1250,11 @@ export function WorkflowCanvasWorkspace({
             capabilities={capabilities}
             limits={limits}
             collapsed={paletteCollapsed}
+            interactionMode={sidebarPaletteMode}
             onToggleCollapse={() => setPaletteCollapsed((prev) => !prev)}
-            onAddNode={handleAddNode}
+            onAddNode={
+              sidebarPaletteMode === 'click' ? handleAddNode : undefined
+            }
           />
 
           <div className="wf-canvas-views">
@@ -1182,6 +1354,7 @@ export function WorkflowCanvasWorkspace({
           draft={draft}
           capabilities={capabilities}
           limits={limits}
+          interactionMode="click"
           onAddNode={handleAddNode}
         />
       </Drawer>

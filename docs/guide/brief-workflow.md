@@ -71,15 +71,18 @@ TAVILY_API_KEY=tvly-dev-xxx
 - `read` 实例会加载调度计划、执行到期的栏目并提供公开读取，但不开放 `/api/admin/workflows/*` 写接口；`manage` 实例额外开放后台写入口。多实例部署时建议只让 `manage` 实例承载后台操作，所有实例的 `WORKFLOWS_*`、Mongo 连接与 `ADMIN_ORIGIN` / 凭据保持一致（`ADMIN_MODE` 可按实例区分）。
 - 首次真正启用时，执行器会**按需**创建 6 个工作流集合的索引，并在既有 `hotitems` 集合上创建 `{ source: 1, createdAt: -1, _id: -1 }` 索引（`workflow_source_createdAt_desc`）。索引未就绪前扫描会跳过，下一轮自动重试。
 
-### 2. 官网来源白名单（`WORKFLOWS_OFFICIAL_SOURCES`）
+### 2. 官网来源白名单（管理后台或 `WORKFLOWS_OFFICIAL_SOURCES`）
 
-`official.read` 节点会由服务端直接抓取官网页面，因此必须显式登记允许访问的站点。变量是 **JSON 对象**：键是策略名（节点参数 `sourcePolicy` 引用它），值是该策略允许的 **HTTPS URL 前缀数组**。
+`official.read`（以及开启官网定向补搜的 `web.search`）节点会由服务端直接抓取官网页面，因此必须显式登记允许访问的站点。白名单支持两种配置方式，且同名策略以管理后台为准：
+
+1. **管理后台在线配置（推荐）**：进入「简报工作流 → 官网白名单」（`/admin/#/workflows/official-sources`），或直接在画布节点属性面板 / 辅助表单中点击「管理白名单」抽屉增改。保存至 MongoDB 后本实例立即生效，多实例约 15 秒同步，**无需重启**。
+2. **环境变量基线（`WORKFLOWS_OFFICIAL_SOURCES`）**：在 `.env` 中配置 **JSON 对象**，键是策略名（节点参数 `sourcePolicy` 引用它），值是该策略允许的 **HTTPS URL 前缀数组**。
 
 ```dotenv
 WORKFLOWS_OFFICIAL_SOURCES={"tool-official":["https://releases.example.org/notes/"],"gov-notice":["https://www.example.gov.cn/notice/"]}
 ```
 
-校验规则（启动时校验，不合法直接启动失败，不会带半截配置运行）：
+校验规则（后台保存与启动解析共用同一套防 SSRF 边界；环境变量不合法会在启动时失败，不会带半截配置运行）：
 
 | 规则 | 说明 |
 | --- | --- |
@@ -138,7 +141,7 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 
 画布编辑：
 
-- 左侧节点库可拖拽或点击添加；节点之间连线表达数据流，`__output__` 是固定输出节点。
+- 桌面端画布从左侧节点库按住拖拽到画布添加（窄屏抽屉与列表视图提供「+」按钮点击添加）；节点之间连线表达数据流，`__output__` 是固定输出节点。
 - 右侧属性面板编辑节点参数、字段绑定、阅读卡片映射以及交付方式；「流程设置」抽屉编辑时间窗口、必查来源、空结果 / 覆盖策略与单次预算。
 - 工具栏提供撤销 / 重做、自动排版、保存草稿、立即校验、试跑、保存执行版本、放弃待修复草稿。
 - 平台硬上限：16 个业务节点、64 个字段、6 层嵌套、**全图至多 1 个 `ai.extract`**、单次运行 6 次搜索 / 12 次原文读取 / 3 次模型调用 / 40 条证据 / 180 秒；草稿 64 KiB、布局 16 KiB、Schema 32 KiB。
@@ -248,8 +251,8 @@ curl -i 'http://localhost:6689/feeds/demo-daily-digest?issue=<issueId>'
 
 ### 官网相关节点全部失败 / 提示策略未授权
 
-- `official.read` 节点的 `sourcePolicy` 必须在 `WORKFLOWS_OFFICIAL_SOURCES` 里有对应非空前缀；没有登记时节点拿不到任何候选，晋升试跑会返回 `workflow_source_policy_revoked`。
-- 检查 URL 是否满足规则（HTTPS、默认 443、无 IP/localhost、无凭据/query/hash）。改完 `WORKFLOWS_OFFICIAL_SOURCES` 后**必须重启**。
+- `official.read` 节点的 `sourcePolicy` 必须在管理后台「官网白名单」或 `WORKFLOWS_OFFICIAL_SOURCES` 里有对应非空前缀；没有登记时节点拿不到任何候选，晋升试跑会返回 `workflow_source_policy_revoked`。
+- 检查 URL 是否满足规则（HTTPS、默认 443、无 IP/localhost、无凭据/query/hash）。在管理后台修改白名单即时生效；若修改的是 `.env` 中的 `WORKFLOWS_OFFICIAL_SOURCES`，需要重启进程。
 - 如果只是想追踪搜索线索、不需要核验官网发布时间，改用「搜索线索追踪」模板，它不依赖白名单。
 
 ### 提示「当日调用额度已耗尽」/ 执行以 `budget_exhausted` 失败

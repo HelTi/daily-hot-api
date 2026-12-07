@@ -392,9 +392,9 @@ function makeLegacyWorkflow(overrides?: Partial<Workflow>): Workflow {
 }
 
 describe('Workflow Canvas T2: editorDraft, independent layout, guards & endpoints', () => {
-  it('exposes canvas editorFeatures, graphLimits, node categories and defaultParams in getCapabilities', () => {
+  it('exposes canvas editorFeatures, graphLimits, node categories and defaultParams in getCapabilities', async () => {
     const h = createEditorHarness();
-    const caps = h.service.getCapabilities();
+    const caps = await h.service.getCapabilities();
     expect(caps.editorFeatures).toEqual({ canvas: true });
     expect(caps.graphLimits.outputNodeId).toBe(WORKFLOW_OUTPUT_NODE_ID);
     expect(caps.graphLimits.maxDraftBytes).toBe(

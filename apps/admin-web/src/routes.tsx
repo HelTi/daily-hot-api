@@ -72,6 +72,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/x-posts/config': '监控配置',
   '/workflows': '简报工作流',
   '/workflows/new': '新建栏目',
+  '/workflows/official-sources': '官网白名单',
 };
 
 const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [

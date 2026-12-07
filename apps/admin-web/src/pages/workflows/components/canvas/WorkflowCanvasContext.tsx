@@ -4,6 +4,8 @@ import type { WorkflowNodeKind } from '@contracts';
 export interface WorkflowCanvasInteractionContextValue {
   hotSourceTitleMap: ReadonlyMap<string, string>;
   nodeDisplayNameMap: ReadonlyMap<string, string>;
+  connectableTargetIds: ReadonlySet<string>;
+  connectableSourceIds: ReadonlySet<string>;
   onQuickAppendFromNode: (
     sourceNodeId: string,
     anchorElement?: HTMLElement | null,
@@ -19,6 +21,8 @@ export interface WorkflowCanvasInteractionContextValue {
 const DEFAULT_CONTEXT_VALUE: WorkflowCanvasInteractionContextValue = {
   hotSourceTitleMap: new Map(),
   nodeDisplayNameMap: new Map(),
+  connectableTargetIds: new Set(),
+  connectableSourceIds: new Set(),
   onQuickAppendFromNode: () => undefined,
   onDeleteNode: () => undefined,
   onRequestInsertOnEdge: () => undefined,

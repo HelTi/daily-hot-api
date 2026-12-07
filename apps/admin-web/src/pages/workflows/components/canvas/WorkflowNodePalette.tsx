@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  HolderOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   PlusOutlined,
 } from '@ant-design/icons';
-import { Button, Collapse, Tooltip, Typography } from 'antd';
+import { Button, Collapse, Popover, Tooltip, Typography } from 'antd';
 import type {
   WorkflowEditorDraft,
   WorkflowNodeCapabilityInfo,
@@ -14,6 +15,7 @@ import type { WorkflowGraphLimits } from '../../utils/workflowGraphOperations';
 import { WorkflowKindIcon } from './WorkflowKindIcon';
 import {
   WORKFLOW_PORT_LABELS,
+  type WorkflowPaletteInteractionMode,
   getNodeAddDisabledReason,
   groupCapabilitiesByCategory,
 } from './workflowCanvasHelpers';
@@ -25,8 +27,9 @@ export interface WorkflowNodePaletteProps {
   capabilities: readonly WorkflowNodeCapabilityInfo[];
   limits?: Partial<WorkflowGraphLimits>;
   collapsed?: boolean;
+  interactionMode?: WorkflowPaletteInteractionMode;
   onToggleCollapse?: () => void;
-  onAddNode: (kind: WorkflowNodeKind) => void;
+  onAddNode?: (kind: WorkflowNodeKind) => void;
 }
 
 export function WorkflowNodePalette({
@@ -34,11 +37,15 @@ export function WorkflowNodePalette({
   capabilities,
   limits,
   collapsed = false,
+  interactionMode = 'drag',
   onToggleCollapse,
   onAddNode,
 }: WorkflowNodePaletteProps) {
   const maxNodes = limits?.maxNodes ?? 16;
   const nodeCount = draft?.nodes.length ?? 0;
+  const isDragMode = interactionMode === 'drag';
+  const [draggingKind, setDraggingKind] = useState<string | null>(null);
+  const [hoveredKind, setHoveredKind] = useState<string | null>(null);
 
   const groups = useMemo(
     () => groupCapabilitiesByCategory(capabilities),
@@ -82,7 +89,9 @@ export function WorkflowNodePalette({
         ) : null}
       </div>
 
-      <div className="wf-palette-hint">点击添加，或拖入右侧点阵画布</div>
+      <div className="wf-palette-hint">
+        {isDragMode ? '按住节点拖入右侧画布' : '点击右侧「+」按钮添加到流程'}
+      </div>
 
       <div className="wf-palette-body">
         <Collapse
@@ -104,29 +113,62 @@ export function WorkflowNodePalette({
                     limits,
                   );
                   const isDisabled = Boolean(disabledReason);
+                  const portSummary =
+                    cap.minInputs === 0
+                      ? `无输入 → ${WORKFLOW_PORT_LABELS[cap.outputPort]}`
+                      : `${cap.acceptedInputPorts.map((p) => WORKFLOW_PORT_LABELS[p]).join('/')} → ${WORKFLOW_PORT_LABELS[cap.outputPort]}`;
 
-                  return (
-                    <button
-                      key={cap.kind}
-                      type="button"
-                      className={`wf-palette-item ${isDisabled ? 'is-disabled' : ''}`}
-                      draggable={!isDisabled}
-                      disabled={isDisabled}
-                      aria-label={`添加 ${cap.label} 节点${disabledReason ? `（已禁用：${disabledReason}）` : ''}`}
-                      title={disabledReason ?? `点击添加或拖拽「${cap.label}」`}
-                      onDragStart={(event) => {
-                        if (isDisabled) return;
-                        event.dataTransfer.setData(
-                          WORKFLOW_PALETTE_DRAG_MIME,
-                          cap.kind,
-                        );
-                        event.dataTransfer.effectAllowed = 'copy';
-                      }}
-                      onClick={() => {
-                        if (!isDisabled) {
-                          onAddNode(cap.kind);
-                        }
-                      }}
+                  const itemClassName = [
+                    'wf-palette-item',
+                    isDragMode ? 'is-draggable' : '',
+                    isDisabled ? 'is-disabled' : '',
+                    isDragMode && draggingKind === cap.kind
+                      ? 'is-dragging'
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ');
+
+                  const cardNode = (
+                    <div
+                      key={isDragMode ? undefined : cap.kind}
+                      className={itemClassName}
+                      draggable={isDragMode && !isDisabled}
+                      aria-disabled={isDisabled || undefined}
+                      aria-label={
+                        isDragMode
+                          ? `拖拽「${cap.label}」节点到画布${disabledReason ? `（已禁用：${disabledReason}）` : ''}`
+                          : undefined
+                      }
+                      title={
+                        !isDragMode
+                          ? (disabledReason ?? cap.description)
+                          : undefined
+                      }
+                      onDragStart={
+                        isDragMode
+                          ? (event) => {
+                              if (isDisabled) {
+                                event.preventDefault();
+                                return;
+                              }
+                              event.dataTransfer.setData(
+                                WORKFLOW_PALETTE_DRAG_MIME,
+                                cap.kind,
+                              );
+                              event.dataTransfer.effectAllowed = 'copy';
+                              setDraggingKind(cap.kind);
+                              setHoveredKind(null);
+                            }
+                          : undefined
+                      }
+                      onDragEnd={
+                        isDragMode
+                          ? () => {
+                              setDraggingKind(null);
+                            }
+                          : undefined
+                      }
                     >
                       <span className="wf-palette-item-icon" aria-hidden="true">
                         <WorkflowKindIcon kind={cap.kind} />
@@ -139,15 +181,72 @@ export function WorkflowNodePalette({
                           {disabledReason ?? cap.description}
                         </span>
                         <span className="wf-palette-item-port">
-                          {cap.minInputs === 0
-                            ? `无输入 → ${WORKFLOW_PORT_LABELS[cap.outputPort]}`
-                            : `${cap.acceptedInputPorts.map((p) => WORKFLOW_PORT_LABELS[p]).join('/')} → ${WORKFLOW_PORT_LABELS[cap.outputPort]}`}
+                          {portSummary}
                         </span>
                       </span>
-                      <span className="wf-palette-item-add" aria-hidden="true">
-                        <PlusOutlined />
-                      </span>
-                    </button>
+                      {isDragMode ? (
+                        <span
+                          className="wf-palette-item-drag-handle"
+                          aria-hidden="true"
+                        >
+                          <HolderOutlined />
+                        </span>
+                      ) : (
+                        <Button
+                          type="default"
+                          size="small"
+                          className="wf-palette-item-add-btn"
+                          icon={<PlusOutlined />}
+                          disabled={isDisabled}
+                          aria-label={`添加「${cap.label}」节点${disabledReason ? `（已禁用：${disabledReason}）` : ''}`}
+                          title={disabledReason ?? `添加「${cap.label}」节点`}
+                          onClick={() => {
+                            if (!isDisabled) {
+                              onAddNode?.(cap.kind);
+                            }
+                          }}
+                        />
+                      )}
+                    </div>
+                  );
+
+                  if (!isDragMode) {
+                    return cardNode;
+                  }
+
+                  return (
+                    <Popover
+                      key={cap.kind}
+                      placement="right"
+                      mouseEnterDelay={0.35}
+                      open={hoveredKind === cap.kind && draggingKind === null}
+                      onOpenChange={(nextOpen) => {
+                        setHoveredKind((prev) =>
+                          nextOpen ? cap.kind : prev === cap.kind ? null : prev,
+                        );
+                      }}
+                      content={
+                        <div className="wf-palette-popover">
+                          <div className="wf-palette-popover-head">
+                            <strong>{cap.label}</strong>
+                            <code>{cap.kind}</code>
+                          </div>
+                          <div className="wf-palette-popover-desc">
+                            {cap.description}
+                          </div>
+                          <div className="wf-palette-popover-meta">
+                            端口：{portSummary}
+                          </div>
+                          <div
+                            className={`wf-palette-popover-tip${isDisabled ? ' is-disabled' : ''}`}
+                          >
+                            {disabledReason ?? '按住拖入右侧画布'}
+                          </div>
+                        </div>
+                      }
+                    >
+                      {cardNode}
+                    </Popover>
                   );
                 })}
               </div>

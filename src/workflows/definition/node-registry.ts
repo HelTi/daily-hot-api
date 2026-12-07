@@ -55,13 +55,22 @@ const searchProviderSchema = z.enum(['tavily', 'deepseek']);
 const webSearchParamsSchema = z
   .object({
     queries: z
-      .array(z.string().trim().min(1).max(200))
-      .min(1)
-      .max(WORKFLOW_HARD_LIMITS.searchCalls),
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1, '搜索关键词不能为空')
+          .max(200, '单条搜索关键词最多 200 字'),
+      )
+      .min(1, '请至少填写 1 条搜索关键词')
+      .max(
+        WORKFLOW_HARD_LIMITS.searchCalls,
+        `搜索关键词最多 ${WORKFLOW_HARD_LIMITS.searchCalls} 条`,
+      ),
     providers: z
       .array(searchProviderSchema)
-      .min(1)
-      .max(2)
+      .min(1, '请至少选择 1 个搜索供应商')
+      .max(2, '最多选择 2 个搜索供应商')
       .refine((items) => new Set(items).size === items.length, {
         message: '搜索供应商不能重复',
       }),
@@ -69,7 +78,12 @@ const webSearchParamsSchema = z
     followUp: z
       .object({
         enabled: z.boolean(),
-        sourcePolicy: z.string().trim().min(1).max(64).optional(),
+        sourcePolicy: z
+          .string()
+          .trim()
+          .min(1, '请填写补搜官方来源策略')
+          .max(64, '策略名最多 64 字')
+          .optional(),
         maxQueries: z.number().int().min(1).max(2).optional(),
       })
       .strict()
@@ -79,7 +93,11 @@ const webSearchParamsSchema = z
 
 const officialReadParamsSchema = z
   .object({
-    sourcePolicy: z.string().trim().min(1).max(64),
+    sourcePolicy: z
+      .string()
+      .trim()
+      .min(1, '请选择允许的官方来源策略')
+      .max(64, '策略名最多 64 字'),
     requirePublishedAt: z.boolean().default(true),
     maxCandidates: z
       .number()
@@ -92,9 +110,9 @@ const officialReadParamsSchema = z
 const hotListParamsSchema = z
   .object({
     sources: z
-      .array(z.string().trim().min(1).max(64))
-      .min(1)
-      .max(20)
+      .array(z.string().trim().min(1, '热榜来源名不能为空').max(64))
+      .min(1, '请至少选择 1 个热榜来源')
+      .max(20, '最多选择 20 个热榜来源')
       .refine((items) => new Set(items).size === items.length, {
         message: '热榜来源不能重复',
       }),
@@ -106,9 +124,9 @@ const hotListParamsSchema = z
 const historyReadParamsSchema = z
   .object({
     sources: z
-      .array(z.string().trim().min(1).max(64))
-      .min(1)
-      .max(20)
+      .array(z.string().trim().min(1, '历史来源名不能为空').max(64))
+      .min(1, '请至少选择 1 个历史来源')
+      .max(20, '最多选择 20 个历史来源')
       .refine((items) => new Set(items).size === items.length, {
         message: '历史来源不能重复',
       }),
@@ -152,7 +170,11 @@ const aiExtractParamsSchema = z
           message: '提取字段名须为合法标识符且不能使用保留属性名',
         },
       ),
-    instruction: z.string().trim().min(1).max(2000),
+    instruction: z
+      .string()
+      .trim()
+      .min(1, '请填写 AI 提取说明')
+      .max(2000, '提取说明最多 2000 字'),
     maxRows: z
       .number()
       .int()
