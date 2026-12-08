@@ -53,6 +53,20 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
 
+      # Release 的 tag 必须与 package.json 的 version 一致：否则要么在跑完几分钟
+      # 门禁后才因为「版本已存在」失败，要么把一个和 tag 不对应的版本发上线。
+      # 手动触发（workflow_dispatch）不校验，允许从任意分支重新发布。
+      - name: Verify release tag matches package.json
+        if: github.event_name == 'release'
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(node -p "require('./package.json').version")"
+          echo "release tag: ${GITHUB_REF_NAME} (${tag}), package.json: ${version}"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Release tag ${GITHUB_REF_NAME} 与 package.json 版本 ${version} 不一致，请先更新版本号再发版"
+            exit 1
+          fi
+
       - uses: pnpm/action-setup@v6
         with:
           cache: true

@@ -292,7 +292,7 @@ CLI 管理的是自己启动的进程（通过状态目录里的 PID），不会
 
 ## 发布到 npm（维护者）
 
-当前已发布 `0.5.0`（自定义简报工作流与发版前修复），Agent Skill 的 `CLI_PIN` 已同步到 `0.5.0`。发布新版本前先确认版本号，并合并到 `main`：
+当前发布目标是 `0.6.0`：仓库 `package.json` 已改为 `0.6.0`，npm 上已发布的最新版本仍是 `0.5.1`。Agent Skill 的 `CLI_PIN` 暂时保持 `0.5.0`，等 `0.6.0` 在 npm 上确认可安装后再按「发布后：同步 Agent Skill 的 CLI 固定版本」统一升级。发布新版本前先确认版本号，并合并到 `main`：
 
 ```bash
 npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 major
@@ -300,6 +300,7 @@ npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 
 
 最近几个版本的变更：
 
+- `0.6.0`：自定义简报工作流的**字段提取、单对象输出与试跑体验**升级——`ai.extract` 的字段定义从固定类型升级为可配置对象：每个字段可单独设置 `type`（`string`/`number`/`integer`/`boolean`）、`description`（提取口径与单位，最多 400 字）、`nullable`（材料未提及时允许 `null`，默认必填）与 `enum`（最多 32 项，仅 string/number/integer，校验取值类型并去重），旧的纯字符串写法继续兼容；服务端严格按声明的类型 / 枚举 / 可空约束校验模型输出，不再把字符串强转数字。新增 `output.shape.first` **单对象平铺输出**：`GET /api/feeds/{slug}/v{major}/latest` 直接返回顶层 JSON 对象（如 `{"NasdaqIndex":19850.25}`），不包外层 `items` 数组，单对象 + 非可空字段要求空结果沿用上期；配套新增内置模板「搜索指标提取（单对象 JSON API）」（`search-metric-object`，`api_only` + `retain_previous`）。**时间锚定**：正式执行与快照回放都会把本次基准时间 `asOf` 与统计窗口（`windowStart ~ asOf`，按栏目时区）注入 AI 提取提示词；`web.search` 查询词支持 `{{today}}` / `{{yesterday}}` / `{{year}}` / `{{month}}` / `{{windowStart}}` 日期变量，并新增 `timeRange`（`auto` 跟随窗口 / `day` / `week` / `month` / `year` / `none`，对 Tavily 生效）。管理后台新增：逐字段枚举编辑与「字段未与下游对齐」提醒（一键同步到输出终点或单对象平铺输出）、试跑 24 小时内**用本次快照免重搜重跑**、**字段级来源溯源**（`E1`/`E2` 标签直达原文）、本次与上次的**字段差异对比**，以及新建草稿的**3 步上线引导**。无新增环境变量；npm 包约 1.3 MB。
 - `0.5.1`：优化**简报工作流画布交互与官网白名单配置**——桌面端画布节点库改为纯拖拽添加（窄屏抽屉与列表视图保留「+」按钮），放大端口热区与吸附半径，拖线时高亮可接入节点、支持松手直接连到卡片本体及「追加下游」连接画布已有节点，并补齐节点必填参数的中文校验提示；新增官网白名单策略后台独立管理页（`/admin/#/workflows/official-sources`）与编辑器内抽屉快捷入口（MongoDB `workflow_official_sources` 与 `.env` `WORKFLOWS_OFFICIAL_SOURCES` 合并、15 秒同步、保存即时生效，保持同套防 SSRF 校验）。同时优化 GitHub Actions 工作流触发策略，Docker 多架构镜像改为随 `v*` 正式 Release 构建发布。
 - `0.5.0`：新增**自定义简报工作流**——管理后台用内置模板与可视化画布编排「取数 → 筛选 → AI 提炼 → 投影」，按栏目自己的计划生成结构化简报，并交付公开阅读页 `/feeds` 与版本化只读 API `/api/feeds/{slug}/v{major}/{schema,latest,status}`（`X-Feed-*` 期次头、`Cache-Control: no-store`、CORS 暴露头）。默认关闭，需 `WORKFLOWS_ENABLED=true` + `ADMIN_MODE=read|manage` + MongoDB；新增 `WORKFLOWS_OFFICIAL_SOURCES` 官网白名单、6 个集合与 `workflow-dispatch` 系统任务、栏目日额度账本，曾公开栏目只能下架/归档且 slug 永不复用。同批发布前修复：热榜窗口采样在抓取晚于窗口截止时不再产出空刊（`sampling=window` 按 `asOf` 归一观测时间）；官网抓取适配 Node 24 `autoSelectFamily` 的 `{ all: true }` lookup 回调，修复 `ERR_INVALID_IP_ADDRESS`；管理端排期保存改用 `editRevision` 作为 `baseRevision`（不再必现 409）；「上一档」窗口按计划频率定位真实档期，修复 `expectedFor` 与耗时；新增编译期契约交叉校验（shape ↔ JSON Schema ↔ `ai.extract` ↔ readerView），拒绝同主版不兼容修订。`views/` 新增 3 个阅读页模板；npm 包约 1.2 MiB。
 - `0.4.0`：定时任务中心支持在线设置自动执行计划——按分钟、小时、每天、每周或每月选择执行时间，服务端编译并校验 Cron，保存到新集合 `task_schedules`（按任务键的版本化配置，无 TTL），本实例立即重建 Cron、其他 `read`/`manage` 实例 15 秒内同步，支持停用自动执行；四个调度器（热榜抓取、每日简报、新闻简报、X 帖子扫描）统一由 `TaskSchedulesService` 注册，任务页改为「任务概览 / 执行记录」标签页，新增 `PATCH /api/admin/tasks/:taskKey/schedule` 与 `POST /api/admin/tasks/schedule/preview`。未保存过计划的实例继续使用 `.env` 启动默认值；已保存的旧计划保留原 Cron 与时区，在后台重新选择执行时间后改为按服务器时区执行。X 监控账号支持删除：`DELETE /api/admin/x-posts/accounts/:id`（软删除，`removedAt`，停止同步并从访客页移除，已存档帖子保留，可重新添加）；后台帖子浏览可按账号存档搜索已移出账号。无新增环境变量；npm 包约 850 kB。
