@@ -663,18 +663,23 @@ export function compileWorkflowSpec(
     shapeCheck.issues.length === 0 &&
     schemaCompile.ok
   ) {
-    const emptyProjected = projectOutput(
-      parsed.output.shape as WorkflowSpecV1['output']['shape'],
-      [],
-      {},
-    );
+    const rawShapeObj = parsed.output
+      .shape as WorkflowSpecV1['output']['shape'];
+    const usesRootFirst =
+      typeof rawShapeObj === 'object' &&
+      rawShapeObj !== null &&
+      'first' in rawShapeObj;
+    const emptyProjected = projectOutput(rawShapeObj, [], {});
     const emptyErrors = schemaCompile.validate(emptyProjected.payload);
     if (emptyErrors.length > 0) {
+      const singleObjectHint = usesRootFirst
+        ? '（单对象输出在无命中时建议将空结果策略设为“沿用上一期 retain_previous”，或将字段设为允许为空）'
+        : '';
       for (const err of emptyErrors) {
         issues.push({
           path: err.path === '/' ? '/output/schema' : err.path,
           code: 'empty_output_schema_mismatch',
-          message: `onEmpty=publish 时的零行投影未通过契约校验：${err.message}`,
+          message: `onEmpty=publish 时的零行投影未通过契约校验：${err.message}${singleObjectHint}`,
           nodeId: WORKFLOW_OUTPUT_NODE_ID,
         });
       }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type {
+  WorkflowExtractFieldType,
   WorkflowLimitsSpec,
   WorkflowNodeCapabilityInfo,
   WorkflowNodeCategory,
@@ -150,10 +151,89 @@ const extractFieldTypeSchema = z.enum([
   'boolean',
 ]);
 
+const extractFieldConfigSchema = z
+  .object({
+    type: extractFieldTypeSchema,
+    description: z
+      .string()
+      .trim()
+      .max(400, '单字段提取描述最多 400 字')
+      .optional(),
+    nullable: z.boolean().optional(),
+  })
+  .strict();
+
+const extractFieldEntrySchema = z.union([
+  extractFieldTypeSchema,
+  extractFieldConfigSchema,
+]);
+
+export interface NormalizedExtractFieldSpec {
+  type: WorkflowExtractFieldType;
+  description?: string;
+  nullable: boolean;
+}
+
+const VALID_EXTRACT_TYPES = new Set<WorkflowExtractFieldType>([
+  'string',
+  'number',
+  'integer',
+  'boolean',
+]);
+
+export function normalizeExtractFieldEntry(
+  raw: unknown,
+): NormalizedExtractFieldSpec | null {
+  if (
+    typeof raw === 'string' &&
+    VALID_EXTRACT_TYPES.has(raw as WorkflowExtractFieldType)
+  ) {
+    return {
+      type: raw as WorkflowExtractFieldType,
+      nullable: false,
+    };
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    if (
+      typeof rec.type === 'string' &&
+      VALID_EXTRACT_TYPES.has(rec.type as WorkflowExtractFieldType)
+    ) {
+      const desc =
+        typeof rec.description === 'string' && rec.description.trim()
+          ? rec.description.trim()
+          : undefined;
+      return {
+        type: rec.type as WorkflowExtractFieldType,
+        ...(desc ? { description: desc } : {}),
+        nullable: rec.nullable === true,
+      };
+    }
+  }
+  return null;
+}
+
+export function normalizeExtractFieldsMap(
+  raw: unknown,
+): Record<string, NormalizedExtractFieldSpec> {
+  const result: Record<string, NormalizedExtractFieldSpec> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return result;
+  }
+  for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isSafePropertyName(key)) continue;
+    const normalized = normalizeExtractFieldEntry(entry);
+    if (normalized) {
+      result[key] = normalized;
+    }
+  }
+  return result;
+}
+
 const aiExtractParamsSchema = z
   .object({
     fields: z
-      .record(z.string(), extractFieldTypeSchema)
+      .record(z.string(), extractFieldEntrySchema)
       .refine((record) => Object.keys(record).length >= 1, {
         message: '至少需要声明一个提取字段',
       })

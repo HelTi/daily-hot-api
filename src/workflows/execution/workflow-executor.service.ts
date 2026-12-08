@@ -29,6 +29,7 @@ import {
 } from '../definition';
 import type {
   WorkflowEvidenceItem,
+  WorkflowExtractFieldsMap,
   WorkflowExtractedRow,
   WorkflowSpecV1,
   WorkflowStepArtifact,
@@ -1208,7 +1209,7 @@ export class WorkflowExecutorService {
 
         try {
           const extractParams = extractNode.params as {
-            fields: Record<string, 'string' | 'number' | 'integer' | 'boolean'>;
+            fields: WorkflowExtractFieldsMap;
             instruction: string;
             maxRows?: number;
           };

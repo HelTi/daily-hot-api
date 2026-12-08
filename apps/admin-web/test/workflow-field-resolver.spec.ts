@@ -2,6 +2,7 @@ import type { WorkflowEditorDraft } from '@contracts';
 import {
   BUILTIN_WORKFLOW_TEMPLATES,
   HOT_LIST_GROUPED_COUNT_SPEC,
+  compileWorkflowSpec,
   listNodeCapabilities,
 } from 'src/workflows/definition';
 import {
@@ -10,6 +11,8 @@ import {
   collectReachableUpstreamNodes,
   inspectEditableOutputBindings,
   resolveAvailableUpstreamFields,
+  switchOutputStructureMode,
+  syncExtractFieldsToOutput,
   validateFieldReference,
 } from '../src/pages/workflows/utils/workflowFieldResolver';
 import {
@@ -213,5 +216,92 @@ describe('workflowFieldResolver', () => {
     // 分组计数：返回 null 交由高级 JSON 视图
     const groupedDraft = toWorkflowEditorDraft(HOT_LIST_GROUPED_COUNT_SPEC);
     expect(inspectEditableOutputBindings(groupedDraft)).toBeNull();
+  });
+
+  it('syncs custom ai.extract fields with descriptions & nullability into single-object flat output that passes compileWorkflowSpec', () => {
+    const searchDraft = toWorkflowEditorDraft(
+      BUILTIN_WORKFLOW_TEMPLATES[1].spec,
+    );
+    // 在 ai.extract 节点定义自定义字段（含描述与可空）
+    const customizedDraft: WorkflowEditorDraft = {
+      ...searchDraft,
+      nodes: searchDraft.nodes.map((node) =>
+        node.kind === 'ai.extract'
+          ? {
+              ...node,
+              params: {
+                ...node.params,
+                fields: {
+                  NasdaqIndex: {
+                    type: 'number',
+                    description: '纳斯达克综合指数最新收盘点位，纯数字',
+                  },
+                  ChangePercent: {
+                    type: 'number',
+                    description: '当日涨跌幅百分比',
+                    nullable: true,
+                  },
+                  TradeDate: {
+                    type: 'string',
+                    description: '收盘日期 YYYY-MM-DD',
+                  },
+                },
+              },
+            }
+          : node,
+      ),
+    };
+
+    const syncedSingle = syncExtractFieldsToOutput(customizedDraft, {
+      targetMode: 'single_object',
+    });
+
+    const inspected = inspectEditableOutputBindings(syncedSingle);
+    expect(inspected?.mode).toBe('single_object');
+    expect(inspected?.rows.map((r) => r.outputKey)).toEqual([
+      'NasdaqIndex',
+      'ChangePercent',
+      'TradeDate',
+    ]);
+    expect(syncedSingle.output.deliveryMode).toBe('api_only');
+    expect(syncedSingle.output.readerView).toBeNull();
+    expect(syncedSingle.coverage.onEmpty).toBe('retain_previous');
+    expect(
+      Object.keys(syncedSingle.output.fieldSemantics ?? {}).sort(),
+    ).toEqual(['/ChangePercent', '/NasdaqIndex', '/TradeDate']);
+    const rowsSelect = syncedSingle.nodes.find((n) => n.kind === 'rows.select');
+    expect(rowsSelect?.params.distinctBy).toBeUndefined();
+    expect(rowsSelect?.params.take).toBe(1);
+    expect(syncedSingle.output.schema.properties?.NasdaqIndex).toEqual({
+      type: 'number',
+      description: '纳斯达克综合指数最新收盘点位，纯数字',
+    });
+    expect(syncedSingle.output.schema.properties?.ChangePercent).toEqual({
+      type: ['number', 'null'],
+      description: '当日涨跌幅百分比',
+    });
+
+    // 转换后的完整草稿必须直接通过后端静态编译器
+    const compiled = compileWorkflowSpec({
+      ...syncedSingle,
+      output: {
+        ...syncedSingle.output,
+        rows: syncedSingle.output.rows!,
+      },
+    });
+    expect(compiled.ok).toBe(true);
+
+    // 切回列表模式同样合法
+    const backToList = switchOutputStructureMode(syncedSingle, 'list');
+    expect(inspectEditableOutputBindings(backToList)?.mode).toBe('list');
+    expect(
+      compileWorkflowSpec({
+        ...backToList,
+        output: {
+          ...backToList.output,
+          rows: backToList.output.rows!,
+        },
+      }).ok,
+    ).toBe(true);
   });
 });

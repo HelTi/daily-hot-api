@@ -123,4 +123,101 @@ describe('AiWorkflowClient.compileDraft natural-language compile prompt', () => 
     expect(result.issues).toEqual([]);
     expect(result.spec).not.toBeNull();
   });
+
+  it('injects per-field descriptions and nullable constraints into extractRows prompt and enforces nullability', async () => {
+    let capturedUserPrompt = '';
+    const completeJson = jest
+      .fn()
+      .mockImplementationOnce((input: CompleteJsonInput) => {
+        capturedUserPrompt = input.userPrompt;
+        return Promise.resolve({
+          content: JSON.stringify({
+            rows: [
+              {
+                primaryRef: 'E1',
+                refs: ['E1'],
+                fields: {
+                  NasdaqIndex: 19850.25,
+                  Volume: null,
+                },
+              },
+            ],
+          }),
+        });
+      })
+      .mockImplementationOnce(() =>
+        Promise.resolve({
+          content: JSON.stringify({
+            rows: [
+              {
+                primaryRef: 'E1',
+                refs: ['E1'],
+                fields: {
+                  NasdaqIndex: null,
+                  Volume: null,
+                },
+              },
+            ],
+          }),
+        }),
+      );
+
+    const client = new AiWorkflowClient(CONFIG_STUB as never).withAdapter({
+      completeJson,
+    });
+
+    const evidence = [
+      {
+        ref: 'E1',
+        source: 'tavily',
+        url: 'https://finance.example.com/nasdaq',
+        canonicalUrl: 'https://finance.example.com/nasdaq',
+        title: '纳指周二收报 19850.25 点',
+        excerpt: '纳斯达克综合指数收盘报 19850.25 点。',
+        observedAt: '2026-12-08T01:00:00.000Z',
+        publishedAt: null,
+      },
+    ];
+    const fields = {
+      NasdaqIndex: {
+        type: 'number' as const,
+        description: '纳斯达克综合指数最新收盘点位，纯数字',
+      },
+      Volume: {
+        type: 'number' as const,
+        description: '当日成交量',
+        nullable: true,
+      },
+    };
+
+    const okRes = await client.extractRows({
+      evidence,
+      fields,
+      instruction: '提取纳斯达克收盘行情',
+      maxRows: 1,
+    });
+    expect(capturedUserPrompt).toContain(
+      '- NasdaqIndex [number（必填，禁止为 null）]: 纳斯达克综合指数最新收盘点位，纯数字',
+    );
+    expect(capturedUserPrompt).toContain(
+      '- Volume [number | null（若所有材料均未提及可填 null）]: 当日成交量',
+    );
+    expect(okRes.rows).toEqual([
+      {
+        primaryRef: 'E1',
+        refs: ['E1'],
+        fields: { NasdaqIndex: 19850.25, Volume: null },
+      },
+    ]);
+
+    // 必填字段返回 null 时必须抛可修复的 ai_invalid_field_types
+    await expect(
+      client.extractRows({
+        evidence,
+        fields,
+        instruction: '提取纳斯达克收盘行情',
+        maxRows: 1,
+      }),
+    ).rejects.toThrow('NasdaqIndex 不允许为 null');
+  });
 });

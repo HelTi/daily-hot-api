@@ -942,6 +942,13 @@
   overflow-wrap: anywhere;
 }
 
+.wf-inspector-panel .ant-space-item,
+.wf-field-picker {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .wf-inspector-head {
   display: flex;
   align-items: flex-start;
@@ -1066,6 +1073,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.wf-ai-field-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.wf-ai-field-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .wf-output-binding-card {
