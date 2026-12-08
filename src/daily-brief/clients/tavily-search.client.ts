@@ -53,6 +53,7 @@ export class TavilySearchClient implements SearchProvider {
         include_answer: false,
         include_raw_content: false,
         max_results: maxResults,
+        ...(options?.timeRange ? { time_range: options.timeRange } : {}),
       }),
       signal,
     });

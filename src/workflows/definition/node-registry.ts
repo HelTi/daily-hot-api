@@ -52,6 +52,14 @@ export interface WorkflowNodeDefinition<TParams = unknown> {
 }
 
 const searchProviderSchema = z.enum(['tavily', 'deepseek']);
+const searchTimeRangeSchema = z.enum([
+  'auto',
+  'day',
+  'week',
+  'month',
+  'year',
+  'none',
+]);
 
 const webSearchParamsSchema = z
   .object({
@@ -76,6 +84,7 @@ const webSearchParamsSchema = z
         message: '搜索供应商不能重复',
       }),
     maxResultsPerQuery: z.number().int().min(1).max(10).optional(),
+    timeRange: searchTimeRangeSchema.optional(),
     followUp: z
       .object({
         enabled: z.boolean(),
@@ -300,6 +309,7 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
       queries: [],
       providers: ['tavily', 'deepseek'],
       maxResultsPerQuery: 5,
+      timeRange: 'auto',
     },
     paramsSchema: webSearchParamsSchema,
     uiSchema: [
@@ -308,7 +318,8 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
         label: '搜索关键词',
         control: 'string_list',
         required: true,
-        description: '用于发现最新公告或动态的查询词列表',
+        description:
+          '用于发现最新公告或动态的查询词列表，支持 {{today}} / {{yesterday}} / {{year}} / {{month}} 日期变量',
       },
       {
         key: 'providers',
@@ -326,6 +337,22 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
         control: 'number',
         unit: '条',
         defaultValue: 5,
+      },
+      {
+        key: 'timeRange',
+        label: '搜索时效范围',
+        control: 'select',
+        defaultValue: 'auto',
+        description:
+          '限制搜索引擎返回内容的时效（对 Tavily 生效；DeepSeek Search 建议配合 {{today}}/{{yesterday}} 变量）',
+        options: [
+          { value: 'auto', label: '跟随流程时间窗口（自动）' },
+          { value: 'day', label: '最近 1 天（day）' },
+          { value: 'week', label: '最近 1 周（week）' },
+          { value: 'month', label: '最近 1 月（month）' },
+          { value: 'year', label: '最近 1 年（year）' },
+          { value: 'none', label: '不限时间（none）' },
+        ],
       },
     ],
   },

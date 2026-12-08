@@ -550,6 +550,25 @@ export function WorkflowNodeInspector({
               })
             : { enabled: false };
 
+        const timeRange =
+          typeof currentNode.params.timeRange === 'string'
+            ? currentNode.params.timeRange
+            : 'auto';
+
+        const appendQueryTemplateVar = (token: string) => {
+          const nextQueries =
+            queries.length === 0
+              ? [token]
+              : [
+                  ...queries.slice(0, -1),
+                  `${queries[queries.length - 1]} ${token}`.trim(),
+                ];
+          updateNodeParams((prev) => ({
+            ...prev,
+            queries: nextQueries,
+          }));
+        };
+
         return (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <div>
@@ -562,7 +581,7 @@ export function WorkflowNodeInspector({
                 size="small"
                 style={{ marginTop: 4 }}
                 value={queries.join('\n')}
-                placeholder="例如：AI 开发工具 官方 发布 更新"
+                placeholder="例如：纳斯达克综合指数 收盘点位 {{today}}"
                 onChange={(event) =>
                   updateNodeParams(
                     (prev) => ({
@@ -573,6 +592,31 @@ export function WorkflowNodeInspector({
                   )
                 }
               />
+              <Space wrap size={4} style={{ marginTop: 6 }}>
+                {[
+                  { token: '{{today}}', label: '今日 {{today}}' },
+                  { token: '{{yesterday}}', label: '昨日 {{yesterday}}' },
+                  { token: '{{year}}', label: '当年 {{year}}' },
+                  { token: '{{month}}', label: '当月 {{month}}' },
+                ].map((item) => (
+                  <Button
+                    key={item.token}
+                    size="small"
+                    type="dashed"
+                    style={{ fontSize: 11, padding: '0 6px', height: 22 }}
+                    onClick={() => appendQueryTemplateVar(item.token)}
+                  >
+                    + {item.label}
+                  </Button>
+                ))}
+              </Space>
+              <Typography.Text
+                type="secondary"
+                style={{ display: 'block', fontSize: 11, marginTop: 4 }}
+              >
+                日期变量按栏目时区动态替换为实际日期（另支持{' '}
+                <code>{'{{windowStart}}'}</code>）。
+              </Typography.Text>
             </div>
 
             <div>
@@ -621,6 +665,39 @@ export function WorkflowNodeInspector({
                   }))
                 }
               />
+            </div>
+
+            <div>
+              <Typography.Text strong className="wf-inspector-label">
+                搜索时效范围（timeRange）
+              </Typography.Text>
+              <Select
+                size="small"
+                style={{ width: '100%', marginTop: 4 }}
+                value={timeRange}
+                options={[
+                  { value: 'auto', label: '跟随流程时间窗口（自动，推荐）' },
+                  { value: 'day', label: '最近 1 天（day）' },
+                  { value: 'week', label: '最近 1 周（week）' },
+                  { value: 'month', label: '最近 1 月（month）' },
+                  { value: 'year', label: '最近 1 年（year）' },
+                  { value: 'none', label: '不限时间（none）' },
+                ]}
+                onChange={(nextRange) =>
+                  updateNodeParams((prev) => ({
+                    ...prev,
+                    timeRange: nextRange,
+                  }))
+                }
+              />
+              <Typography.Text
+                type="secondary"
+                style={{ display: 'block', fontSize: 11, marginTop: 4 }}
+              >
+                对 Tavily 生效；DeepSeek Search 建议结合{' '}
+                <code>{'{{today}}'}</code> / <code>{'{{yesterday}}'}</code>{' '}
+                变量控制时效。
+              </Typography.Text>
             </div>
 
             <Divider style={{ margin: '4px 0' }} />

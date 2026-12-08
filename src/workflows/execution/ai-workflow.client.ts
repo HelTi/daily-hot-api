@@ -20,12 +20,19 @@ import {
   WorkflowRuntimeModelSnapshot,
   WorkflowsConfigService,
 } from '../workflows.config';
+import {
+  formatDateInTimezone,
+  formatDateTimeInTimezone,
+  resolveWorkflowTimezone,
+  type WorkflowExecutionTimeContext,
+} from './time-context';
 
 export interface ExtractRowsRequest {
   evidence: WorkflowEvidenceItem[];
   fields: WorkflowExtractFieldsMap;
   instruction: string;
   maxRows?: number;
+  timeContext?: WorkflowExecutionTimeContext;
   repairFeedback?: string;
   signal?: AbortSignal;
   modelSnapshot?: WorkflowRuntimeModelSnapshot;
@@ -535,6 +542,7 @@ const COMPILE_SYSTEM_PROMPT = [
   '3. spec.limits: searchCalls(0..6)、articleReads(0..12)、modelCalls(0..3，使用 ai.extract 时至少 2)、maxEvidence(1..40)、deadlineMs(5000..180000)；',
   '4. spec.nodes 每项含 id、kind、version:1、inputs:string[]、params:{}。若无已授权官网策略，优先使用 hot.list + history.read + evidence.select + ai.extract + rows.select（需要发现站外动态时用 web.search 替代或补充 hot.list/history.read，不要使用 official.read）；每个节点的 params 只能使用下方节点目录里 params 字段列出的参数名，required 参数一个都不能少，禁止编造参数；',
   '   - params 类型：string 字符串、number 整数、boolean 布尔、enum 取列出的枚举值、string[] 字符串数组、field_map 是 {"字段名":"string"|"number"|"integer"|"boolean"} 或带逐字段说明的 {"字段名":{"type":"number","description":"提取规则与单位说明","nullable":false}}（优先为业务指标/自定义字段填写清晰的 description）；',
+  '   - web.search.params.queries 支持动态日期变量（{{today}}、{{yesterday}}、{{year}}、{{month}}、{{windowStart}}），params.timeRange 支持 "auto"|"day"|"week"|"month"|"year"|"none"（需要最新实效数据时推荐设为 "auto" 或 "day"/"week"）；',
   '   - ai.extract.params.fields 声明后续 row.* 可引用的字段；rows.select.params.orderBy / distinctBy 必须写成 "row.<已声明字段>" 或 "evidence.<证据元数据>"（元数据仅限 ref、source、sourceName、url、canonicalUrl、title、excerpt、observedAt、publishedAt）；',
   '   - hot.list / history.read 的 params.sources 是热榜来源代码数组（如 cls、36kr），不是中文名称；',
   '5. spec.coverage 含 requiredInputs:string[]（必须是 nodes 中真实存在、且能到达 output.rows 的节点 id）、onIncomplete:"publish_verified"|"retain_previous"、onEmpty:"publish"|"retain_previous"（当使用 first 单对象输出且字段非可空时，onEmpty 必须设为 "retain_previous"）；',
@@ -612,7 +620,28 @@ export class AiWorkflowClient {
         : `最多输出 ${request.maxRows} 条。`
       : '';
 
+    let timeContextBlock = '';
+    if (request.timeContext) {
+      const tz = resolveWorkflowTimezone(request.timeContext.timezone);
+      const asOfLabel = formatDateTimeInTimezone(request.timeContext.asOf, tz);
+      const windowStartLabel = formatDateTimeInTimezone(
+        request.timeContext.windowStart,
+        tz,
+      );
+      const today = formatDateInTimezone(request.timeContext.asOf, tz);
+      const yesterday = formatDateInTimezone(
+        new Date(request.timeContext.asOf.getTime() - 86_400_000),
+        tz,
+      );
+      timeContextBlock = [
+        `当前基准时间（时区 ${tz}）：${asOfLabel}（今日：${today}，昨日：${yesterday}）`,
+        `本次统计时间窗口：${windowStartLabel} 至 ${asOfLabel}`,
+        '时效要求：请严格以当前基准时间为参照，优先提取与当前时间/统计窗口最接近的最新事实与数据；若材料中同时出现历史旧数据与最新数据，必须选用最新的有效数据，严禁将明显过期的旧报道当作最新结果。',
+      ].join('\n');
+    }
+
     const userParts = [
+      timeContextBlock,
       `任务指令：\n${request.instruction}`,
       `必须提取的字段、类型约束与提取说明：\n${fieldsDesc}`,
       maxRowsHint,

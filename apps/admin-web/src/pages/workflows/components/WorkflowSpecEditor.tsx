@@ -1115,6 +1115,15 @@ export function WorkflowSpecEditor({
                           })
                         }
                       />
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 12 }}
+                      >
+                        支持动态日期变量：<code>{'{{today}}'}</code>、
+                        <code>{'{{yesterday}}'}</code>、
+                        <code>{'{{year}}'}</code>、<code>{'{{month}}'}</code>、
+                        <code>{'{{windowStart}}'}</code>
+                      </Typography.Text>
                     </Flex>
                     <Flex gap={12} wrap>
                       <Flex
@@ -1162,6 +1171,31 @@ export function WorkflowSpecEditor({
                               });
                             }
                           }}
+                        />
+                      </Flex>
+                      <Flex
+                        vertical
+                        gap={4}
+                        style={{ minWidth: 'min(210px, 100%)' }}
+                      >
+                        <Typography.Text strong>搜索时效范围</Typography.Text>
+                        <Select
+                          disabled={disabled}
+                          value={asString(node.params.timeRange, 'auto')}
+                          options={[
+                            {
+                              value: 'auto',
+                              label: '跟随流程时间窗口（自动）',
+                            },
+                            { value: 'day', label: '最近 1 天（day）' },
+                            { value: 'week', label: '最近 1 周（week）' },
+                            { value: 'month', label: '最近 1 月（month）' },
+                            { value: 'year', label: '最近 1 年（year）' },
+                            { value: 'none', label: '不限时间（none）' },
+                          ]}
+                          onChange={(timeRange) =>
+                            updateNodeParams(node.id, { timeRange })
+                          }
                         />
                       </Flex>
                     </Flex>
