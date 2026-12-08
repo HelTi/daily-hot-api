@@ -207,4 +207,31 @@ describe('Workflow Canvas T2: editorDraft & editorLayout structure validation', 
     });
     expect(pruned?.viewport).toEqual({ x: 0, y: 0, zoom: 1 });
   });
+
+  it('accepts ai.extract field objects with enum arrays and rejects non-array enum values', () => {
+    const validDraft = clone(OFFICIAL_ANNOUNCEMENTS_SPEC);
+    validDraft.nodes[3].params.fields = {
+      product: {
+        type: 'string',
+        description: '产品名',
+        nullable: false,
+        enum: ['Codex', 'Antigravity'],
+      },
+      change: 'string',
+    };
+    expect(validateEditorDraftStructure(validDraft).ok).toBe(true);
+
+    const invalidDraft = clone(validDraft);
+    (invalidDraft.nodes[3].params.fields as Record<string, unknown>).product = {
+      type: 'string',
+      enum: 'Codex',
+    };
+    const invalidRes = validateEditorDraftStructure(invalidDraft);
+    expect(invalidRes.ok).toBe(false);
+    if (!invalidRes.ok && invalidRes.reason === 'invalid_structure') {
+      expect(invalidRes.fieldErrors[0]?.field).toBe(
+        '/nodes/3/params/fields/product/enum',
+      );
+    }
+  });
 });

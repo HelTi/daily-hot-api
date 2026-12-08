@@ -148,7 +148,7 @@ export function WorkflowCanvasToolbar({
             loading={previewRunning}
             onClick={onRunPreview}
           >
-            测试运行
+            实时试跑
           </Button>
         )}
         {onSaveVersion && (

@@ -293,6 +293,7 @@ function AppLayout({ children }: { children: ReactNode }) {
         style={{
           marginInlineStart: siderWidth,
           transition: 'margin-inline-start 0.2s',
+          minWidth: 0,
         }}
       >
         <Layout.Header
@@ -331,6 +332,7 @@ function AppLayout({ children }: { children: ReactNode }) {
           style={{
             padding: xPosts ? undefined : 24,
             minHeight: 'calc(100vh - 64px)',
+            minWidth: 0,
           }}
         >
           {children}

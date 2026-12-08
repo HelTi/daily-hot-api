@@ -43,6 +43,7 @@ interface WorkflowDebugDrawerProps {
   canReplaySnapshot?: boolean;
   snapshotExpired?: boolean;
   onTriggerReplayPreview?: () => void;
+  previewRunMode?: 'live' | 'replay' | null;
   onApplyCompiledSuggestion: (spec: WorkflowSpecV1) => void;
   onApplyScheduleSuggestion: (
     plan: Record<string, unknown>,
@@ -77,6 +78,7 @@ export function WorkflowDebugDrawer({
   canReplaySnapshot,
   snapshotExpired,
   onTriggerReplayPreview,
+  previewRunMode,
   onApplyCompiledSuggestion,
   onApplyScheduleSuggestion,
 }: WorkflowDebugDrawerProps) {
@@ -157,6 +159,7 @@ export function WorkflowDebugDrawer({
                   canReplaySnapshot={canReplaySnapshot}
                   snapshotExpired={snapshotExpired}
                   onTriggerReplayPreview={onTriggerReplayPreview}
+                  previewRunMode={previewRunMode}
                   onApplyCompiledSuggestion={onApplyCompiledSuggestion}
                   onApplyScheduleSuggestion={onApplyScheduleSuggestion}
                   onLocateNode={(nodeId) => onLocateIssue({ nodeId })}

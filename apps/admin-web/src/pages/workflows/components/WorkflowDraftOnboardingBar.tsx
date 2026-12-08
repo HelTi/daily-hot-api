@@ -73,7 +73,7 @@ export function WorkflowDraftOnboardingBar({
               loading={previewRunning}
               onClick={onRunPreview}
             >
-              {isDraftDirty ? '保存并试跑' : '立即试跑'}
+              {isDraftDirty ? '保存并试跑' : '实时试跑'}
             </Button>
           )}
           {state.primaryAction === 'save_version' && (

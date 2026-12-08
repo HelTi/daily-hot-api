@@ -283,12 +283,13 @@ export function WorkflowsListView() {
             rowKey="id"
             loading={loading}
             dataSource={items}
-            scroll={{ x: true }}
+            scroll={{ x: 'max-content' }}
             pagination={{ pageSize: 20, hideOnSinglePage: true }}
             columns={[
               {
                 title: '简报栏目',
                 key: 'name',
+                width: 240,
                 render: (_, wf) => (
                   <Flex vertical gap={2}>
                     <Space size={6} wrap>
@@ -350,7 +351,10 @@ export function WorkflowsListView() {
                         )}
                       </Tag>
                     </Space>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    <Typography.Text
+                      type="secondary"
+                      style={{ fontSize: 12, whiteSpace: 'nowrap' }}
+                    >
                       {wf.scheduleEnabled && wf.nextRunAt
                         ? `下次：${formatInTimezone(wf.nextRunAt, wf.timezone)}`
                         : `时区：${wf.timezone}`}
@@ -369,7 +373,10 @@ export function WorkflowsListView() {
                         {formatRunState(wf.latestRunState)}
                       </Tag>
                     </div>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    <Typography.Text
+                      type="secondary"
+                      style={{ fontSize: 12, whiteSpace: 'nowrap' }}
+                    >
                       {formatInTimezone(wf.latestRunAt, wf.timezone)}
                     </Typography.Text>
                   </Flex>
@@ -378,9 +385,10 @@ export function WorkflowsListView() {
               {
                 title: '操作',
                 key: 'actions',
-                width: 190,
+                width: 180,
+                fixed: 'right',
                 render: (_, wf) => (
-                  <Space size={4}>
+                  <Space size={4} wrap>
                     <Button
                       type="link"
                       size="small"

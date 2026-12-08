@@ -94,7 +94,12 @@ const LIMITS_KEYS = new Set([
 ]);
 const NODE_KEYS = new Set(['id', 'kind', 'version', 'inputs', 'params']);
 const FOLLOW_UP_KEYS = new Set(['enabled', 'sourcePolicy', 'maxQueries']);
-const EXTRACT_FIELD_CONFIG_KEYS = new Set(['type', 'description', 'nullable']);
+const EXTRACT_FIELD_CONFIG_KEYS = new Set([
+  'type',
+  'description',
+  'nullable',
+  'enum',
+]);
 const OUTPUT_KEYS = new Set([
   'rows',
   'deliveryMode',
@@ -651,6 +656,15 @@ export function validateEditorDraftStructure(
                     `/nodes/${i}/params/fields/${fieldKey}`,
                     errors,
                   );
+                  if (
+                    fieldVal.enum !== undefined &&
+                    !Array.isArray(fieldVal.enum)
+                  ) {
+                    errors.push({
+                      field: `/nodes/${i}/params/fields/${fieldKey}/enum`,
+                      message: 'enum 必须是数组',
+                    });
+                  }
                 } else if (typeof fieldVal !== 'string') {
                   errors.push({
                     field: `/nodes/${i}/params/fields/${fieldKey}`,

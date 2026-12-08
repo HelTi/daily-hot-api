@@ -63,6 +63,7 @@ export interface WorkflowPreviewPanelProps {
   canReplaySnapshot?: boolean;
   snapshotExpired?: boolean;
   onTriggerReplayPreview?: () => void;
+  previewRunMode?: 'live' | 'replay' | null;
   onApplyCompiledSuggestion: (spec: WorkflowSpecV1) => void;
   onApplyScheduleSuggestion?: (
     plan: Record<string, unknown>,
@@ -97,14 +98,17 @@ export function WorkflowPreviewPanel({
   canReplaySnapshot = false,
   snapshotExpired = false,
   onTriggerReplayPreview,
+  previewRunMode = null,
   onApplyCompiledSuggestion,
   onApplyScheduleSuggestion,
   onLocateNode,
 }: WorkflowPreviewPanelProps) {
   const [activeTab, setActiveTab] = useState('nodes');
   useEffect(() => {
-    if (previewRunning) setActiveTab('nodes');
-  }, [previewRunning]);
+    if (previewRunning && previewRunMode !== 'replay') {
+      setActiveTab('nodes');
+    }
+  }, [previewRunning, previewRunMode]);
   const { message } = AntdApp.useApp();
   const [instruction, setInstruction] = useState('');
   const [compiling, setCompiling] = useState(false);
@@ -817,7 +821,7 @@ export function WorkflowPreviewPanel({
               loading={previewRunning}
               onClick={onTriggerLivePreview}
             >
-              {preview ? '重新实时试跑' : '立即测试运行'}
+              {preview ? '重新实时试跑' : '实时试跑'}
             </Button>
           ) : null}
         </Space>

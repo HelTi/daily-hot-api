@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   App as AntdApp,
@@ -177,6 +177,10 @@ export function WorkflowDetailEditorView({
   }, []);
 
   const [actionBusy, setActionBusy] = useState(false);
+  const [activePreviewMode, setActivePreviewMode] = useState<
+    'live' | 'replay' | null
+  >(null);
+  const previewStartBusyRef = useRef(false);
   const [publishWizardOpen, setPublishWizardOpen] = useState(false);
   const [unpublishOpen, setUnpublishOpen] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
@@ -406,48 +410,55 @@ export function WorkflowDetailEditorView({
 
   /** 保存并通过校验后触发实时试跑 / 快照回放。 */
   const handleSaveAndPreview = async (inputMode: 'live' | 'replay') => {
-    const isLive = inputMode === 'live';
-    setDebugTab('preview');
-    setDebugOpen(!isLive);
-    if (isLive) {
-      setActiveTab('workbench');
-      setViewMode('canvas');
-    }
-    let latestWorkflow = editor.server ?? server;
-
-    if (editor.isDraftDirty) {
-      const saved = await editor.saveDraft();
-      if (!saved) {
-        setDebugTab('validation');
-        return;
+    if (previewStartBusyRef.current || previewPoll.polling) return;
+    previewStartBusyRef.current = true;
+    setActivePreviewMode(inputMode);
+    try {
+      const isLive = inputMode === 'live';
+      setDebugTab('preview');
+      setDebugOpen(!isLive);
+      if (isLive) {
+        setActiveTab('workbench');
+        setViewMode('canvas');
       }
-      latestWorkflow = saved.workflow;
-      if (!saved.valid || latestWorkflow.editorDraft !== null) {
-        setDebugTab('validation');
-        message.warning('当前草稿仍有待修复问题，请修复后再试跑');
-        return;
-      }
-    } else if (hasPendingEditorDraft) {
-      setDebugTab('validation');
-      message.warning('存在待修复的画布编辑草稿，请先修复保存或放弃后再试跑');
-      return;
-    } else if (editor.isLayoutDirty) {
-      await editor.saveLayout();
-    }
+      let latestWorkflow = editor.server ?? server;
 
-    await previewPoll.start(
-      {
-        draftHash: latestWorkflow.draftHash,
-        inputMode,
-        snapshotId: isLive ? undefined : (effectiveSnapshotId ?? undefined),
-      },
-      isLive
-        ? () => {
-            setDebugTab('preview');
-            setDebugOpen(true);
-          }
-        : undefined,
-    );
+      if (editor.isDraftDirty) {
+        const saved = await editor.saveDraft();
+        if (!saved) {
+          setDebugTab('validation');
+          return;
+        }
+        latestWorkflow = saved.workflow;
+        if (!saved.valid || latestWorkflow.editorDraft !== null) {
+          setDebugTab('validation');
+          message.warning('当前草稿仍有待修复问题，请修复后再试跑');
+          return;
+        }
+      } else if (hasPendingEditorDraft) {
+        setDebugTab('validation');
+        message.warning('存在待修复的画布编辑草稿，请先修复保存或放弃后再试跑');
+        return;
+      } else if (editor.isLayoutDirty) {
+        await editor.saveLayout();
+      }
+
+      await previewPoll.start(
+        {
+          draftHash: latestWorkflow.draftHash,
+          inputMode,
+          snapshotId: isLive ? undefined : (effectiveSnapshotId ?? undefined),
+        },
+        isLive
+          ? () => {
+              setDebugTab('preview');
+              setDebugOpen(true);
+            }
+          : undefined,
+      );
+    } finally {
+      previewStartBusyRef.current = false;
+    }
   };
 
   const handleOpenPublishWizard = async () => {
@@ -1899,6 +1910,7 @@ export function WorkflowDetailEditorView({
         onTriggerReplayPreview={
           archived ? undefined : () => void handleSaveAndPreview('replay')
         }
+        previewRunMode={activePreviewMode}
         onApplyCompiledSuggestion={editor.applyCompiledSuggestion}
         onApplyScheduleSuggestion={(plan, tz) =>
           handleApplyScheduleSuggestion(plan as TaskSchedulePlan, tz)

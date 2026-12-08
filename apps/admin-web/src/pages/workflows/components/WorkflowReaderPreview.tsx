@@ -446,7 +446,11 @@ export function WorkflowReaderPreview({
         <Card
           size="small"
           type="inner"
-          title="所选卡片的原始证据核验（点击上方任意卡片切换）"
+          title={
+            readerView
+              ? '所选卡片的原始证据核验（点击上方任意卡片切换）'
+              : '本次输出引用的原始证据核验'
+          }
         >
           <Flex vertical gap={8}>
             {activeRefs.map((ref) => {
