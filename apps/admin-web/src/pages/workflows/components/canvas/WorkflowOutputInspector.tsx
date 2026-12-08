@@ -34,7 +34,9 @@ import {
   type EditableOutputBindingRow,
   type EditableOutputStructureMode,
   applyOutputBindingChanges,
+  detectExtractOutputSyncDrift,
   inspectEditableOutputBindings,
+  parseEnumValuesForType,
   resolveAvailableUpstreamFields,
   switchOutputStructureMode,
   syncExtractFieldsToOutput,
@@ -203,6 +205,9 @@ export function WorkflowOutputInspector({
         sourceRef: `row.${clean}`,
         schemaType: matchedScalarType,
         ...(matchedUpstream?.nullable ? { nullable: true } : {}),
+        ...(matchedUpstream?.enum?.length
+          ? { enum: [...matchedUpstream.enum] }
+          : {}),
         ...(matchedUpstream?.description
           ? { description: matchedUpstream.description }
           : {}),
@@ -217,6 +222,7 @@ export function WorkflowOutputInspector({
   const deliveryMode: WorkflowDeliveryMode =
     draft.output.deliveryMode ?? 'reader_and_api';
   const readerView = draft.output.readerView ?? null;
+  const syncDrift = detectExtractOutputSyncDrift(draft);
 
   const ensureReaderView = (): WorkflowReaderView =>
     readerView ?? {
@@ -415,20 +421,31 @@ export function WorkflowOutputInspector({
               公开输出字段与上游来源映射
             </Typography.Text>
             {editableBindings && hasAiExtractNode ? (
-              <Button
-                type="link"
-                size="small"
-                icon={<SyncOutlined />}
-                style={{ padding: 0, height: 'auto' }}
-                onClick={() =>
-                  onApplyDraftAndLayout(
-                    syncExtractFieldsToOutput(draft),
-                    currentLayout,
-                  )
-                }
-              >
-                从 AI 提取同步
-              </Button>
+              <Space size={4}>
+                {syncDrift?.hasDrift ? (
+                  <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                    未同步
+                  </Tag>
+                ) : null}
+                <Button
+                  type={syncDrift?.hasDrift ? 'primary' : 'link'}
+                  size="small"
+                  icon={<SyncOutlined />}
+                  style={
+                    syncDrift?.hasDrift
+                      ? undefined
+                      : { padding: 0, height: 'auto' }
+                  }
+                  onClick={() =>
+                    onApplyDraftAndLayout(
+                      syncExtractFieldsToOutput(draft),
+                      currentLayout,
+                    )
+                  }
+                >
+                  从 AI 提取同步
+                </Button>
+              </Space>
             ) : null}
           </div>
           {editableBindings ? (
@@ -508,6 +525,7 @@ export function WorkflowOutputInspector({
                         sourceRef: nextRef ?? '',
                         schemaType: nextScalarType,
                         nullable: matched?.nullable ? true : row.nullable,
+                        enum: matched?.enum ? [...matched.enum] : row.enum,
                         description:
                           row.description || matched?.description || undefined,
                       };
@@ -528,9 +546,17 @@ export function WorkflowOutputInspector({
                       ]}
                       onChange={(schemaType: WorkflowJsonSchemaScalarType) => {
                         const next = [...editableBindings.rows];
+                        const nextEnum =
+                          schemaType !== 'boolean' &&
+                          schemaType !== 'null' &&
+                          row.enum?.length
+                            ? parseEnumValuesForType(row.enum, schemaType)
+                                .values
+                            : [];
                         next[idx] = {
                           ...row,
                           schemaType,
+                          enum: nextEnum.length > 0 ? nextEnum : undefined,
                           format:
                             schemaType === 'string' ? row.format : undefined,
                         };
@@ -597,6 +623,35 @@ export function WorkflowOutputInspector({
                       );
                     }}
                   />
+                  {row.schemaType !== 'boolean' && row.schemaType !== 'null' ? (
+                    <Select
+                      mode="tags"
+                      size="small"
+                      style={{ width: '100%', marginTop: 6 }}
+                      tokenSeparators={[',', '，']}
+                      open={false}
+                      suffixIcon={null}
+                      placeholder="可选：契约允许枚举值（回车确认，留空不限制）"
+                      value={(row.enum ?? []).map(String)}
+                      onChange={(rawTokens: string[]) => {
+                        const next = [...editableBindings.rows];
+                        const targetScalar = row.schemaType as
+                          'string' | 'number' | 'integer';
+                        const parsed = parseEnumValuesForType(
+                          rawTokens,
+                          targetScalar,
+                        );
+                        next[idx] = {
+                          ...row,
+                          enum:
+                            parsed.values.length > 0
+                              ? parsed.values
+                              : undefined,
+                        };
+                        commitBindingRows(next);
+                      }}
+                    />
+                  ) : null}
                 </div>
               ))}
 

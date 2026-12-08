@@ -1383,3 +1383,10 @@
   border-radius: 8px;
   background: #eff6ff;
 }
+
+.wf-onboarding-bar {
+  padding: 10px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #f8fbff 0%, #f1f7ff 100%);
+}

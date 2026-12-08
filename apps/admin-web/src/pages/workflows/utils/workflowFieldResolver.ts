@@ -32,6 +32,7 @@ export interface WorkflowUpstreamFieldOption {
   valueType: WorkflowFieldValueType;
   description?: string;
   nullable?: boolean;
+  enum?: Array<string | number>;
   /** 给人看的完整展示名：`节点显示名 → 中文字段名（类型）`。 */
   displayLabel: string;
 }
@@ -130,7 +131,10 @@ export interface NormalizedUiExtractField {
   type: WorkflowExtractFieldType;
   description: string;
   nullable: boolean;
+  enum?: Array<string | number>;
 }
+
+const MAX_EXTRACT_ENUM_ITEMS = 32;
 
 function isValidExtractType(raw: unknown): raw is WorkflowExtractFieldType {
   return (
@@ -141,6 +145,78 @@ function isValidExtractType(raw: unknown): raw is WorkflowExtractFieldType {
   );
 }
 
+function stringifyEnumToken(raw: unknown): string {
+  if (
+    typeof raw === 'string' ||
+    typeof raw === 'number' ||
+    typeof raw === 'boolean'
+  ) {
+    return String(raw).trim();
+  }
+  return '';
+}
+
+/**
+ * 按字段声明类型解析、校验并去重枚举值列表（`boolean` 不支持枚举）。
+ */
+export function parseEnumValuesForType(
+  rawItems: readonly unknown[],
+  type: WorkflowExtractFieldType,
+): { values: Array<string | number>; invalidItems: string[] } {
+  if (type === 'boolean') {
+    const invalidItems = rawItems.map(stringifyEnumToken).filter(Boolean);
+    return { values: [], invalidItems };
+  }
+
+  const values: Array<string | number> = [];
+  const invalidItems: string[] = [];
+  const seen = new Set<string | number>();
+
+  for (const raw of rawItems) {
+    if (raw === null || raw === undefined) continue;
+    let parsed: string | number | null = null;
+    if (type === 'string') {
+      const text = stringifyEnumToken(raw);
+      if (!text) continue;
+      parsed = text.slice(0, 100);
+    } else if (type === 'integer') {
+      const num =
+        typeof raw === 'number'
+          ? raw
+          : typeof raw === 'string' && raw.trim() !== ''
+            ? Number(raw.trim())
+            : Number.NaN;
+      if (Number.isInteger(num)) {
+        parsed = num;
+      } else {
+        const label = stringifyEnumToken(raw);
+        if (label) invalidItems.push(label);
+      }
+    } else if (type === 'number') {
+      const num =
+        typeof raw === 'number'
+          ? raw
+          : typeof raw === 'string' && raw.trim() !== ''
+            ? Number(raw.trim())
+            : Number.NaN;
+      if (Number.isFinite(num)) {
+        parsed = num;
+      } else {
+        const label = stringifyEnumToken(raw);
+        if (label) invalidItems.push(label);
+      }
+    }
+
+    if (parsed !== null && !seen.has(parsed)) {
+      seen.add(parsed);
+      values.push(parsed);
+      if (values.length >= MAX_EXTRACT_ENUM_ITEMS) break;
+    }
+  }
+
+  return { values, invalidItems };
+}
+
 export function normalizeUiExtractFieldEntry(
   raw: unknown,
 ): NormalizedUiExtractField {
@@ -149,10 +225,16 @@ export function normalizeUiExtractFieldEntry(
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const rec = raw as Record<string, unknown>;
+    const fieldType = isValidExtractType(rec.type) ? rec.type : 'string';
+    const parsedEnum =
+      fieldType !== 'boolean' && Array.isArray(rec.enum)
+        ? parseEnumValuesForType(rec.enum, fieldType).values
+        : [];
     return {
-      type: isValidExtractType(rec.type) ? rec.type : 'string',
+      type: fieldType,
       description: typeof rec.description === 'string' ? rec.description : '',
       nullable: rec.nullable === true,
+      ...(parsedEnum.length > 0 ? { enum: parsedEnum } : {}),
     };
   }
   return { type: 'string', description: '', nullable: false };
@@ -178,13 +260,18 @@ export function serializeUiExtractFieldEntry(
   spec: NormalizedUiExtractField,
 ): WorkflowExtractFieldEntry {
   const trimmedDesc = spec.description.trim();
-  if (!trimmedDesc && !spec.nullable) {
+  const cleanEnum =
+    spec.type !== 'boolean' && spec.enum && spec.enum.length > 0
+      ? parseEnumValuesForType(spec.enum, spec.type).values
+      : [];
+  if (!trimmedDesc && !spec.nullable && cleanEnum.length === 0) {
     return spec.type;
   }
   return {
     type: spec.type,
     ...(trimmedDesc ? { description: trimmedDesc } : {}),
     ...(spec.nullable ? { nullable: true } : {}),
+    ...(cleanEnum.length > 0 ? { enum: cleanEnum } : {}),
   };
 }
 
@@ -238,6 +325,7 @@ export function resolveAvailableUpstreamFields(
           ? { description: fieldSpec.description.trim() }
           : {}),
         ...(fieldSpec.nullable ? { nullable: true } : {}),
+        ...(fieldSpec.enum?.length ? { enum: fieldSpec.enum } : {}),
         displayLabel: `${sourceLabel} → ${fieldKey}（${typeLabel}${fieldSpec.nullable ? ' · 可空' : ''}）`,
       });
     }
@@ -526,6 +614,7 @@ export interface EditableOutputBindingRow {
   sourceRef: string;
   schemaType: WorkflowJsonSchemaScalarType;
   nullable?: boolean;
+  enum?: Array<string | number>;
   description?: string;
   format?: 'date-time' | 'uri';
   minLength?: number;
@@ -648,11 +737,22 @@ export function inspectEditableOutputBindings(
     const propSchema = itemSchema.properties?.[outputKey];
     const ptr = semanticPointerForOutputField(listKey, outputKey, mode);
     const semantic = draft.output.fieldSemantics?.[ptr];
+    const scalarType = getScalarSchemaType(propSchema);
+    const parsedEnum =
+      scalarType !== 'boolean' &&
+      scalarType !== 'null' &&
+      Array.isArray(propSchema?.enum)
+        ? parseEnumValuesForType(
+            propSchema.enum.filter((item) => item !== null),
+            scalarType,
+          ).values
+        : [];
     rows.push({
       outputKey,
       sourceRef: fieldNode.field,
-      schemaType: getScalarSchemaType(propSchema),
+      schemaType: scalarType,
       ...(isSchemaNullable(propSchema) ? { nullable: true } : {}),
+      ...(parsedEnum.length > 0 ? { enum: parsedEnum } : {}),
       ...(propSchema?.description
         ? { description: propSchema.description }
         : {}),
@@ -700,11 +800,18 @@ export function applyOutputBindingChanges(
       ? [scalarType, 'null']
       : scalarType;
     const trimmedDesc = row.description?.trim();
+    const cleanEnum =
+      scalarType !== 'boolean' && row.enum && row.enum.length > 0
+        ? parseEnumValuesForType(row.enum, scalarType).values
+        : [];
     properties[key] = {
       type: schemaType,
       ...(trimmedDesc ? { description: trimmedDesc } : {}),
+      ...(cleanEnum.length > 0
+        ? { enum: row.nullable ? [...cleanEnum, null] : [...cleanEnum] }
+        : {}),
       ...(row.format ? { format: row.format } : {}),
-      ...(scalarType === 'string' && !row.format
+      ...(scalarType === 'string' && !row.format && cleanEnum.length === 0
         ? {
             minLength: row.minLength ?? 1,
             maxLength: row.maxLength ?? 500,
@@ -821,6 +928,7 @@ export function switchOutputStructureMode(
         sourceRef: `row.${key}`,
         schemaType: spec.type,
         ...(spec.nullable ? { nullable: true } : {}),
+        ...(spec.enum?.length ? { enum: [...spec.enum] } : {}),
         ...(spec.description.trim()
           ? { description: spec.description.trim() }
           : {}),
@@ -895,6 +1003,7 @@ export function syncExtractFieldsToOutput(
         sourceRef: `row.${key}`,
         schemaType: spec.type,
         ...(spec.nullable ? { nullable: true } : {}),
+        ...(spec.enum?.length ? { enum: [...spec.enum] } : {}),
         ...(spec.description.trim()
           ? { description: spec.description.trim() }
           : {}),
@@ -987,4 +1096,107 @@ export function syncExtractFieldsToOutput(
   });
 
   return nextDraft;
+}
+
+export interface ExtractOutputSyncDrift {
+  missingInOutput: string[];
+  removedFromExtract: string[];
+  mismatchedFields: string[];
+  staleRowsSelectRefs: string[];
+  hasDrift: boolean;
+}
+
+/**
+ * 检测 `ai.extract` 字段定义与下游 `rows.select` / `__output__` 之间是否存在未同步偏差，
+ * 用于在属性面板给出防呆告警与高亮「同步字段至输出终点」按钮。
+ */
+export function detectExtractOutputSyncDrift(
+  draft: WorkflowEditorDraft,
+): ExtractOutputSyncDrift | null {
+  const extractNode = draft.nodes.find((n) => n.kind === 'ai.extract');
+  if (!extractNode) return null;
+
+  const aiFields = normalizeUiExtractFields(extractNode.params?.fields);
+  const aiKeys = Object.keys(aiFields);
+  const aiKeySet = new Set(aiKeys);
+
+  const staleRowsSelectRefs: string[] = [];
+  const seenStaleSelect = new Set<string>();
+  for (const node of draft.nodes) {
+    if (node.kind !== 'rows.select') continue;
+    for (const refKey of ['orderBy', 'distinctBy'] as const) {
+      const refVal = node.params?.[refKey];
+      if (typeof refVal === 'string' && refVal.startsWith('row.')) {
+        const fieldName = refVal.slice(4);
+        if (!aiKeySet.has(fieldName) && !seenStaleSelect.has(fieldName)) {
+          seenStaleSelect.add(fieldName);
+          staleRowsSelectRefs.push(fieldName);
+        }
+      }
+    }
+  }
+
+  const missingInOutput: string[] = [];
+  const removedFromExtract: string[] = [];
+  const mismatchedFields: string[] = [];
+
+  const inspected = inspectEditableOutputBindings(draft);
+  if (inspected) {
+    const referencedAiKeys = new Set<string>();
+    const seenRemoved = new Set<string>();
+    const seenMismatched = new Set<string>();
+
+    for (const row of inspected.rows) {
+      if (!row.sourceRef.startsWith('row.')) continue;
+      const aiKey = row.sourceRef.slice(4);
+      referencedAiKeys.add(aiKey);
+      const spec = aiFields[aiKey];
+      if (!spec) {
+        if (!seenRemoved.has(aiKey)) {
+          seenRemoved.add(aiKey);
+          removedFromExtract.push(aiKey);
+        }
+        continue;
+      }
+
+      const typeMismatch = row.schemaType !== spec.type;
+      const nullableMismatch = Boolean(row.nullable) !== spec.nullable;
+      const aiEnum = spec.enum ?? [];
+      const outEnum = row.enum ?? [];
+      const enumMismatch =
+        aiEnum.length !== outEnum.length ||
+        aiEnum.some((v, idx) => outEnum[idx] !== v);
+      const descMismatch =
+        spec.description.trim() !== '' &&
+        (row.description ?? '').trim() !== spec.description.trim();
+
+      if (
+        (typeMismatch || nullableMismatch || enumMismatch || descMismatch) &&
+        !seenMismatched.has(row.outputKey)
+      ) {
+        seenMismatched.add(row.outputKey);
+        mismatchedFields.push(row.outputKey);
+      }
+    }
+
+    for (const key of aiKeys) {
+      if (!referencedAiKeys.has(key)) {
+        missingInOutput.push(key);
+      }
+    }
+  }
+
+  const hasDrift =
+    missingInOutput.length > 0 ||
+    removedFromExtract.length > 0 ||
+    mismatchedFields.length > 0 ||
+    staleRowsSelectRefs.length > 0;
+
+  return {
+    missingInOutput,
+    removedFromExtract,
+    mismatchedFields,
+    staleRowsSelectRefs,
+    hasDrift,
+  };
 }

@@ -27,6 +27,8 @@ export interface ContractBindingTypes {
   types: Record<string, ContractSourceType>;
   /** 运行时可能为 null 的绑定路径。 */
   nullable: Set<string>;
+  /** 绑定来源声明的枚举值限制（若存在）。 */
+  enums: Record<string, Array<string | number>>;
 }
 
 export interface ContractConsistencyResult {
@@ -157,6 +159,7 @@ function publishedAtGuaranteed(
 interface ResolvedRefType {
   type: ContractSourceType | null;
   nullable: boolean;
+  enum?: Array<string | number>;
 }
 
 function resolveRefType(
@@ -176,6 +179,7 @@ function resolveRefType(
     return {
       type: spec?.type ?? null,
       nullable: spec?.nullable ?? false,
+      ...(spec?.enum?.length ? { enum: spec.enum } : {}),
     };
   }
   return { type: null, nullable: false };
@@ -219,6 +223,7 @@ export function buildContractBindingTypes(input: {
 
   const types: Record<string, ContractSourceType> = {};
   const nullable = new Set<string>();
+  const enums: Record<string, Array<string | number>> = {};
   for (const [outputPath, refPath] of Object.entries(
     input.shapeIndex.fieldBindings,
   )) {
@@ -233,9 +238,10 @@ export function buildContractBindingTypes(input: {
     }
     if (resolved.type) types[outputPath] = resolved.type;
     if (resolved.nullable) nullable.add(outputPath);
+    if (resolved.enum?.length) enums[outputPath] = resolved.enum;
   }
 
-  return { types, nullable };
+  return { types, nullable, enums };
 }
 
 function isTypeCompatible(
@@ -392,6 +398,19 @@ export function validateContractConsistency(input: {
       });
       continue;
     }
+    if (
+      bindingTypes.nullable.has(pointer) &&
+      Array.isArray(schemaNode.enum) &&
+      !schemaNode.enum.includes(null)
+    ) {
+      issues.push({
+        path: shapePathToSpecPath(pointer),
+        code: 'contract_nullable_binding',
+        message: `投影字段 "${pointer}" 运行时可能为 null，但契约 enum 未包含 null（请重新同步输出字段或将 null 加入 enum）`,
+        nodeId: WORKFLOW_OUTPUT_NODE_ID,
+      });
+      continue;
+    }
     if (!isTypeCompatible(sourceType, declared)) {
       issues.push({
         path: shapePathToSpecPath(pointer),
@@ -399,6 +418,20 @@ export function validateContractConsistency(input: {
         message: `投影字段 "${pointer}" 绑定来源类型为 ${sourceType}，契约声明为 ${formatDeclaredTypes(declared)}，发布后输出校验必然失败`,
         nodeId: WORKFLOW_OUTPUT_NODE_ID,
       });
+      continue;
+    }
+    const sourceEnum = bindingTypes.enums[pointer];
+    if (sourceEnum && Array.isArray(schemaNode.enum)) {
+      const schemaEnumSet = new Set(schemaNode.enum);
+      const missing = sourceEnum.filter((v) => !schemaEnumSet.has(v));
+      if (missing.length > 0) {
+        issues.push({
+          path: shapePathToSpecPath(pointer),
+          code: 'contract_enum_mismatch',
+          message: `投影字段 "${pointer}" 绑定来源的枚举值与输出契约 enum 不一致（缺少 ${missing.map((v) => JSON.stringify(v)).join(', ')}），请重新同步输出字段`,
+          nodeId: WORKFLOW_OUTPUT_NODE_ID,
+        });
+      }
     }
   }
 

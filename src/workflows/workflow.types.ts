@@ -67,6 +67,8 @@ export interface WorkflowExtractFieldConfig {
   description?: string;
   /** 可选：证据未提及时是否允许模型返回 null（默认 false，必填）。 */
   nullable?: boolean;
+  /** 可选：限定该字段仅可取给定枚举值（支持 string / number / integer，最多 32 项）。 */
+  enum?: Array<string | number>;
 }
 
 export type WorkflowExtractFieldEntry =

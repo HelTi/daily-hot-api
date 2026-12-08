@@ -63,6 +63,7 @@ import {
   PublishChannelModal,
   UnpublishChannelModal,
 } from './components/WorkflowActionModals';
+import { WorkflowDraftOnboardingBar } from './components/WorkflowDraftOnboardingBar';
 import { WorkflowSpecEditor } from './components/WorkflowSpecEditor';
 import { WorkflowOfficialSourcesPanel } from './components/WorkflowOfficialSourcesPanel';
 import { LazyWorkflowCanvasWorkspace } from './components/canvas/LazyWorkflowCanvas';
@@ -90,6 +91,7 @@ import {
   collectInstantDraftIssues,
   mergeWorkflowValidationIssues,
 } from './utils/workflowFieldResolver';
+import { deriveDraftOnboardingState } from './utils/workflowOnboarding';
 import {
   WORKFLOW_OUTPUT_NODE_ID,
   toWorkflowEditorDraft,
@@ -179,6 +181,7 @@ export function WorkflowDetailEditorView({
   const [unpublishOpen, setUnpublishOpen] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [deleteDraftOpen, setDeleteDraftOpen] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
   // 基本信息与每日配额编辑
   const [metaName, setMetaName] = useState('');
@@ -234,6 +237,7 @@ export function WorkflowDetailEditorView({
     setViewMode('canvas');
     setDebugOpen(false);
     setDebugTab('validation');
+    setOnboardingDismissed(false);
     void loadCapabilities();
     void loadRuns();
   }, [handleSelectNode, loadCapabilities, loadRuns]);
@@ -340,6 +344,13 @@ export function WorkflowDetailEditorView({
     (editor.isPreviewStale || currentPreview.draftHash !== server.draftHash),
   );
   const isSavingAny = editor.savingDraft || editor.savingLayout;
+  const onboardingState = deriveDraftOnboardingState({
+    server,
+    isDraftDirty: editor.isDraftDirty,
+    hasPendingEditorDraft,
+    latestPreview: currentPreview,
+    validationIssueCount: debugIssues.length,
+  });
   const canPublishPreview =
     !previewPoll.polling &&
     currentPreview?.state === 'success' &&
@@ -486,6 +497,53 @@ export function WorkflowDetailEditorView({
       }
     }
     setPublishWizardOpen(true);
+  };
+
+  /** 为尚未上线的新建草稿固化不可变执行版本（跳过完整发布弹窗）。 */
+  const handleSaveVersionSnapshot = async () => {
+    let latestDetail = editor.server ?? server;
+    if (editor.isDraftDirty) {
+      const saved = await editor.saveDraft();
+      if (!saved) return;
+      latestDetail = saved.workflow;
+      if (!saved.valid || latestDetail.editorDraft !== null) {
+        setDebugTab('validation');
+        setDebugOpen(true);
+        message.warning('存在待修复的草稿问题，请先修复后再保存执行版本');
+        return;
+      }
+    } else if (hasPendingEditorDraft) {
+      setDebugTab('validation');
+      setDebugOpen(true);
+      message.warning(
+        '存在待修复的画布编辑草稿，请先修复或放弃后再保存执行版本',
+      );
+      return;
+    }
+
+    if (
+      latestDetail.versions.some((v) => v.draftHash === latestDetail.draftHash)
+    ) {
+      message.info('当前配置已保存为最新执行版本，可直接点击一键上线公开');
+      return;
+    }
+
+    setActionBusy(true);
+    try {
+      const res = await publishWorkflowVersion(workflowId, {
+        baseRevision: latestDetail.editRevision,
+        draftHash: latestDetail.draftHash,
+        contractMajor: latestDetail.activeMajor ?? 1,
+      });
+      await editor.reload();
+      message.success(
+        `已保存执行版本 #${res.releaseNo}（v${res.contractMajor}），下一步可点击一键上线公开`,
+      );
+    } catch (err) {
+      message.error(describeAdminError(err));
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const executeFormalRun = async (releaseId: string) => {
@@ -958,6 +1016,25 @@ export function WorkflowDetailEditorView({
               </Button>
             ) : undefined
           }
+        />
+      )}
+
+      {onboardingState.shouldShow && !onboardingDismissed && (
+        <WorkflowDraftOnboardingBar
+          state={onboardingState}
+          validationIssueCount={debugIssues.length}
+          isDraftDirty={editor.isDraftDirty}
+          previewRunning={isSavingAny || previewPoll.polling}
+          savingVersion={actionBusy || isSavingAny}
+          publishing={actionBusy}
+          onOpenValidation={() => {
+            setDebugTab('validation');
+            setDebugOpen(true);
+          }}
+          onRunPreview={() => void handleSaveAndPreview('live')}
+          onSaveVersion={() => void handleSaveVersionSnapshot()}
+          onOpenPublishWizard={() => void handleOpenPublishWizard()}
+          onDismiss={() => setOnboardingDismissed(true)}
         />
       )}
 

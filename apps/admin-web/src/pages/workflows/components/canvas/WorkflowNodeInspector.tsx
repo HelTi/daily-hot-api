@@ -10,6 +10,7 @@ import {
 } from '@ant-design/icons';
 import {
   Alert,
+  Badge,
   Button,
   Divider,
   Empty,
@@ -32,8 +33,10 @@ import type {
   WorkflowValidationIssue,
 } from '@contracts';
 import {
+  detectExtractOutputSyncDrift,
   inspectEditableOutputBindings,
   normalizeUiExtractFields,
+  parseEnumValuesForType,
   serializeUiExtractFields,
   syncExtractFieldsToOutput,
 } from '../../utils/workflowFieldResolver';
@@ -99,6 +102,7 @@ export function WorkflowNodeInspector({
     useState<WorkflowExtractFieldType>('string');
   const [newAiFieldDesc, setNewAiFieldDesc] = useState('');
   const [newAiFieldNullable, setNewAiFieldNullable] = useState(false);
+  const [newAiFieldEnum, setNewAiFieldEnum] = useState<string[]>([]);
 
   const node = useMemo(
     () => draft.nodes.find((item) => item.id === nodeId) ?? null,
@@ -919,6 +923,28 @@ export function WorkflowNodeInspector({
         const fieldsMap = normalizeUiExtractFields(currentNode.params.fields);
         const entries = Object.entries(fieldsMap);
         const currentOutputMode = inspectEditableOutputBindings(draft)?.mode;
+        const syncDrift = detectExtractOutputSyncDrift(draft);
+        const driftParts: string[] = [];
+        if (syncDrift?.missingInOutput.length) {
+          driftParts.push(
+            `新增未输出：${syncDrift.missingInOutput.join('、')}`,
+          );
+        }
+        if (syncDrift?.removedFromExtract.length) {
+          driftParts.push(
+            `输出存在失效引用：${syncDrift.removedFromExtract.join('、')}`,
+          );
+        }
+        if (syncDrift?.mismatchedFields.length) {
+          driftParts.push(
+            `属性（类型/枚举/可空/描述）未同步：${syncDrift.mismatchedFields.join('、')}`,
+          );
+        }
+        if (syncDrift?.staleRowsSelectRefs.length) {
+          driftParts.push(
+            `排序/去重引用已失效：${syncDrift.staleRowsSelectRefs.join('、')}`,
+          );
+        }
 
         const commitFieldsMap = (
           nextMap: typeof fieldsMap,
@@ -936,17 +962,23 @@ export function WorkflowNodeInspector({
         const handleAddField = () => {
           const clean = newAiFieldKey.trim();
           if (!FIELD_KEY_PATTERN.test(clean) || clean in fieldsMap) return;
+          const parsedEnum =
+            newAiFieldType !== 'boolean'
+              ? parseEnumValuesForType(newAiFieldEnum, newAiFieldType).values
+              : [];
           commitFieldsMap({
             ...fieldsMap,
             [clean]: {
               type: newAiFieldType,
               description: newAiFieldDesc.trim(),
               nullable: newAiFieldNullable,
+              ...(parsedEnum.length > 0 ? { enum: parsedEnum } : {}),
             },
           });
           setNewAiFieldKey('');
           setNewAiFieldDesc('');
           setNewAiFieldNullable(false);
+          setNewAiFieldEnum([]);
         };
 
         return (
@@ -977,12 +1009,23 @@ export function WorkflowNodeInspector({
                             { value: 'integer', label: '整数' },
                             { value: 'boolean', label: '布尔' },
                           ]}
-                          onChange={(nextType) =>
+                          onChange={(nextType: WorkflowExtractFieldType) => {
+                            const nextEnum =
+                              nextType !== 'boolean' && spec.enum?.length
+                                ? parseEnumValuesForType(spec.enum, nextType)
+                                    .values
+                                : [];
                             commitFieldsMap({
                               ...fieldsMap,
-                              [key]: { ...spec, type: nextType },
-                            })
-                          }
+                              [key]: {
+                                ...spec,
+                                type: nextType,
+                                ...(nextEnum.length > 0
+                                  ? { enum: nextEnum }
+                                  : { enum: undefined }),
+                              },
+                            });
+                          }}
                         />
                         <Switch
                           size="small"
@@ -1026,6 +1069,37 @@ export function WorkflowNodeInspector({
                         )
                       }
                     />
+                    {spec.type !== 'boolean' ? (
+                      <Select
+                        mode="tags"
+                        size="small"
+                        style={{ width: '100%' }}
+                        tokenSeparators={[',', '，']}
+                        open={false}
+                        suffixIcon={null}
+                        placeholder={
+                          spec.type === 'string'
+                            ? '可选：限定枚举值（输入后回车，如 open, closed）'
+                            : '可选：限定数值枚举（输入数字后回车，如 1, 2, 3）'
+                        }
+                        value={(spec.enum ?? []).map(String)}
+                        onChange={(rawTokens: string[]) => {
+                          const parsed = parseEnumValuesForType(
+                            rawTokens,
+                            spec.type,
+                          );
+                          commitFieldsMap({
+                            ...fieldsMap,
+                            [key]: {
+                              ...spec,
+                              ...(parsed.values.length > 0
+                                ? { enum: parsed.values }
+                                : { enum: undefined }),
+                            },
+                          });
+                        }}
+                      />
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -1050,7 +1124,10 @@ export function WorkflowNodeInspector({
                       { value: 'integer', label: '整数' },
                       { value: 'boolean', label: '布尔' },
                     ]}
-                    onChange={(t) => setNewAiFieldType(t)}
+                    onChange={(t) => {
+                      setNewAiFieldType(t);
+                      if (t === 'boolean') setNewAiFieldEnum([]);
+                    }}
                   />
                   <Button
                     type="primary"
@@ -1083,21 +1160,62 @@ export function WorkflowNodeInspector({
                     onChange={setNewAiFieldNullable}
                   />
                 </div>
+                {newAiFieldType !== 'boolean' ? (
+                  <Select
+                    mode="tags"
+                    size="small"
+                    style={{ width: '100%' }}
+                    tokenSeparators={[',', '，']}
+                    open={false}
+                    suffixIcon={null}
+                    placeholder={
+                      newAiFieldType === 'string'
+                        ? '可选：限定枚举值（输入后回车，如 open, closed）'
+                        : '可选：限定数值枚举（输入数字后回车，如 1, 2, 3）'
+                    }
+                    value={newAiFieldEnum}
+                    onChange={(rawTokens: string[]) => {
+                      const parsed = parseEnumValuesForType(
+                        rawTokens,
+                        newAiFieldType,
+                      );
+                      setNewAiFieldEnum(parsed.values.map(String));
+                    }}
+                  />
+                ) : null}
               </div>
 
-              <Space wrap size={6} style={{ marginTop: 8 }}>
-                <Button
-                  size="small"
-                  icon={<SyncOutlined />}
-                  onClick={() =>
-                    onApplyDraftAndLayout(
-                      syncExtractFieldsToOutput(draft),
-                      currentLayout,
-                    )
+              {syncDrift?.hasDrift ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  style={{ marginTop: 8 }}
+                  message="提取字段与下游输出尚未同步"
+                  description={
+                    <Typography.Text style={{ fontSize: 12 }}>
+                      {driftParts.join('；')}
+                      。请点击下方「同步」按钮一键对齐，避免画布节点连环报红。
+                    </Typography.Text>
                   }
-                >
-                  同步字段至输出终点
-                </Button>
+                />
+              ) : null}
+
+              <Space wrap size={6} style={{ marginTop: 8 }}>
+                <Badge dot={Boolean(syncDrift?.hasDrift)}>
+                  <Button
+                    size="small"
+                    type={syncDrift?.hasDrift ? 'primary' : 'default'}
+                    icon={<SyncOutlined />}
+                    onClick={() =>
+                      onApplyDraftAndLayout(
+                        syncExtractFieldsToOutput(draft),
+                        currentLayout,
+                      )
+                    }
+                  >
+                    同步字段至输出终点
+                  </Button>
+                </Badge>
                 <Button
                   size="small"
                   type={

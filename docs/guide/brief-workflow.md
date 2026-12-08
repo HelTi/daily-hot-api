@@ -144,7 +144,8 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 
 - 桌面端画布从左侧节点库按住拖拽到画布添加（窄屏抽屉与列表视图提供「+」按钮点击添加）；节点之间连线表达数据流，`__output__` 是固定输出节点。
 - 右侧属性面板编辑节点参数、字段绑定、阅读卡片映射以及交付方式；「流程设置」抽屉编辑时间窗口、必查来源、空结果 / 覆盖策略与单次预算。
-- **自定义 AI 提取字段与单对象平铺输出**：在 `AI 结构化提取（ai.extract）` 节点中可自由增删自定义英文标识符字段（如 `NasdaqIndex`、`ChangePercent`、`TradeDate`），并为**每个字段单独设置数据类型（`string` / `number` / `integer` / `boolean`）、可空开关（`nullable`）及提取口径描述（`description`）**。配置完成后可点击「同步字段至输出终点」或**「同步为单对象平铺输出」**（使用 `output.shape.first` 取首条提炼结果，使 `GET /api/feeds/{slug}/v{major}/latest` 直接返回顶层单对象如 `{"NasdaqIndex": 19850.25}`，不包外层 `items` 数组；单对象模式自动采用 `api_only` 交付与 `retain_previous` 空结果策略）。
+- **自定义 AI 提取字段与单对象平铺输出**：在 `AI 结构化提取（ai.extract）` 节点中可自由增删自定义英文标识符字段（如 `NasdaqIndex`、`ChangePercent`、`TradeDate`），并为**每个字段单独设置数据类型（`string` / `number` / `integer` / `boolean`）、可选枚举值（`enum`，适用于 `string` / `number` / `integer`，最多 32 项）、可空开关（`nullable`）及提取口径描述（`description`）**。修改提取字段后若尚未与下游输出对齐，节点属性面板会自动显示未同步提醒并高亮「同步字段至输出终点」/「同步为单对象平铺输出」按钮，避免删改字段引发下游连环报错。单对象模式使用 `output.shape.first` 取首条提炼结果，使 `GET /api/feeds/{slug}/v{major}/latest` 直接返回顶层单对象如 `{"NasdaqIndex": 19850.25}`，不包外层 `items` 数组，并自动采用 `api_only` 交付与 `retain_previous` 空结果策略。
+- **首次上线 3 步引导**：针对尚未上线的新建草稿，工作台上方展示精简的 3 步状态条（**① 配置并试跑 → ② 保存版本 → ③ 上线公开**），集中呈现当前下一步推荐操作，上线后自动隐藏。
 - **时间锚定与搜索时效控制**：
   - `AI 结构化提取（ai.extract）` 在执行或快照回放时会自动将本次运行的基准时间（`asOf`）与统计时间窗口（`windowStart ~ asOf`，按栏目时区格式化）注入提取提示词，要求模型优先采用最接近基准时间的最新有效数据。
   - `网页搜索（web.search）` 查询词支持按栏目时区动态替换日期变量（`{{today}}`、`{{yesterday}}`、`{{year}}`、`{{month}}`、`{{windowStart}}`），并可通过 `timeRange`（`auto` 跟随窗口 / `day` / `week` / `month` / `year` / `none`）控制搜索引擎返回内容的时效范围（对 Tavily 生效）。

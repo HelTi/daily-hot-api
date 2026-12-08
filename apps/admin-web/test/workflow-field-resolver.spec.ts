@@ -10,8 +10,12 @@ import {
   applyOutputBindingChanges,
   collectInstantDraftIssues,
   collectReachableUpstreamNodes,
+  detectExtractOutputSyncDrift,
   inspectEditableOutputBindings,
+  normalizeUiExtractFields,
+  parseEnumValuesForType,
   resolveAvailableUpstreamFields,
+  serializeUiExtractFields,
   switchOutputStructureMode,
   syncExtractFieldsToOutput,
   validateFieldReference,
@@ -330,5 +334,132 @@ describe('workflowFieldResolver', () => {
       schemaType: 'number',
       nullable: true,
     });
+  });
+
+  it('parses, serializes, syncs, and inspects field enums including nullable null membership', () => {
+    expect(
+      parseEnumValuesForType([' open ', 'closed', 'open', ''], 'string'),
+    ).toEqual({
+      values: ['open', 'closed'],
+      invalidItems: [],
+    });
+    expect(parseEnumValuesForType(['1', '2.5', '3', 'abc'], 'integer')).toEqual(
+      {
+        values: [1, 3],
+        invalidItems: ['2.5', 'abc'],
+      },
+    );
+    expect(parseEnumValuesForType(['true', 'false'], 'boolean')).toEqual({
+      values: [],
+      invalidItems: ['true', 'false'],
+    });
+
+    const serialized = serializeUiExtractFields({
+      MarketStatus: {
+        type: 'string',
+        description: '交易状态',
+        nullable: false,
+        enum: ['open', 'closed'],
+      },
+      TrendCode: {
+        type: 'integer',
+        description: '',
+        nullable: true,
+        enum: [-1, 0, 1],
+      },
+    });
+    expect(serialized).toEqual({
+      MarketStatus: {
+        type: 'string',
+        description: '交易状态',
+        enum: ['open', 'closed'],
+      },
+      TrendCode: {
+        type: 'integer',
+        nullable: true,
+        enum: [-1, 0, 1],
+      },
+    });
+    expect(normalizeUiExtractFields(serialized).MarketStatus.enum).toEqual([
+      'open',
+      'closed',
+    ]);
+
+    const tpl = getWorkflowTemplate('search-metric-object')!;
+    const draft = toWorkflowEditorDraft(tpl.spec);
+    draft.nodes = draft.nodes.map((node) =>
+      node.kind === 'ai.extract'
+        ? {
+            ...node,
+            params: {
+              ...node.params,
+              fields: serialized,
+            },
+          }
+        : node,
+    );
+
+    // 未同步前应能精确检测新增与已删除字段偏差
+    const beforeSync = detectExtractOutputSyncDrift(draft);
+    expect(beforeSync?.hasDrift).toBe(true);
+    expect(beforeSync?.missingInOutput).toEqual(['MarketStatus', 'TrendCode']);
+    expect(beforeSync?.removedFromExtract).toEqual([
+      'NasdaqIndex',
+      'TradeDate',
+      'ChangePercent',
+    ]);
+
+    const synced = syncExtractFieldsToOutput(draft, {
+      targetMode: 'single_object',
+    });
+    expect(synced.output.schema.properties?.MarketStatus).toEqual({
+      type: 'string',
+      description: '交易状态',
+      enum: ['open', 'closed'],
+    });
+    expect(synced.output.schema.properties?.TrendCode).toEqual({
+      type: ['integer', 'null'],
+      enum: [-1, 0, 1, null],
+    });
+    expect(inspectEditableOutputBindings(synced)?.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          outputKey: 'MarketStatus',
+          enum: ['open', 'closed'],
+        }),
+        expect.objectContaining({
+          outputKey: 'TrendCode',
+          nullable: true,
+          enum: [-1, 0, 1],
+        }),
+      ]),
+    );
+    expect(detectExtractOutputSyncDrift(synced)?.hasDrift).toBe(false);
+
+    // 仅在 ai.extract 中修改 enum 时也应提示未同步
+    const edited = {
+      ...synced,
+      nodes: synced.nodes.map((node) =>
+        node.kind === 'ai.extract'
+          ? {
+              ...node,
+              params: {
+                ...node.params,
+                fields: {
+                  ...serialized,
+                  MarketStatus: {
+                    type: 'string',
+                    description: '交易状态',
+                    enum: ['open', 'closed', 'pre_market'],
+                  },
+                },
+              },
+            }
+          : node,
+      ),
+    };
+    const afterEnumChange = detectExtractOutputSyncDrift(edited);
+    expect(afterEnumChange?.hasDrift).toBe(true);
+    expect(afterEnumChange?.mismatchedFields).toEqual(['MarketStatus']);
   });
 });

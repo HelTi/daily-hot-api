@@ -944,4 +944,161 @@ describe('Workflow Stage 1: executable output contracts', () => {
       }
     });
   });
+
+  describe('ai.extract enum constraints & contract consistency', () => {
+    it('accepts valid string, number, and integer enums and validates schema payloads with localized errors', () => {
+      const base = clone(BUILTIN_WORKFLOW_TEMPLATES[4].spec); // search-metric-object
+      base.nodes[2].params.fields = {
+        NasdaqIndex: {
+          type: 'number',
+          description: '纳斯达克指数收盘点位',
+        },
+        MarketStatus: {
+          type: 'string',
+          description: '市场状态',
+          enum: ['open', 'closed'],
+        },
+        TrendCode: {
+          type: 'integer',
+          nullable: true,
+          enum: [-1, 0, 1],
+        },
+      };
+      base.output.shape = {
+        first: {
+          object: {
+            NasdaqIndex: { field: 'row.NasdaqIndex' },
+            MarketStatus: { field: 'row.MarketStatus' },
+            TrendCode: { field: 'row.TrendCode' },
+          },
+        },
+      };
+      base.output.schema = {
+        type: 'object',
+        additionalProperties: false,
+        required: ['NasdaqIndex', 'MarketStatus', 'TrendCode'],
+        properties: {
+          NasdaqIndex: { type: 'number' },
+          MarketStatus: { type: 'string', enum: ['open', 'closed'] },
+          TrendCode: { type: ['integer', 'null'], enum: [-1, 0, 1, null] },
+        },
+      };
+
+      const compiled = compileWorkflowSpec(base);
+      expect(compiled.ok).toBe(true);
+      if (!compiled.ok) return;
+
+      expect(
+        compiled.compiled.validatePayload({
+          NasdaqIndex: 19850.25,
+          MarketStatus: 'closed',
+          TrendCode: null,
+        }),
+      ).toEqual([]);
+
+      const badIssues = validatePayloadAgainstSchema(base.output.schema, {
+        NasdaqIndex: 19850.25,
+        MarketStatus: 'paused',
+        TrendCode: 1,
+      });
+      expect(badIssues).toHaveLength(1);
+      expect(badIssues[0].code).toBe('payload_enum');
+      expect(badIssues[0].message).toContain('不在允许的枚举范围内');
+    });
+
+    it('rejects invalid ai.extract enum definitions (boolean, wrong element type, duplicates)', () => {
+      const schema = getNodeDefinition('ai.extract').paramsSchema;
+
+      expect(
+        schema.safeParse({
+          fields: {
+            flag: { type: 'boolean', enum: ['true'] },
+          },
+          instruction: '提取',
+        }).success,
+      ).toBe(false);
+
+      expect(
+        schema.safeParse({
+          fields: {
+            count: { type: 'integer', enum: [1.5] },
+          },
+          instruction: '提取',
+        }).success,
+      ).toBe(false);
+
+      expect(
+        schema.safeParse({
+          fields: {
+            status: { type: 'string', enum: ['open', 'open'] },
+          },
+          instruction: '提取',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('rejects contract mismatches when nullable or enum values drift from output.schema.enum', () => {
+      const base = clone(BUILTIN_WORKFLOW_TEMPLATES[4].spec);
+      base.nodes[2].params.fields = {
+        MarketStatus: {
+          type: 'string',
+          nullable: true,
+          enum: ['open', 'closed'],
+        },
+      };
+      base.output.shape = {
+        first: {
+          object: {
+            MarketStatus: { field: 'row.MarketStatus' },
+          },
+        },
+      };
+
+      // nullable field with enum missing null in output schema
+      base.output.schema = {
+        type: 'object',
+        additionalProperties: false,
+        required: ['MarketStatus'],
+        properties: {
+          MarketStatus: {
+            type: ['string', 'null'],
+            enum: ['open', 'closed'],
+          },
+        },
+      };
+      const missingNullRes = compileWorkflowSpec(base);
+      expect(missingNullRes.ok).toBe(false);
+      if (!missingNullRes.ok) {
+        expect(missingNullRes.issues.map((i) => i.code)).toContain(
+          'contract_nullable_binding',
+        );
+      }
+
+      // non-nullable enum missing 'closed' in output schema
+      base.nodes[2].params.fields = {
+        MarketStatus: {
+          type: 'string',
+          enum: ['open', 'closed'],
+        },
+      };
+      base.output.schema = {
+        type: 'object',
+        additionalProperties: false,
+        required: ['MarketStatus'],
+        properties: {
+          MarketStatus: {
+            type: 'string',
+            enum: ['open'],
+          },
+        },
+      };
+      const enumMismatchRes = compileWorkflowSpec(base);
+      expect(enumMismatchRes.ok).toBe(false);
+      if (!enumMismatchRes.ok) {
+        expect(enumMismatchRes.issues.map((i) => i.code)).toContain(
+          'contract_enum_mismatch',
+        );
+      }
+    });
+  });
 });
