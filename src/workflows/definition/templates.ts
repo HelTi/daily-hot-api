@@ -760,6 +760,160 @@ export const SEARCH_EMPTY_PAYLOAD = {
   items: [],
 };
 
+/**
+ * 模板五：搜索指标提取（单对象 JSON API，默认仅 API 交付、不包外层数组）。
+ */
+export const SEARCH_METRIC_OBJECT_SPEC: WorkflowSpecV1 = {
+  formatVersion: 1,
+  window: { hours: 24, basis: 'observedAt' },
+  coverage: {
+    requiredInputs: ['search'],
+    onEmpty: 'retain_previous',
+    onIncomplete: 'publish_verified',
+  },
+  limits: {
+    searchCalls: 4,
+    articleReads: 0,
+    modelCalls: 2,
+    maxEvidence: 15,
+    deadlineMs: 120_000,
+  },
+  nodes: [
+    {
+      id: 'search',
+      kind: 'web.search',
+      inputs: [],
+      params: {
+        queries: ['纳斯达克综合指数 最新收盘点位 {{today}} {{yesterday}}'],
+        providers: ['tavily', 'deepseek'],
+        maxResultsPerQuery: 5,
+        timeRange: 'week',
+      },
+    },
+    {
+      id: 'selected',
+      kind: 'evidence.select',
+      inputs: ['search'],
+      params: {
+        dedupeBy: 'canonicalUrl',
+        maxItems: 10,
+      },
+    },
+    {
+      id: 'rows',
+      kind: 'ai.extract',
+      inputs: ['selected'],
+      params: {
+        fields: {
+          NasdaqIndex: {
+            type: 'number',
+            description:
+              '纳斯达克综合指数最新收盘点位，纯数字（不含千分位逗号）',
+          },
+          TradeDate: {
+            type: 'string',
+            description: '收盘交易日期，格式 YYYY-MM-DD',
+          },
+          ChangePercent: {
+            type: 'number',
+            description:
+              '当日涨跌幅百分比数字（如 0.85 或 -0.42），材料未提及时填 null',
+            nullable: true,
+          },
+        },
+        instruction:
+          '结合当前基准时间，从搜索结果中提取最近一个交易日的纳斯达克综合指数收盘行情，汇总输出最新 1 条记录。',
+        maxRows: 1,
+      },
+    },
+    {
+      id: 'final',
+      kind: 'rows.select',
+      inputs: ['rows'],
+      params: {
+        orderBy: 'evidence.observedAt',
+        descending: true,
+        take: 1,
+      },
+    },
+  ],
+  output: {
+    rows: 'final',
+    deliveryMode: 'api_only',
+    readerView: null,
+    shape: {
+      first: {
+        object: {
+          NasdaqIndex: { field: 'row.NasdaqIndex' },
+          TradeDate: { field: 'row.TradeDate' },
+          ChangePercent: { field: 'row.ChangePercent' },
+        },
+      },
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['NasdaqIndex', 'TradeDate', 'ChangePercent'],
+      properties: {
+        NasdaqIndex: {
+          type: 'number',
+          description: '纳斯达克综合指数最新收盘点位，纯数字（不含千分位逗号）',
+        },
+        TradeDate: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 50,
+          description: '收盘交易日期，格式 YYYY-MM-DD',
+        },
+        ChangePercent: {
+          type: ['number', 'null'],
+          description:
+            '当日涨跌幅百分比数字（如 0.85 或 -0.42），材料未提及时填 null',
+        },
+      },
+    },
+    fieldSemantics: {
+      '/NasdaqIndex': { label: '纳斯达克收盘指数' },
+      '/TradeDate': { label: '收盘交易日期' },
+      '/ChangePercent': { label: '涨跌幅', unit: '%' },
+    },
+  },
+};
+
+const SEARCH_METRIC_OBJECT_SAMPLE_EVIDENCE: WorkflowEvidenceItem[] = [
+  {
+    ref: 'E1',
+    source: 'search:tavily',
+    sourceName: 'Tavily',
+    url: 'https://finance.example.com/nasdaq-close',
+    canonicalUrl: 'https://finance.example.com/nasdaq-close',
+    title: '纳斯达克综合指数收报 19850.25 点，上涨 0.85%',
+    excerpt:
+      '美东时间 2026-12-07 收盘，纳斯达克综合指数报 19850.25 点，较前一交易日上涨 0.85%。',
+    observedAt: '2026-12-08T01:00:00Z',
+    publishedAt: null,
+    publishedAtSource: 'none',
+  },
+];
+
+const SEARCH_METRIC_OBJECT_SAMPLE_ROWS: WorkflowExtractedRow[] = [
+  {
+    primaryRef: 'E1',
+    refs: ['E1'],
+    fields: {
+      NasdaqIndex: 19850.25,
+      TradeDate: '2026-12-07',
+      ChangePercent: 0.85,
+    },
+  },
+];
+
+export const SEARCH_METRIC_OBJECT_SAMPLE_PAYLOAD = {
+  NasdaqIndex: 19850.25,
+  TradeDate: '2026-12-07',
+  ChangePercent: 0.85,
+};
+
 export const BUILTIN_WORKFLOW_TEMPLATES: readonly WorkflowTemplateDefinition[] =
   [
     {
@@ -834,6 +988,22 @@ export const BUILTIN_WORKFLOW_TEMPLATES: readonly WorkflowTemplateDefinition[] =
       sampleRows: HOT_SAMPLE_ROWS,
       samplePayload: HOT_SAMPLE_ARRAY_PAYLOAD,
       emptyPayload: [],
+    },
+    {
+      id: 'search-metric-object',
+      name: '搜索指标提取（单对象 JSON API）',
+      description:
+        '通过联网搜索结合日期变量与 AI 逐字段提取描述，将最新行情、汇率或业务指标直接输出为顶层单对象 JSON API（不包外层数组，无命中时自动沿用上期；需配置搜索与 AI 密钥）。',
+      defaultDeliveryMode: 'api_only',
+      spec: SEARCH_METRIC_OBJECT_SPEC,
+      fieldLabels: {
+        NasdaqIndex: '纳斯达克收盘指数',
+        TradeDate: '收盘交易日期',
+        ChangePercent: '涨跌幅 (%)',
+      },
+      sampleEvidence: SEARCH_METRIC_OBJECT_SAMPLE_EVIDENCE,
+      sampleRows: SEARCH_METRIC_OBJECT_SAMPLE_ROWS,
+      samplePayload: SEARCH_METRIC_OBJECT_SAMPLE_PAYLOAD,
     },
   ];
 

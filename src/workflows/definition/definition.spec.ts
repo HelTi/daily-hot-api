@@ -826,6 +826,40 @@ describe('Workflow Stage 1: executable output contracts', () => {
       });
     });
 
+    it('ships a dedicated search-metric-object template for single-object JSON APIs', () => {
+      const tpl = getWorkflowTemplate('search-metric-object');
+      expect(tpl).toBeDefined();
+      if (!tpl) return;
+
+      const nodeKinds = tpl.spec.nodes.map((node) => node.kind);
+      expect(nodeKinds).toContain('web.search');
+      expect(nodeKinds).not.toContain('official.read');
+      expect(tpl.defaultDeliveryMode).toBe('api_only');
+      expect(tpl.spec.output.deliveryMode).toBe('api_only');
+      expect(tpl.spec.output.readerView).toBeNull();
+      expect(tpl.spec.coverage.onEmpty).toBe('retain_previous');
+      expect('first' in tpl.spec.output.shape).toBe(true);
+
+      const searchNode = tpl.spec.nodes.find((n) => n.kind === 'web.search');
+      expect(searchNode?.params.timeRange).toBe('week');
+      expect((searchNode?.params.queries as string[])[0]).toContain(
+        '{{today}}',
+      );
+
+      const compiled = compileWorkflowSpec(tpl.spec);
+      expect(compiled.ok).toBe(true);
+      const projected = projectOutput(
+        tpl.spec.output.shape,
+        tpl.sampleRows,
+        {},
+      );
+      expect(projected.payload).toEqual({
+        NasdaqIndex: 19850.25,
+        TradeDate: '2026-12-07',
+        ChangePercent: 0.85,
+      });
+    });
+
     it('lists registered node capabilities and validates workflow slugs', () => {
       const capabilities = listNodeCapabilities();
       expect(capabilities.map((c) => c.kind)).toEqual([

@@ -20,6 +20,7 @@ import {
   formatNodeKind,
   formatShortCardTime,
 } from '../utils/workflowLabels';
+import { collectUniqueProvenanceRefs } from '../utils/workflowProvenance';
 
 function isSafeHttpUrl(url: string | null | undefined): url is string {
   if (!url) return false;
@@ -314,9 +315,16 @@ export function WorkflowReaderPreview({
     selectedCardId && cardRefLookup.has(selectedCardId)
       ? selectedCardId
       : firstCardId;
+  const fallbackPayloadRefs = useMemo(
+    () =>
+      !readerView && payload !== undefined && payload !== null
+        ? collectUniqueProvenanceRefs(provenance)
+        : [],
+    [payload, provenance, readerView],
+  );
   const activeRefs = effectiveCardId
     ? (cardRefLookup.get(effectiveCardId) ?? [])
-    : [];
+    : fallbackPayloadRefs;
 
   const primaryBadges = badges.slice(0, 2);
 

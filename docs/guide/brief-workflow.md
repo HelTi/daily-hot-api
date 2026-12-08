@@ -22,7 +22,7 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 内置模板 | 热榜 AI 精选简报（推荐）、搜索线索追踪、官方公告核验追踪、多源热榜纯数据聚合 |
+| 内置模板 | 热榜 AI 精选简报（推荐）、搜索线索追踪、官方公告核验追踪、多源热榜纯数据聚合、搜索指标提取（单对象 JSON API） |
 | 节点类型 | `web.search`、`official.read`、`hot.list`、`history.read`、`evidence.select`、`ai.extract`、`rows.select` |
 | 计划粒度 | 按小时 / 每天 / 每周 / 每月，按栏目自己的 IANA 时区执行；禁用分钟级高频 |
 | 交付方式 | `reader_and_api`（公开阅读页 + API）或 `api_only`（仅 API） |
@@ -94,7 +94,7 @@ WORKFLOWS_OFFICIAL_SOURCES={"tool-official":["https://releases.example.org/notes
 | 无凭据 / 查询 / 片段 | URL 前缀里不能带 `user:pass@`、`?query`、`#hash` |
 | 规范化 | 保存为 `origin + pathname`，重复项自动去重 |
 
-节点参数 `sourcePolicy` 必须与某个策略名完全一致；策略不存在等价于没有授权，执行时该节点的候选会被拒绝（晋升试跑时返回 `workflow_source_policy_revoked`），不会静默降级为任意抓取。只有 `official.read` 节点需要白名单；`hot-ai-brief`、`search-discovery`、`hot-list-digest` 模板都不依赖它。
+节点参数 `sourcePolicy` 必须与某个策略名完全一致；策略不存在等价于没有授权，执行时该节点的候选会被拒绝（晋升试跑时返回 `workflow_source_policy_revoked`），不会静默降级为任意抓取。只有 `official.read` 节点需要白名单；`hot-ai-brief`、`search-discovery`、`hot-list-digest`、`search-metric-object` 模板都不依赖它。
 
 ### 3. 验证启用成功
 
@@ -123,7 +123,7 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 
 - **需要处理**：阻塞异常（已上线但暂无可读期次、最近一次执行失败、当日额度耗尽）置顶；一般提醒（策略允许的部分覆盖）默认折叠。
 - 可按来源依赖反查「哪些栏目引用了某个来源」，可切换显示已归档栏目。
-- 新建入口提供 4 个内置模板，选择后可改用途、来源、字段与计划。
+- 新建入口提供 5 个内置模板，选择后可改用途、来源、字段与计划。
 
 ### 2. 新建与画布编辑
 
@@ -133,6 +133,7 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 | 搜索线索追踪 | `reader_and_api` | 模型 + 搜索密钥（Tavily / DeepSeek） |
 | 官方公告核验追踪 | `reader_and_api` | 模型 + 搜索密钥 + 官网白名单 |
 | 多源热榜纯数据聚合 | `api_only` | 零模型消耗 |
+| 搜索指标提取（单对象 JSON API） | `api_only` | 模型 + 搜索密钥（Tavily / DeepSeek），顶层单对象平铺输出 |
 
 新建时填写：
 
@@ -154,7 +155,8 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 ### 3. 试跑（私有）
 
 - **实时试跑**：按当前草稿真实调用搜索 / 官网 / 模型，结果私有，可作为上线首期候选（`fromPreviewId` 免重复采集晋升）。
-- **快照回放**：用历史证据快照重跑提取与投影，不产生新的外呼（可验证提示词改动）。
+- **快照回放与快捷重跑**：试跑抽屉顶部和「返回数据」页签均提供**「用本次快照重跑 AI（免重搜）」**按钮，在 24 小时有效期内可直接复用上次采集的证据快照重跑提取与投影（不产生新的外呼），并在「返回数据」与「简报预览」中即时对比本次与上次的字段差异。
+- **字段级来源溯源**：「返回数据」页签在结构化 JSON 下方提供「字段来源溯源」列表，点击任意字段的 `E1` / `E2` 引用标签即可在当前页签内查看对应的原文标题、摘录、发布/收录时间与出处链接，并可一键跳转到「证据快照」高亮该条证据；`api_only` 单对象模式下「简报预览」同样会展示对应的「原始证据核验」摘录。
 - 试跑返回 `202 + previewId`，页面轮询 `GET /api/admin/workflows/{id}/previews/{previewId}`；请求带 `Idempotency-Key`，重复点击复用同一次受理。
 - 试跑结果默认私有，不能直接当作公开期次；只有经「晋升」创建正式运行（或直接走正式出刊）后，其结果才可能成为公开期次。
 

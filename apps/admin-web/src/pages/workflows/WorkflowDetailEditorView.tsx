@@ -1817,6 +1817,11 @@ export function WorkflowDetailEditorView({
         onTriggerLivePreview={
           archived ? undefined : () => void handleSaveAndPreview('live')
         }
+        canReplaySnapshot={canReplaySnapshot}
+        snapshotExpired={snapshotExpired}
+        onTriggerReplayPreview={
+          archived ? undefined : () => void handleSaveAndPreview('replay')
+        }
         onApplyCompiledSuggestion={editor.applyCompiledSuggestion}
         onApplyScheduleSuggestion={(plan, tz) =>
           handleApplyScheduleSuggestion(plan as TaskSchedulePlan, tz)

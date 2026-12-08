@@ -3,6 +3,7 @@ import {
   BUILTIN_WORKFLOW_TEMPLATES,
   HOT_LIST_GROUPED_COUNT_SPEC,
   compileWorkflowSpec,
+  getWorkflowTemplate,
   listNodeCapabilities,
 } from 'src/workflows/definition';
 import {
@@ -303,5 +304,31 @@ describe('workflowFieldResolver', () => {
         },
       }).ok,
     ).toBe(true);
+  });
+
+  it('inspects the built-in search-metric-object template as single_object mode with descriptions and nullable metadata', () => {
+    const tpl = getWorkflowTemplate('search-metric-object');
+    expect(tpl).toBeDefined();
+    if (!tpl) return;
+
+    const draft = toWorkflowEditorDraft(tpl.spec);
+    const inspected = inspectEditableOutputBindings(draft);
+    expect(inspected?.mode).toBe('single_object');
+    expect(inspected?.rows).toHaveLength(3);
+    expect(inspected?.rows.map((r) => r.outputKey)).toEqual([
+      'NasdaqIndex',
+      'TradeDate',
+      'ChangePercent',
+    ]);
+    expect(inspected?.rows[0]).toMatchObject({
+      outputKey: 'NasdaqIndex',
+      schemaType: 'number',
+      description: '纳斯达克综合指数最新收盘点位，纯数字（不含千分位逗号）',
+    });
+    expect(inspected?.rows[2]).toMatchObject({
+      outputKey: 'ChangePercent',
+      schemaType: 'number',
+      nullable: true,
+    });
   });
 });

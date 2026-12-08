@@ -74,6 +74,12 @@ const TEMPLATE_PRESETS: Record<
     name: '多平台热榜聚合速览',
     purpose: '零模型成本汇总多平台站内热榜快照，按热度排序输出 JSON',
   },
+  'search-metric-object': {
+    slug: 'nasdaq-close-index',
+    name: '纳斯达克收盘指数指标 API',
+    purpose:
+      '每日通过联网搜索与 AI 逐字段提取最新收盘点位、涨跌幅与交易日期，以顶层单对象 JSON API 输出',
+  },
 };
 
 function evaluateTemplateReadiness(
@@ -526,6 +532,14 @@ export function WorkflowCreateView() {
                   {slugCheck.error ? (
                     <Typography.Text type="danger" style={{ fontSize: 12 }}>
                       {slugCheck.error}
+                    </Typography.Text>
+                  ) : selectedTemplate?.defaultDeliveryMode === 'api_only' ? (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      结构化接口：
+                      <code>
+                        /api/feeds/{slugCheck.normalized || '<slug>'}/v1/latest
+                      </code>
+                      （仅 API 交付，不生成阅读页）
                     </Typography.Text>
                   ) : (
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
