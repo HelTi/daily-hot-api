@@ -29,6 +29,7 @@ import {
 } from '../definition';
 import type {
   WorkflowEvidenceItem,
+  WorkflowExtractFieldsMap,
   WorkflowExtractedRow,
   WorkflowSpecV1,
   WorkflowStepArtifact,
@@ -39,6 +40,12 @@ import {
 } from '../workflows.config';
 import { AiWorkflowClient, WorkflowAiOutputError } from './ai-workflow.client';
 import { QuotaLedgerService, RunBudgetTracker } from './quota-ledger.service';
+import {
+  resolveSearchQueryTemplates,
+  resolveSearchTimeRange,
+  resolveWorkflowTimezone,
+  type WorkflowSearchTimeRange,
+} from './time-context';
 import type { WorkflowPreviewTraceRecorder } from './workflow-preview-trace';
 
 export interface ExecuteWorkflowInput {
@@ -48,6 +55,7 @@ export interface ExecuteWorkflowInput {
   spec: WorkflowSpecV1;
   windowStart: Date;
   asOf: Date;
+  timezone?: string;
   dailyLimits: WorkflowDailyLimits;
   /** 可选：来自已发布版本固化的来源策略前缀，运行时与当前服务端授权取交集。 */
   pinnedOfficialPrefixes?: Record<string, string[]>;
@@ -287,6 +295,7 @@ export class WorkflowExecutorService {
       });
     }
     const compiled = compiledRes.compiled;
+    const timezone = resolveWorkflowTimezone(input.timezone);
     input.trace?.plan(compiled);
 
     const budget = this.quotaLedger.createRunBudget({
@@ -402,6 +411,9 @@ export class WorkflowExecutorService {
         budget,
         snapshotId: rawSnapshot._id,
         observedThrough: null,
+        asOf: input.asOf,
+        windowStart: input.windowStart,
+        timezone,
         startMs,
         nowFn,
         signal: input.signal,
@@ -433,34 +445,40 @@ export class WorkflowExecutorService {
 
     for (const nodeId of acquisitionOrder) {
       const node = nodeMap.get(nodeId)!;
-      input.trace?.begin(
-        nodeId,
-        node.kind === 'history.read' || node.kind === 'evidence.select'
-          ? {
-              ...node.params,
-              windowStart: input.windowStart.toISOString(),
-              asOf: input.asOf.toISOString(),
-              ...(node.kind === 'evidence.select'
-                ? { basis: compiled.spec.window.basis }
-                : {}),
-            }
-          : node.params,
-        node.inputs.flatMap((id) => {
-          const artifact = artifacts.get(id);
-          return artifact ? [{ nodeId: id, artifact }] : [];
-        }),
-      );
       if (node.kind === 'web.search') {
         const params = node.params as {
           queries: string[];
           providers: SearchProviderName[];
           maxResultsPerQuery?: number;
+          timeRange?: WorkflowSearchTimeRange;
           followUp?: {
             enabled: boolean;
             sourcePolicy?: string;
             maxQueries?: number;
           };
         };
+        const resolvedQueries = resolveSearchQueryTemplates(params.queries, {
+          asOf: input.asOf,
+          windowStart: input.windowStart,
+          timezone,
+        });
+        const resolvedTimeRange = resolveSearchTimeRange(
+          params.timeRange,
+          input.windowStart,
+          input.asOf,
+        );
+        input.trace?.begin(
+          nodeId,
+          {
+            ...params,
+            resolvedQueries,
+            ...(resolvedTimeRange ? { resolvedTimeRange } : {}),
+          },
+          node.inputs.flatMap((id) => {
+            const artifact = artifacts.get(id);
+            return artifact ? [{ nodeId: id, artifact }] : [];
+          }),
+        );
         const followUpPrefixes =
           params.followUp?.enabled && params.followUp.sourcePolicy
             ? this.resolveEffectiveOfficialPrefixes(
@@ -472,9 +490,10 @@ export class WorkflowExecutorService {
         const searchObservedAt = nowFn();
         let searchCallSeq = 0;
         const searchOut = await this.searchConnector.execute({
-          queries: params.queries,
+          queries: resolvedQueries,
           providers: params.providers,
           maxResultsPerQuery: params.maxResultsPerQuery,
+          ...(resolvedTimeRange ? { timeRange: resolvedTimeRange } : {}),
           followUp: params.followUp?.enabled
             ? {
                 enabled: true,
@@ -517,6 +536,23 @@ export class WorkflowExecutorService {
         continue;
       }
 
+      input.trace?.begin(
+        nodeId,
+        node.kind === 'history.read' || node.kind === 'evidence.select'
+          ? {
+              ...node.params,
+              windowStart: input.windowStart.toISOString(),
+              asOf: input.asOf.toISOString(),
+              ...(node.kind === 'evidence.select'
+                ? { basis: compiled.spec.window.basis }
+                : {}),
+            }
+          : node.params,
+        node.inputs.flatMap((id) => {
+          const artifact = artifacts.get(id);
+          return artifact ? [{ nodeId: id, artifact }] : [];
+        }),
+      );
       if (node.kind === 'official.read') {
         const params = node.params as {
           sourcePolicy: string;
@@ -845,6 +881,9 @@ export class WorkflowExecutorService {
       budget,
       snapshotId: savedSnapshotId,
       observedThrough,
+      asOf: input.asOf,
+      windowStart: input.windowStart,
+      timezone,
       startMs,
       nowFn,
       signal: input.signal,
@@ -875,6 +914,7 @@ export class WorkflowExecutorService {
     snapshotId: string;
     previousPayload?: unknown;
     dailyLimits: WorkflowDailyLimits;
+    timezone?: string;
     signal?: AbortSignal;
     now?: () => Date;
     modelSnapshot?: WorkflowRuntimeModelSnapshot;
@@ -882,6 +922,7 @@ export class WorkflowExecutorService {
   }): Promise<ReplayWorkflowResult> {
     const nowFn = input.now ?? (() => new Date());
     const startMs = nowFn().getTime();
+    const timezone = resolveWorkflowTimezone(input.timezone);
 
     const compiledRes = compileWorkflowSpec(input.draftSpec, {
       deliveryMode: input.draftSpec.output.deliveryMode ?? 'api_only',
@@ -978,6 +1019,9 @@ export class WorkflowExecutorService {
       budget,
       snapshotId: rawSnapshot._id,
       observedThrough: null,
+      asOf: rawSnapshot.asOf,
+      windowStart: rawSnapshot.windowStart,
+      timezone,
       startMs,
       nowFn,
       signal: input.signal,
@@ -1012,6 +1056,9 @@ export class WorkflowExecutorService {
     budget: RunBudgetTracker;
     snapshotId: string | null;
     observedThrough: Date | null;
+    asOf: Date;
+    windowStart: Date;
+    timezone: string;
     startMs: number;
     nowFn: () => Date;
     signal?: AbortSignal;
@@ -1208,7 +1255,7 @@ export class WorkflowExecutorService {
 
         try {
           const extractParams = extractNode.params as {
-            fields: Record<string, 'string' | 'number' | 'integer' | 'boolean'>;
+            fields: WorkflowExtractFieldsMap;
             instruction: string;
             maxRows?: number;
           };
@@ -1217,6 +1264,11 @@ export class WorkflowExecutorService {
             fields: extractParams.fields,
             instruction: extractParams.instruction,
             maxRows: extractParams.maxRows,
+            timeContext: {
+              asOf: ctx.asOf,
+              windowStart: ctx.windowStart,
+              timezone: ctx.timezone,
+            },
             repairFeedback,
             signal: ctx.signal,
             modelSnapshot: ctx.modelSnapshot,

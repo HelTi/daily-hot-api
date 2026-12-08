@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type {
+  WorkflowExtractFieldType,
   WorkflowLimitsSpec,
   WorkflowNodeCapabilityInfo,
   WorkflowNodeCategory,
@@ -51,6 +52,14 @@ export interface WorkflowNodeDefinition<TParams = unknown> {
 }
 
 const searchProviderSchema = z.enum(['tavily', 'deepseek']);
+const searchTimeRangeSchema = z.enum([
+  'auto',
+  'day',
+  'week',
+  'month',
+  'year',
+  'none',
+]);
 
 const webSearchParamsSchema = z
   .object({
@@ -75,6 +84,7 @@ const webSearchParamsSchema = z
         message: '搜索供应商不能重复',
       }),
     maxResultsPerQuery: z.number().int().min(1).max(10).optional(),
+    timeRange: searchTimeRangeSchema.optional(),
     followUp: z
       .object({
         enabled: z.boolean(),
@@ -150,10 +160,180 @@ const extractFieldTypeSchema = z.enum([
   'boolean',
 ]);
 
+const extractFieldConfigSchema = z
+  .object({
+    type: extractFieldTypeSchema,
+    description: z
+      .string()
+      .trim()
+      .max(400, '单字段提取描述最多 400 字')
+      .optional(),
+    nullable: z.boolean().optional(),
+    enum: z
+      .array(
+        z.union([
+          z
+            .string()
+            .trim()
+            .min(1, '枚举项不能为空')
+            .max(100, '单个枚举项最多 100 字'),
+          z.number().finite(),
+        ]),
+      )
+      .min(1, '枚举值列表至少需要 1 项')
+      .max(32, '枚举值列表最多支持 32 项')
+      .optional(),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.enum === undefined) return;
+    if (val.type === 'boolean') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['enum'],
+        message: 'boolean 类型不支持配置枚举值',
+      });
+      return;
+    }
+    for (let idx = 0; idx < val.enum.length; idx += 1) {
+      const item = val.enum[idx];
+      if (val.type === 'string' && typeof item !== 'string') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['enum', idx],
+          message: 'string 字段的枚举值必须全部为字符串',
+        });
+      } else if (
+        val.type === 'integer' &&
+        (typeof item !== 'number' || !Number.isInteger(item))
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['enum', idx],
+          message: 'integer 字段的枚举值必须全部为整数',
+        });
+      } else if (
+        val.type === 'number' &&
+        (typeof item !== 'number' || !Number.isFinite(item))
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['enum', idx],
+          message: 'number 字段的枚举值必须全部为有限数字',
+        });
+      }
+    }
+    if (new Set(val.enum).size !== val.enum.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['enum'],
+        message: '枚举值列表不能包含重复项',
+      });
+    }
+  });
+
+const extractFieldEntrySchema = z.union([
+  extractFieldTypeSchema,
+  extractFieldConfigSchema,
+]);
+
+export interface NormalizedExtractFieldSpec {
+  type: WorkflowExtractFieldType;
+  description?: string;
+  nullable: boolean;
+  enum?: Array<string | number>;
+}
+
+const VALID_EXTRACT_TYPES = new Set<WorkflowExtractFieldType>([
+  'string',
+  'number',
+  'integer',
+  'boolean',
+]);
+
+export function normalizeExtractFieldEntry(
+  raw: unknown,
+): NormalizedExtractFieldSpec | null {
+  if (
+    typeof raw === 'string' &&
+    VALID_EXTRACT_TYPES.has(raw as WorkflowExtractFieldType)
+  ) {
+    return {
+      type: raw as WorkflowExtractFieldType,
+      nullable: false,
+    };
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    if (
+      typeof rec.type === 'string' &&
+      VALID_EXTRACT_TYPES.has(rec.type as WorkflowExtractFieldType)
+    ) {
+      const fieldType = rec.type as WorkflowExtractFieldType;
+      const desc =
+        typeof rec.description === 'string' && rec.description.trim()
+          ? rec.description.trim()
+          : undefined;
+      const normalizedEnum: Array<string | number> = [];
+      if (fieldType !== 'boolean' && Array.isArray(rec.enum)) {
+        const seen = new Set<string | number>();
+        for (const item of rec.enum) {
+          let parsedItem: string | number | null = null;
+          if (fieldType === 'string' && typeof item === 'string') {
+            const trimmed = item.trim();
+            if (trimmed) parsedItem = trimmed;
+          } else if (
+            fieldType === 'integer' &&
+            typeof item === 'number' &&
+            Number.isInteger(item)
+          ) {
+            parsedItem = item;
+          } else if (
+            fieldType === 'number' &&
+            typeof item === 'number' &&
+            Number.isFinite(item)
+          ) {
+            parsedItem = item;
+          }
+          if (parsedItem !== null && !seen.has(parsedItem)) {
+            seen.add(parsedItem);
+            normalizedEnum.push(parsedItem);
+            if (normalizedEnum.length >= 32) break;
+          }
+        }
+      }
+      return {
+        type: fieldType,
+        ...(desc ? { description: desc } : {}),
+        nullable: rec.nullable === true,
+        ...(normalizedEnum.length > 0 ? { enum: normalizedEnum } : {}),
+      };
+    }
+  }
+  return null;
+}
+
+export function normalizeExtractFieldsMap(
+  raw: unknown,
+): Record<string, NormalizedExtractFieldSpec> {
+  const result: Record<string, NormalizedExtractFieldSpec> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return result;
+  }
+  for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isSafePropertyName(key)) continue;
+    const normalized = normalizeExtractFieldEntry(entry);
+    if (normalized) {
+      result[key] = normalized;
+    }
+  }
+  return result;
+}
+
 const aiExtractParamsSchema = z
   .object({
     fields: z
-      .record(z.string(), extractFieldTypeSchema)
+      .record(z.string(), extractFieldEntrySchema)
       .refine((record) => Object.keys(record).length >= 1, {
         message: '至少需要声明一个提取字段',
       })
@@ -220,6 +400,7 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
       queries: [],
       providers: ['tavily', 'deepseek'],
       maxResultsPerQuery: 5,
+      timeRange: 'auto',
     },
     paramsSchema: webSearchParamsSchema,
     uiSchema: [
@@ -228,7 +409,8 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
         label: '搜索关键词',
         control: 'string_list',
         required: true,
-        description: '用于发现最新公告或动态的查询词列表',
+        description:
+          '用于发现最新公告或动态的查询词列表，支持 {{today}} / {{yesterday}} / {{year}} / {{month}} 日期变量',
       },
       {
         key: 'providers',
@@ -246,6 +428,22 @@ export const WORKFLOW_NODE_DEFINITIONS: readonly WorkflowNodeDefinition[] = [
         control: 'number',
         unit: '条',
         defaultValue: 5,
+      },
+      {
+        key: 'timeRange',
+        label: '搜索时效范围',
+        control: 'select',
+        defaultValue: 'auto',
+        description:
+          '限制搜索引擎返回内容的时效（对 Tavily 生效；DeepSeek Search 建议配合 {{today}}/{{yesterday}} 变量）',
+        options: [
+          { value: 'auto', label: '跟随流程时间窗口（自动）' },
+          { value: 'day', label: '最近 1 天（day）' },
+          { value: 'week', label: '最近 1 周（week）' },
+          { value: 'month', label: '最近 1 月（month）' },
+          { value: 'year', label: '最近 1 年（year）' },
+          { value: 'none', label: '不限时间（none）' },
+        ],
       },
     ],
   },

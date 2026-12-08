@@ -3,6 +3,8 @@ import {
   OFFICIAL_ANNOUNCEMENTS_SPEC,
   SEARCH_DISCOVERY_SPEC,
   compileWorkflowSpec,
+  projectOutput,
+  validateEditorDraftStructure,
   type WorkflowSpecV1,
   type WorkflowValidationIssue,
 } from './index';
@@ -322,5 +324,154 @@ describe('contract consistency: shape ↔ schema ↔ 节点字段类型（M7 回
 
     const result = compileWorkflowSpec(spec);
     expect(result.ok).toBe(true);
+  });
+
+  it('支持单对象平铺（first）输出与逐字段提取描述/可空声明，且修改 description 不影响 schemaHash', () => {
+    const spec: WorkflowSpecV1 = {
+      ...clone(SEARCH_DISCOVERY_SPEC),
+      coverage: {
+        requiredInputs: ['search'],
+        onEmpty: 'retain_previous',
+        onIncomplete: 'publish_verified',
+      },
+      nodes: SEARCH_DISCOVERY_SPEC.nodes.map((node) =>
+        node.kind === 'ai.extract'
+          ? {
+              ...node,
+              params: {
+                fields: {
+                  NasdaqIndex: {
+                    type: 'number',
+                    description: '纳斯达克综合指数最新收盘点位，纯数字',
+                  },
+                  TradeDate: {
+                    type: 'string',
+                    description: '收盘交易日 YYYY-MM-DD',
+                  },
+                  Volume: {
+                    type: 'number',
+                    description: '当日成交量（未提及时填 null）',
+                    nullable: true,
+                  },
+                },
+                instruction: '从搜索结果提取纳斯达克最新收盘行情数据。',
+                maxRows: 1,
+              },
+            }
+          : node.kind === 'rows.select'
+            ? {
+                ...node,
+                params: {
+                  orderBy: 'evidence.observedAt',
+                  descending: true,
+                  take: 1,
+                },
+              }
+            : node,
+      ),
+      output: {
+        rows: 'final',
+        deliveryMode: 'api_only',
+        readerView: null,
+        shape: {
+          first: {
+            object: {
+              NasdaqIndex: { field: 'row.NasdaqIndex' },
+              TradeDate: { field: 'row.TradeDate' },
+              Volume: { field: 'row.Volume' },
+            },
+          },
+        },
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['NasdaqIndex', 'TradeDate', 'Volume'],
+          properties: {
+            NasdaqIndex: {
+              type: 'number',
+              description: '纳斯达克综合指数最新收盘点位，纯数字',
+            },
+            TradeDate: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 50,
+              description: '收盘交易日 YYYY-MM-DD',
+            },
+            Volume: {
+              type: ['number', 'null'],
+              description: '当日成交量（未提及时填 null）',
+            },
+          },
+        },
+        fieldSemantics: {
+          '/NasdaqIndex': { label: '纳斯达克收盘指数' },
+          '/TradeDate': { label: '交易日期' },
+          '/Volume': { label: '成交量' },
+        },
+      },
+    };
+
+    const editorDraftRes = validateEditorDraftStructure(spec);
+    expect(editorDraftRes.ok).toBe(true);
+
+    const compiled = compileWorkflowSpec(spec);
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) return;
+
+    const projected = projectOutput(
+      spec.output.shape,
+      [
+        {
+          primaryRef: 'E1',
+          refs: ['E1', 'E2'],
+          fields: {
+            NasdaqIndex: 19850.25,
+            TradeDate: '2026-12-07',
+            Volume: null,
+          },
+        },
+      ],
+      {},
+    );
+    expect(projected.payload).toEqual({
+      NasdaqIndex: 19850.25,
+      TradeDate: '2026-12-07',
+      Volume: null,
+    });
+    expect(projected.provenance['/NasdaqIndex']).toEqual(['E1', 'E2']);
+    expect(compiled.compiled.validatePayload(projected.payload)).toEqual([]);
+
+    // 修改字段 description 不改变 schemaHash / semanticsHash，不强制升主版本
+    const refined = clone(spec);
+    (
+      refined.nodes.find((n) => n.kind === 'ai.extract')!.params
+        .fields as Record<string, { type: string; description: string }>
+    ).NasdaqIndex.description = '纳指收盘价（保留两位小数）';
+    refined.output.schema.properties!.NasdaqIndex.description =
+      '纳指收盘价（保留两位小数）';
+    const recompiled = compileWorkflowSpec(refined);
+    expect(recompiled.ok).toBe(true);
+    if (!recompiled.ok) return;
+    expect(recompiled.compiled.hashes.schemaHash).toBe(
+      compiled.compiled.hashes.schemaHash,
+    );
+    expect(recompiled.compiled.hashes.semanticsHash).toBe(
+      compiled.compiled.hashes.semanticsHash,
+    );
+
+    // nullable AI 字段绑到非可空 schema 属性时在编译期拒绝
+    const badNullable = clone(spec);
+    badNullable.output.schema.properties!.Volume = { type: 'number' };
+    expect(issueCodes(compileWorkflowSpec(badNullable))).toContain(
+      'contract_nullable_binding',
+    );
+
+    // 单对象非可空字段配 onEmpty=publish 时在编译期拒绝并提示 retain_previous
+    const badEmptyPolicy = clone(spec);
+    badEmptyPolicy.coverage.onEmpty = 'publish';
+    const emptyRes = compileWorkflowSpec(badEmptyPolicy);
+    const emptyIssue = findIssue(emptyRes, 'empty_output_schema_mismatch');
+    expect(emptyIssue).toBeDefined();
+    expect(emptyIssue?.message).toContain('retain_previous');
   });
 });

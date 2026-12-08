@@ -22,7 +22,7 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 内置模板 | 热榜 AI 精选简报（推荐）、搜索线索追踪、官方公告核验追踪、多源热榜纯数据聚合 |
+| 内置模板 | 热榜 AI 精选简报（推荐）、搜索线索追踪、官方公告核验追踪、多源热榜纯数据聚合、搜索指标提取（单对象 JSON API） |
 | 节点类型 | `web.search`、`official.read`、`hot.list`、`history.read`、`evidence.select`、`ai.extract`、`rows.select` |
 | 计划粒度 | 按小时 / 每天 / 每周 / 每月，按栏目自己的 IANA 时区执行；禁用分钟级高频 |
 | 交付方式 | `reader_and_api`（公开阅读页 + API）或 `api_only`（仅 API） |
@@ -94,7 +94,7 @@ WORKFLOWS_OFFICIAL_SOURCES={"tool-official":["https://releases.example.org/notes
 | 无凭据 / 查询 / 片段 | URL 前缀里不能带 `user:pass@`、`?query`、`#hash` |
 | 规范化 | 保存为 `origin + pathname`，重复项自动去重 |
 
-节点参数 `sourcePolicy` 必须与某个策略名完全一致；策略不存在等价于没有授权，执行时该节点的候选会被拒绝（晋升试跑时返回 `workflow_source_policy_revoked`），不会静默降级为任意抓取。只有 `official.read` 节点需要白名单；`hot-ai-brief`、`search-discovery`、`hot-list-digest` 模板都不依赖它。
+节点参数 `sourcePolicy` 必须与某个策略名完全一致；策略不存在等价于没有授权，执行时该节点的候选会被拒绝（晋升试跑时返回 `workflow_source_policy_revoked`），不会静默降级为任意抓取。只有 `official.read` 节点需要白名单；`hot-ai-brief`、`search-discovery`、`hot-list-digest`、`search-metric-object` 模板都不依赖它。
 
 ### 3. 验证启用成功
 
@@ -123,7 +123,7 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 
 - **需要处理**：阻塞异常（已上线但暂无可读期次、最近一次执行失败、当日额度耗尽）置顶；一般提醒（策略允许的部分覆盖）默认折叠。
 - 可按来源依赖反查「哪些栏目引用了某个来源」，可切换显示已归档栏目。
-- 新建入口提供 4 个内置模板，选择后可改用途、来源、字段与计划。
+- 新建入口提供 5 个内置模板，选择后可改用途、来源、字段与计划。
 
 ### 2. 新建与画布编辑
 
@@ -133,6 +133,7 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 | 搜索线索追踪 | `reader_and_api` | 模型 + 搜索密钥（Tavily / DeepSeek） |
 | 官方公告核验追踪 | `reader_and_api` | 模型 + 搜索密钥 + 官网白名单 |
 | 多源热榜纯数据聚合 | `api_only` | 零模型消耗 |
+| 搜索指标提取（单对象 JSON API） | `api_only` | 模型 + 搜索密钥（Tavily / DeepSeek），顶层单对象平铺输出 |
 
 新建时填写：
 
@@ -143,6 +144,11 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 
 - 桌面端画布从左侧节点库按住拖拽到画布添加（窄屏抽屉与列表视图提供「+」按钮点击添加）；节点之间连线表达数据流，`__output__` 是固定输出节点。
 - 右侧属性面板编辑节点参数、字段绑定、阅读卡片映射以及交付方式；「流程设置」抽屉编辑时间窗口、必查来源、空结果 / 覆盖策略与单次预算。
+- **自定义 AI 提取字段与单对象平铺输出**：在 `AI 结构化提取（ai.extract）` 节点中可自由增删自定义英文标识符字段（如 `NasdaqIndex`、`ChangePercent`、`TradeDate`），并为**每个字段单独设置数据类型（`string` / `number` / `integer` / `boolean`）、可选枚举值（`enum`，适用于 `string` / `number` / `integer`，最多 32 项）、可空开关（`nullable`）及提取口径描述（`description`）**。修改提取字段后若尚未与下游输出对齐，节点属性面板会自动显示未同步提醒并高亮「同步字段至输出终点」/「同步为单对象平铺输出」按钮，避免删改字段引发下游连环报错。单对象模式使用 `output.shape.first` 取首条提炼结果，使 `GET /api/feeds/{slug}/v{major}/latest` 直接返回顶层单对象如 `{"NasdaqIndex": 19850.25}`，不包外层 `items` 数组，并自动采用 `api_only` 交付与 `retain_previous` 空结果策略。
+- **首次上线 3 步引导**：针对尚未上线的新建草稿，工作台上方展示精简的 3 步状态条（**① 配置并试跑 → ② 保存版本 → ③ 上线公开**），集中呈现当前下一步推荐操作，上线后自动隐藏。
+- **时间锚定与搜索时效控制**：
+  - `AI 结构化提取（ai.extract）` 在执行或快照回放时会自动将本次运行的基准时间（`asOf`）与统计时间窗口（`windowStart ~ asOf`，按栏目时区格式化）注入提取提示词，要求模型优先采用最接近基准时间的最新有效数据。
+  - `网页搜索（web.search）` 查询词支持按栏目时区动态替换日期变量（`{{today}}`、`{{yesterday}}`、`{{year}}`、`{{month}}`、`{{windowStart}}`），并可通过 `timeRange`（`auto` 跟随窗口 / `day` / `week` / `month` / `year` / `none`）控制搜索引擎返回内容的时效范围（对 Tavily 生效）。
 - 工具栏提供撤销 / 重做、自动排版、保存草稿、立即校验、试跑、保存执行版本、放弃待修复草稿。
 - 平台硬上限：16 个业务节点、64 个字段、6 层嵌套、**全图至多 1 个 `ai.extract`**、单次运行 6 次搜索 / 12 次原文读取 / 3 次模型调用 / 40 条证据 / 180 秒；草稿 64 KiB、布局 16 KiB、Schema 32 KiB。
 - 拖动节点只改变布局（递增 `layoutRevision`），不递增业务修订 `editRevision`；改业务内容才递增 `editRevision`。两个会话同时编辑时，旧 `baseRevision` 返回 `409 revision_conflict`，页面保留草稿并提示当前版本。
@@ -150,7 +156,8 @@ curl -i http://127.0.0.1:6699/api/admin/workflows/capabilities   # 未登录 401
 ### 3. 试跑（私有）
 
 - **实时试跑**：按当前草稿真实调用搜索 / 官网 / 模型，结果私有，可作为上线首期候选（`fromPreviewId` 免重复采集晋升）。
-- **快照回放**：用历史证据快照重跑提取与投影，不产生新的外呼（可验证提示词改动）。
+- **快照回放与快捷重跑**：试跑抽屉顶部和「返回数据」页签均提供**「用本次快照重跑 AI（免重搜）」**按钮，在 24 小时有效期内可直接复用上次采集的证据快照重跑提取与投影（不产生新的外呼），并在「返回数据」与「简报预览」中即时对比本次与上次的字段差异。
+- **字段级来源溯源**：「返回数据」页签在结构化 JSON 下方提供「字段来源溯源」列表，点击任意字段的 `E1` / `E2` 引用标签即可在当前页签内查看对应的原文标题、摘录、发布/收录时间与出处链接，并可一键跳转到「证据快照」高亮该条证据；`api_only` 单对象模式下「简报预览」同样会展示对应的「原始证据核验」摘录。
 - 试跑返回 `202 + previewId`，页面轮询 `GET /api/admin/workflows/{id}/previews/{previewId}`；请求带 `Idempotency-Key`，重复点击复用同一次受理。
 - 试跑结果默认私有，不能直接当作公开期次；只有经「晋升」创建正式运行（或直接走正式出刊）后，其结果才可能成为公开期次。
 

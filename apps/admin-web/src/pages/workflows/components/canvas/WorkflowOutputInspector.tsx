@@ -4,6 +4,7 @@ import {
   ExclamationCircleOutlined,
   ExportOutlined,
   PlusOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -31,8 +32,14 @@ import type {
 } from '@contracts';
 import {
   type EditableOutputBindingRow,
+  type EditableOutputStructureMode,
   applyOutputBindingChanges,
+  detectExtractOutputSyncDrift,
   inspectEditableOutputBindings,
+  parseEnumValuesForType,
+  resolveAvailableUpstreamFields,
+  switchOutputStructureMode,
+  syncExtractFieldsToOutput,
 } from '../../utils/workflowFieldResolver';
 import {
   WORKFLOW_OUTPUT_NODE_ID,
@@ -105,6 +112,22 @@ export function WorkflowOutputInspector({
     [draft],
   );
 
+  const availableUpstreamOptions = useMemo(
+    () =>
+      resolveAvailableUpstreamFields(
+        draft,
+        currentLayout,
+        capabilities,
+        WORKFLOW_OUTPUT_NODE_ID,
+      ),
+    [capabilities, currentLayout, draft],
+  );
+
+  const hasAiExtractNode = useMemo(
+    () => draft.nodes.some((n) => n.kind === 'ai.extract'),
+    [draft.nodes],
+  );
+
   const updateOutputDisplayName = (rawName: string) => {
     const trimmed = sanitizeDisplayName(rawName);
     const prevEntry = currentLayout.nodes[WORKFLOW_OUTPUT_NODE_ID] ?? {
@@ -140,14 +163,21 @@ export function WorkflowOutputInspector({
     });
   };
 
-  const commitBindingRows = (nextRows: readonly EditableOutputBindingRow[]) => {
+  const commitBindingRows = (
+    nextRows: readonly EditableOutputBindingRow[],
+    mergeKey?: string,
+  ) => {
     if (!editableBindings) return;
     const nextDraft = applyOutputBindingChanges(
       draft,
       editableBindings.listKey,
       nextRows,
+      undefined,
+      { mode: editableBindings.mode },
     );
-    onApplyDraftAndLayout(nextDraft, currentLayout);
+    onApplyDraftAndLayout(nextDraft, currentLayout, {
+      ...(mergeKey ? { mergeKey } : {}),
+    });
   };
 
   const handleAddBindingRow = () => {
@@ -159,12 +189,28 @@ export function WorkflowOutputInspector({
     ) {
       return;
     }
+    const matchedUpstream = availableUpstreamOptions.find(
+      (opt) => opt.ref === `row.${clean}`,
+    );
+    const matchedScalarType: WorkflowJsonSchemaScalarType =
+      matchedUpstream &&
+      matchedUpstream.valueType !== 'uri' &&
+      matchedUpstream.valueType !== 'date-time'
+        ? matchedUpstream.valueType
+        : 'string';
     const nextRows: EditableOutputBindingRow[] = [
       ...editableBindings.rows,
       {
         outputKey: clean,
         sourceRef: `row.${clean}`,
-        schemaType: 'string',
+        schemaType: matchedScalarType,
+        ...(matchedUpstream?.nullable ? { nullable: true } : {}),
+        ...(matchedUpstream?.enum?.length
+          ? { enum: [...matchedUpstream.enum] }
+          : {}),
+        ...(matchedUpstream?.description
+          ? { description: matchedUpstream.description }
+          : {}),
         required: true,
         semantic: { label: clean },
       },
@@ -176,6 +222,7 @@ export function WorkflowOutputInspector({
   const deliveryMode: WorkflowDeliveryMode =
     draft.output.deliveryMode ?? 'reader_and_api';
   const readerView = draft.output.readerView ?? null;
+  const syncDrift = detectExtractOutputSyncDrift(draft);
 
   const ensureReaderView = (): WorkflowReaderView =>
     readerView ?? {
@@ -288,6 +335,42 @@ export function WorkflowOutputInspector({
           />
         </div>
 
+        {editableBindings ? (
+          <div>
+            <Typography.Text strong className="wf-inspector-label">
+              输出 JSON 结构
+            </Typography.Text>
+            <div style={{ marginTop: 4 }}>
+              <Radio.Group
+                size="small"
+                value={editableBindings.mode}
+                onChange={(event) => {
+                  const targetMode = event.target
+                    .value as EditableOutputStructureMode;
+                  onApplyDraftAndLayout(
+                    switchOutputStructureMode(draft, targetMode),
+                    currentLayout,
+                  );
+                }}
+              >
+                <Radio.Button value="list">列表数组（items[]）</Radio.Button>
+                <Radio.Button value="single_object">
+                  单对象平铺（&#123;...&#125;）
+                </Radio.Button>
+              </Radio.Group>
+            </div>
+            {editableBindings.mode === 'single_object' ? (
+              <Typography.Text
+                type="secondary"
+                style={{ display: 'block', fontSize: 11, marginTop: 4 }}
+              >
+                直接返回顶层单对象 JSON（如 &#123; &quot;NasdaqIndex&quot;:
+                19850.25 &#125;），无结果时默认沿用上一期。
+              </Typography.Text>
+            ) : null}
+          </div>
+        ) : null}
+
         <div>
           <Typography.Text strong className="wf-inspector-label">
             交付模式
@@ -295,7 +378,11 @@ export function WorkflowOutputInspector({
           <div style={{ marginTop: 4 }}>
             <Radio.Group
               size="small"
-              value={deliveryMode}
+              value={
+                editableBindings?.mode === 'single_object'
+                  ? 'api_only'
+                  : deliveryMode
+              }
               onChange={(event) => {
                 const mode = event.target.value as WorkflowDeliveryMode;
                 updateOutputFields((out) => ({
@@ -308,7 +395,12 @@ export function WorkflowOutputInspector({
                 }));
               }}
             >
-              <Radio.Button value="reader_and_api">阅读页 + API</Radio.Button>
+              <Radio.Button
+                value="reader_and_api"
+                disabled={editableBindings?.mode === 'single_object'}
+              >
+                阅读页 + API
+              </Radio.Button>
               <Radio.Button value="api_only">仅 API JSON</Radio.Button>
             </Radio.Group>
           </div>
@@ -317,9 +409,45 @@ export function WorkflowOutputInspector({
         <Divider style={{ margin: '4px 0' }} />
 
         <div>
-          <Typography.Text strong className="wf-inspector-label">
-            公开输出字段与上游来源映射
-          </Typography.Text>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <Typography.Text strong className="wf-inspector-label">
+              公开输出字段与上游来源映射
+            </Typography.Text>
+            {editableBindings && hasAiExtractNode ? (
+              <Space size={4}>
+                {syncDrift?.hasDrift ? (
+                  <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                    未同步
+                  </Tag>
+                ) : null}
+                <Button
+                  type={syncDrift?.hasDrift ? 'primary' : 'link'}
+                  size="small"
+                  icon={<SyncOutlined />}
+                  style={
+                    syncDrift?.hasDrift
+                      ? undefined
+                      : { padding: 0, height: 'auto' }
+                  }
+                  onClick={() =>
+                    onApplyDraftAndLayout(
+                      syncExtractFieldsToOutput(draft),
+                      currentLayout,
+                    )
+                  }
+                >
+                  从 AI 提取同步
+                </Button>
+              </Space>
+            ) : null}
+          </div>
           {editableBindings ? (
             <Space
               direction="vertical"
@@ -330,7 +458,18 @@ export function WorkflowOutputInspector({
                 <div key={row.outputKey} className="wf-output-binding-card">
                   <div className="wf-output-binding-top">
                     <Typography.Text code>{row.outputKey}</Typography.Text>
-                    <Space size={6}>
+                    <Space size={4}>
+                      <Switch
+                        size="small"
+                        checkedChildren="可空"
+                        unCheckedChildren="非空"
+                        checked={Boolean(row.nullable)}
+                        onChange={(nullable) => {
+                          const next = [...editableBindings.rows];
+                          next[idx] = { ...row, nullable };
+                          commitBindingRows(next);
+                        }}
+                      />
                       <Switch
                         size="small"
                         checkedChildren="必填"
@@ -372,7 +511,24 @@ export function WorkflowOutputInspector({
                     }
                     onChange={(nextRef) => {
                       const next = [...editableBindings.rows];
-                      next[idx] = { ...row, sourceRef: nextRef ?? '' };
+                      const matched = availableUpstreamOptions.find(
+                        (opt) => opt.ref === nextRef,
+                      );
+                      const nextScalarType: WorkflowJsonSchemaScalarType =
+                        matched &&
+                        matched.valueType !== 'uri' &&
+                        matched.valueType !== 'date-time'
+                          ? matched.valueType
+                          : row.schemaType;
+                      next[idx] = {
+                        ...row,
+                        sourceRef: nextRef ?? '',
+                        schemaType: nextScalarType,
+                        nullable: matched?.nullable ? true : row.nullable,
+                        enum: matched?.enum ? [...matched.enum] : row.enum,
+                        description:
+                          row.description || matched?.description || undefined,
+                      };
                       commitBindingRows(next);
                     }}
                   />
@@ -390,9 +546,17 @@ export function WorkflowOutputInspector({
                       ]}
                       onChange={(schemaType: WorkflowJsonSchemaScalarType) => {
                         const next = [...editableBindings.rows];
+                        const nextEnum =
+                          schemaType !== 'boolean' &&
+                          schemaType !== 'null' &&
+                          row.enum?.length
+                            ? parseEnumValuesForType(row.enum, schemaType)
+                                .values
+                            : [];
                         next[idx] = {
                           ...row,
                           schemaType,
+                          enum: nextEnum.length > 0 ? nextEnum : undefined,
                           format:
                             schemaType === 'string' ? row.format : undefined,
                         };
@@ -435,10 +599,59 @@ export function WorkflowOutputInspector({
                             label: event.target.value,
                           },
                         };
-                        commitBindingRows(next);
+                        commitBindingRows(
+                          next,
+                          `output:semantic:label:${row.outputKey}`,
+                        );
                       }}
                     />
                   </Space>
+                  <Input
+                    size="small"
+                    style={{ marginTop: 6 }}
+                    placeholder="可选：契约字段说明（schema.description）"
+                    value={row.description ?? ''}
+                    onChange={(event) => {
+                      const next = [...editableBindings.rows];
+                      next[idx] = {
+                        ...row,
+                        description: event.target.value || undefined,
+                      };
+                      commitBindingRows(
+                        next,
+                        `output:schema:desc:${row.outputKey}`,
+                      );
+                    }}
+                  />
+                  {row.schemaType !== 'boolean' && row.schemaType !== 'null' ? (
+                    <Select
+                      mode="tags"
+                      size="small"
+                      style={{ width: '100%', marginTop: 6 }}
+                      tokenSeparators={[',', '，']}
+                      open={false}
+                      suffixIcon={null}
+                      placeholder="可选：契约允许枚举值（回车确认，留空不限制）"
+                      value={(row.enum ?? []).map(String)}
+                      onChange={(rawTokens: string[]) => {
+                        const next = [...editableBindings.rows];
+                        const targetScalar = row.schemaType as
+                          'string' | 'number' | 'integer';
+                        const parsed = parseEnumValuesForType(
+                          rawTokens,
+                          targetScalar,
+                        );
+                        next[idx] = {
+                          ...row,
+                          enum:
+                            parsed.values.length > 0
+                              ? parsed.values
+                              : undefined,
+                        };
+                        commitBindingRows(next);
+                      }}
+                    />
+                  ) : null}
                 </div>
               ))}
 
@@ -474,7 +687,8 @@ export function WorkflowOutputInspector({
           )}
         </div>
 
-        {deliveryMode === 'reader_and_api' ? (
+        {deliveryMode === 'reader_and_api' &&
+        editableBindings?.mode !== 'single_object' ? (
           <>
             <Divider style={{ margin: '4px 0' }} />
             <div>

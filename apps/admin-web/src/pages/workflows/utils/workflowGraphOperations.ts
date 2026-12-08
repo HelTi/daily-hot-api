@@ -797,6 +797,10 @@ function collectShapeFieldReferences(
     collectShapeFieldReferences(node.each, bucket);
     return;
   }
+  if ('first' in node) {
+    collectShapeFieldReferences(node.first, bucket);
+    return;
+  }
   if ('object' in node && node.object) {
     for (const child of Object.values(node.object)) {
       collectShapeFieldReferences(child, bucket);

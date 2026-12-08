@@ -299,6 +299,7 @@ export class WorkflowRunnerService
         spec: version.spec,
         windowStart: run.windowStart,
         asOf: run.asOf,
+        timezone: workflow.timezone,
         dailyLimits: workflow.dailyLimits,
         resumeSnapshotId: run.snapshotId,
         signal: mergedSignal,
@@ -460,6 +461,7 @@ export class WorkflowRunnerService
               ? previousPreview.payload
               : undefined,
           dailyLimits: workflow.dailyLimits,
+          timezone: workflow.timezone,
           signal: this.shutdownController.signal,
           now: nowFn,
           trace,
@@ -508,6 +510,7 @@ export class WorkflowRunnerService
         spec,
         windowStart,
         asOf,
+        timezone: workflow.timezone,
         dailyLimits: workflow.dailyLimits,
         saveEvidenceSnapshot: true,
         signal: this.shutdownController.signal,

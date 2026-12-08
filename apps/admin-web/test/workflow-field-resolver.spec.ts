@@ -2,14 +2,22 @@ import type { WorkflowEditorDraft } from '@contracts';
 import {
   BUILTIN_WORKFLOW_TEMPLATES,
   HOT_LIST_GROUPED_COUNT_SPEC,
+  compileWorkflowSpec,
+  getWorkflowTemplate,
   listNodeCapabilities,
 } from 'src/workflows/definition';
 import {
   applyOutputBindingChanges,
   collectInstantDraftIssues,
   collectReachableUpstreamNodes,
+  detectExtractOutputSyncDrift,
   inspectEditableOutputBindings,
+  normalizeUiExtractFields,
+  parseEnumValuesForType,
   resolveAvailableUpstreamFields,
+  serializeUiExtractFields,
+  switchOutputStructureMode,
+  syncExtractFieldsToOutput,
   validateFieldReference,
 } from '../src/pages/workflows/utils/workflowFieldResolver';
 import {
@@ -213,5 +221,245 @@ describe('workflowFieldResolver', () => {
     // 分组计数：返回 null 交由高级 JSON 视图
     const groupedDraft = toWorkflowEditorDraft(HOT_LIST_GROUPED_COUNT_SPEC);
     expect(inspectEditableOutputBindings(groupedDraft)).toBeNull();
+  });
+
+  it('syncs custom ai.extract fields with descriptions & nullability into single-object flat output that passes compileWorkflowSpec', () => {
+    const searchDraft = toWorkflowEditorDraft(
+      BUILTIN_WORKFLOW_TEMPLATES[1].spec,
+    );
+    // 在 ai.extract 节点定义自定义字段（含描述与可空）
+    const customizedDraft: WorkflowEditorDraft = {
+      ...searchDraft,
+      nodes: searchDraft.nodes.map((node) =>
+        node.kind === 'ai.extract'
+          ? {
+              ...node,
+              params: {
+                ...node.params,
+                fields: {
+                  NasdaqIndex: {
+                    type: 'number',
+                    description: '纳斯达克综合指数最新收盘点位，纯数字',
+                  },
+                  ChangePercent: {
+                    type: 'number',
+                    description: '当日涨跌幅百分比',
+                    nullable: true,
+                  },
+                  TradeDate: {
+                    type: 'string',
+                    description: '收盘日期 YYYY-MM-DD',
+                  },
+                },
+              },
+            }
+          : node,
+      ),
+    };
+
+    const syncedSingle = syncExtractFieldsToOutput(customizedDraft, {
+      targetMode: 'single_object',
+    });
+
+    const inspected = inspectEditableOutputBindings(syncedSingle);
+    expect(inspected?.mode).toBe('single_object');
+    expect(inspected?.rows.map((r) => r.outputKey)).toEqual([
+      'NasdaqIndex',
+      'ChangePercent',
+      'TradeDate',
+    ]);
+    expect(syncedSingle.output.deliveryMode).toBe('api_only');
+    expect(syncedSingle.output.readerView).toBeNull();
+    expect(syncedSingle.coverage.onEmpty).toBe('retain_previous');
+    expect(
+      Object.keys(syncedSingle.output.fieldSemantics ?? {}).sort(),
+    ).toEqual(['/ChangePercent', '/NasdaqIndex', '/TradeDate']);
+    const rowsSelect = syncedSingle.nodes.find((n) => n.kind === 'rows.select');
+    expect(rowsSelect?.params.distinctBy).toBeUndefined();
+    expect(rowsSelect?.params.take).toBe(1);
+    expect(syncedSingle.output.schema.properties?.NasdaqIndex).toEqual({
+      type: 'number',
+      description: '纳斯达克综合指数最新收盘点位，纯数字',
+    });
+    expect(syncedSingle.output.schema.properties?.ChangePercent).toEqual({
+      type: ['number', 'null'],
+      description: '当日涨跌幅百分比',
+    });
+
+    // 转换后的完整草稿必须直接通过后端静态编译器
+    const compiled = compileWorkflowSpec({
+      ...syncedSingle,
+      output: {
+        ...syncedSingle.output,
+        rows: syncedSingle.output.rows!,
+      },
+    });
+    expect(compiled.ok).toBe(true);
+
+    // 切回列表模式同样合法
+    const backToList = switchOutputStructureMode(syncedSingle, 'list');
+    expect(inspectEditableOutputBindings(backToList)?.mode).toBe('list');
+    expect(
+      compileWorkflowSpec({
+        ...backToList,
+        output: {
+          ...backToList.output,
+          rows: backToList.output.rows!,
+        },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it('inspects the built-in search-metric-object template as single_object mode with descriptions and nullable metadata', () => {
+    const tpl = getWorkflowTemplate('search-metric-object');
+    expect(tpl).toBeDefined();
+    if (!tpl) return;
+
+    const draft = toWorkflowEditorDraft(tpl.spec);
+    const inspected = inspectEditableOutputBindings(draft);
+    expect(inspected?.mode).toBe('single_object');
+    expect(inspected?.rows).toHaveLength(3);
+    expect(inspected?.rows.map((r) => r.outputKey)).toEqual([
+      'NasdaqIndex',
+      'TradeDate',
+      'ChangePercent',
+    ]);
+    expect(inspected?.rows[0]).toMatchObject({
+      outputKey: 'NasdaqIndex',
+      schemaType: 'number',
+      description: '纳斯达克综合指数最新收盘点位，纯数字（不含千分位逗号）',
+    });
+    expect(inspected?.rows[2]).toMatchObject({
+      outputKey: 'ChangePercent',
+      schemaType: 'number',
+      nullable: true,
+    });
+  });
+
+  it('parses, serializes, syncs, and inspects field enums including nullable null membership', () => {
+    expect(
+      parseEnumValuesForType([' open ', 'closed', 'open', ''], 'string'),
+    ).toEqual({
+      values: ['open', 'closed'],
+      invalidItems: [],
+    });
+    expect(parseEnumValuesForType(['1', '2.5', '3', 'abc'], 'integer')).toEqual(
+      {
+        values: [1, 3],
+        invalidItems: ['2.5', 'abc'],
+      },
+    );
+    expect(parseEnumValuesForType(['true', 'false'], 'boolean')).toEqual({
+      values: [],
+      invalidItems: ['true', 'false'],
+    });
+
+    const serialized = serializeUiExtractFields({
+      MarketStatus: {
+        type: 'string',
+        description: '交易状态',
+        nullable: false,
+        enum: ['open', 'closed'],
+      },
+      TrendCode: {
+        type: 'integer',
+        description: '',
+        nullable: true,
+        enum: [-1, 0, 1],
+      },
+    });
+    expect(serialized).toEqual({
+      MarketStatus: {
+        type: 'string',
+        description: '交易状态',
+        enum: ['open', 'closed'],
+      },
+      TrendCode: {
+        type: 'integer',
+        nullable: true,
+        enum: [-1, 0, 1],
+      },
+    });
+    expect(normalizeUiExtractFields(serialized).MarketStatus.enum).toEqual([
+      'open',
+      'closed',
+    ]);
+
+    const tpl = getWorkflowTemplate('search-metric-object')!;
+    const draft = toWorkflowEditorDraft(tpl.spec);
+    draft.nodes = draft.nodes.map((node) =>
+      node.kind === 'ai.extract'
+        ? {
+            ...node,
+            params: {
+              ...node.params,
+              fields: serialized,
+            },
+          }
+        : node,
+    );
+
+    // 未同步前应能精确检测新增与已删除字段偏差
+    const beforeSync = detectExtractOutputSyncDrift(draft);
+    expect(beforeSync?.hasDrift).toBe(true);
+    expect(beforeSync?.missingInOutput).toEqual(['MarketStatus', 'TrendCode']);
+    expect(beforeSync?.removedFromExtract).toEqual([
+      'NasdaqIndex',
+      'TradeDate',
+      'ChangePercent',
+    ]);
+
+    const synced = syncExtractFieldsToOutput(draft, {
+      targetMode: 'single_object',
+    });
+    expect(synced.output.schema.properties?.MarketStatus).toEqual({
+      type: 'string',
+      description: '交易状态',
+      enum: ['open', 'closed'],
+    });
+    expect(synced.output.schema.properties?.TrendCode).toEqual({
+      type: ['integer', 'null'],
+      enum: [-1, 0, 1, null],
+    });
+    expect(inspectEditableOutputBindings(synced)?.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          outputKey: 'MarketStatus',
+          enum: ['open', 'closed'],
+        }),
+        expect.objectContaining({
+          outputKey: 'TrendCode',
+          nullable: true,
+          enum: [-1, 0, 1],
+        }),
+      ]),
+    );
+    expect(detectExtractOutputSyncDrift(synced)?.hasDrift).toBe(false);
+
+    // 仅在 ai.extract 中修改 enum 时也应提示未同步
+    const edited = {
+      ...synced,
+      nodes: synced.nodes.map((node) =>
+        node.kind === 'ai.extract'
+          ? {
+              ...node,
+              params: {
+                ...node.params,
+                fields: {
+                  ...serialized,
+                  MarketStatus: {
+                    type: 'string',
+                    description: '交易状态',
+                    enum: ['open', 'closed', 'pre_market'],
+                  },
+                },
+              },
+            }
+          : node,
+      ),
+    };
+    const afterEnumChange = detectExtractOutputSyncDrift(edited);
+    expect(afterEnumChange?.hasDrift).toBe(true);
+    expect(afterEnumChange?.mismatchedFields).toEqual(['MarketStatus']);
   });
 });

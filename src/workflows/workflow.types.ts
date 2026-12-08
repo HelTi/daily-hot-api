@@ -61,6 +61,24 @@ export interface WorkflowLimitsSpec {
 export type WorkflowExtractFieldType =
   'string' | 'number' | 'integer' | 'boolean';
 
+export interface WorkflowExtractFieldConfig {
+  type: WorkflowExtractFieldType;
+  /** 可选：该字段的提取规则与口径描述，会逐字段拼入 AI 提取提示词。 */
+  description?: string;
+  /** 可选：证据未提及时是否允许模型返回 null（默认 false，必填）。 */
+  nullable?: boolean;
+  /** 可选：限定该字段仅可取给定枚举值（支持 string / number / integer，最多 32 项）。 */
+  enum?: Array<string | number>;
+}
+
+export type WorkflowExtractFieldEntry =
+  WorkflowExtractFieldType | WorkflowExtractFieldConfig;
+
+export type WorkflowExtractFieldsMap = Record<
+  string,
+  WorkflowExtractFieldEntry
+>;
+
 export interface WorkflowFieldSemanticSpec {
   /** 仅用于编辑器展示的中文名，不参与 semanticsHash。 */
   label?: string;
@@ -83,6 +101,7 @@ export interface WorkflowNodeSpec {
 export type WorkflowShapeNode =
   | { object: Record<string, WorkflowShapeNode> }
   | { each: WorkflowShapeNode }
+  | { first: WorkflowShapeNode }
   | { field: string }
   | { count: true }
   | {

@@ -938,8 +938,18 @@
 }
 
 .wf-inspector-panel {
+  box-sizing: border-box;
+  max-width: 100%;
   padding: 16px 16px 24px;
+  overflow-x: hidden;
   overflow-wrap: anywhere;
+}
+
+.wf-inspector-panel .ant-space-item,
+.wf-field-picker {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .wf-inspector-head {
@@ -1068,6 +1078,24 @@
   white-space: nowrap;
 }
 
+.wf-ai-field-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.wf-ai-field-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .wf-output-binding-card {
   padding: 8px 10px;
   border: 1px solid #e2e8f0;
@@ -1079,6 +1107,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   margin-bottom: 6px;
 }
 
@@ -1300,6 +1329,16 @@
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   background: #f8fafc;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.wf-evidence-item.is-highlighted {
+  border-color: #3b82f6;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.14);
 }
 
 .wf-evidence-meta {
@@ -1309,4 +1348,50 @@
   margin-top: 6px;
   font-size: 11px;
   color: #64748b;
+}
+
+.wf-provenance-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wf-provenance-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.wf-provenance-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.wf-provenance-val {
+  font-size: 12px;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+
+.wf-provenance-evidence-box {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+}
+
+.wf-onboarding-bar {
+  padding: 10px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #f8fbff 0%, #f1f7ff 100%);
 }

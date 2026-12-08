@@ -7,6 +7,7 @@ import type { BriefSearchResult } from '../../daily-brief/interfaces/daily-brief
 import type {
   SearchProvider,
   SearchProviderName,
+  SearchTimeRange,
 } from '../../daily-brief/interfaces/search-provider.interface';
 import type { WorkflowEvidenceItem } from '../workflow.types';
 import {
@@ -31,6 +32,7 @@ export interface WorkflowSearchInput {
   queries: string[];
   providers: SearchProviderName[];
   maxResultsPerQuery?: number;
+  timeRange?: SearchTimeRange;
   followUp?: {
     enabled: boolean;
     allowedPrefixes?: readonly string[];
@@ -58,10 +60,11 @@ function buildSearchCacheKey(
   provider: SearchProviderName,
   query: string,
   maxResults?: number,
+  timeRange?: SearchTimeRange,
 ): string {
   const digest = createHash('sha256')
     .update(
-      `${provider}:v${SEARCH_CONNECTOR_VERSION}:${maxResults ?? 'default'}:${query.trim()}`,
+      `${provider}:v${SEARCH_CONNECTOR_VERSION}:${maxResults ?? 'default'}:${timeRange ?? 'none'}:${query.trim()}`,
     )
     .digest('hex')
     .slice(0, 32);
@@ -111,6 +114,7 @@ export class WorkflowSearchConnector {
           providerName,
           query,
           input.maxResultsPerQuery,
+          input.timeRange,
         );
         const cached = await this.readCache(cacheKey);
         if (cached !== null) {
@@ -151,6 +155,7 @@ export class WorkflowSearchConnector {
           const rawResults = await provider.search(query, {
             signal: input.signal,
             maxResults: input.maxResultsPerQuery,
+            ...(input.timeRange ? { timeRange: input.timeRange } : {}),
           });
           // 仅在确认上游成功返回合法结果数组后写缓存；故障绝不写成零命中缓存
           await this.writeCache(cacheKey, rawResults);

@@ -25,7 +25,9 @@ import {
 } from '../definition';
 import {
   AiWorkflowClient,
+  WorkflowAiOutputError,
   type ChatCompletionAdapter,
+  parseAndVerifyExtractedRows,
 } from './ai-workflow.client';
 import { QuotaLedgerService } from './quota-ledger.service';
 import {
@@ -1642,6 +1644,108 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
         'E2',
         'E3',
       ]);
+    });
+  });
+
+  describe('ai.extract enum enforcement', () => {
+    it('validates extracted row enum constraints and injects allowed values into prompts', async () => {
+      const validRefs = new Set(['E1']);
+      const fields = {
+        MarketStatus: {
+          type: 'string' as const,
+          enum: ['open', 'closed'],
+          description: '当前交易状态',
+        },
+        TrendCode: {
+          type: 'integer' as const,
+          nullable: true,
+          enum: [-1, 0, 1],
+        },
+      };
+
+      expect(
+        parseAndVerifyExtractedRows(
+          JSON.stringify({
+            rows: [
+              {
+                primaryRef: 'E1',
+                refs: ['E1'],
+                fields: { MarketStatus: 'closed', TrendCode: null },
+              },
+            ],
+          }),
+          validRefs,
+          fields,
+        ),
+      ).toEqual([
+        {
+          primaryRef: 'E1',
+          refs: ['E1'],
+          fields: { MarketStatus: 'closed', TrendCode: null },
+        },
+      ]);
+
+      expect(() =>
+        parseAndVerifyExtractedRows(
+          JSON.stringify({
+            rows: [
+              {
+                primaryRef: 'E1',
+                refs: ['E1'],
+                fields: { MarketStatus: 'halted', TrendCode: 1 },
+              },
+            ],
+          }),
+          validRefs,
+          fields,
+        ),
+      ).toThrow(WorkflowAiOutputError);
+
+      let capturedUserPrompt = '';
+      const client = new AiWorkflowClient({
+        captureModelSnapshot: () => ({
+          apiKey: 'test-key',
+          baseUrl: 'https://api.example.com',
+          model: 'test-model',
+          timeoutMs: 10_000,
+        }),
+      } as never).withAdapter({
+        completeJson: ({ userPrompt }) => {
+          capturedUserPrompt = userPrompt;
+          return Promise.resolve({
+            content: JSON.stringify({
+              rows: [
+                {
+                  primaryRef: 'E1',
+                  refs: ['E1'],
+                  fields: { MarketStatus: 'open', TrendCode: 1 },
+                },
+              ],
+            }),
+          });
+        },
+      });
+
+      const res = await client.extractRows({
+        instruction: '提取市场状态',
+        fields,
+        evidence: [
+          {
+            ref: 'E1',
+            source: 'web',
+            url: 'https://example.com/1',
+            canonicalUrl: 'https://example.com/1',
+            title: '纳斯达克开盘快讯',
+            excerpt: '当前正常交易，上涨。',
+            publishedAt: null,
+            observedAt: '2026-12-08T00:00:00.000Z',
+          },
+        ],
+      });
+
+      expect(res.rows[0]?.fields.MarketStatus).toBe('open');
+      expect(capturedUserPrompt).toContain('"open" | "closed"');
+      expect(capturedUserPrompt).toContain('-1 | 0 | 1');
     });
   });
 });

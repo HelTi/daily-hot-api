@@ -4,6 +4,10 @@ import type {
   WorkflowValidationIssue,
 } from '../workflow.types';
 import { WORKFLOW_OUTPUT_NODE_ID } from './limits';
+import {
+  type NormalizedExtractFieldSpec,
+  normalizeExtractFieldsMap,
+} from './node-registry';
 import type { ShapeBindingIndex } from './projector';
 
 /**
@@ -23,6 +27,8 @@ export interface ContractBindingTypes {
   types: Record<string, ContractSourceType>;
   /** 运行时可能为 null 的绑定路径。 */
   nullable: Set<string>;
+  /** 绑定来源声明的枚举值限制（若存在）。 */
+  enums: Record<string, Array<string | number>>;
 }
 
 export interface ContractConsistencyResult {
@@ -96,24 +102,15 @@ function resolveSchemaNode(
   return current ?? null;
 }
 
-function collectAiFieldTypes(
+function collectAiFieldSpecs(
   nodes: readonly WorkflowNodeSpec[],
-): Record<string, ContractSourceType> {
-  const result: Record<string, ContractSourceType> = {};
+): Record<string, NormalizedExtractFieldSpec> {
+  const result: Record<string, NormalizedExtractFieldSpec> = {};
   for (const node of nodes) {
     if (node.kind !== 'ai.extract') continue;
-    const fields = node.params.fields as
-      Record<string, ContractSourceType> | undefined;
-    if (!fields || typeof fields !== 'object') continue;
-    for (const [name, type] of Object.entries(fields)) {
-      if (
-        type === 'string' ||
-        type === 'number' ||
-        type === 'integer' ||
-        type === 'boolean'
-      ) {
-        result[name] = type;
-      }
+    const normalized = normalizeExtractFieldsMap(node.params.fields);
+    for (const [name, spec] of Object.entries(normalized)) {
+      result[name] = spec;
     }
   }
   return result;
@@ -162,11 +159,12 @@ function publishedAtGuaranteed(
 interface ResolvedRefType {
   type: ContractSourceType | null;
   nullable: boolean;
+  enum?: Array<string | number>;
 }
 
 function resolveRefType(
   refPath: string,
-  rowFieldTypes: Record<string, ContractSourceType>,
+  rowFields: Record<string, NormalizedExtractFieldSpec>,
   publishedAtSafe: boolean,
 ): ResolvedRefType {
   const [root, member] = refPath.split('.');
@@ -177,7 +175,12 @@ function resolveRefType(
     };
   }
   if (root === 'row' && member) {
-    return { type: rowFieldTypes[member] ?? null, nullable: false };
+    const spec = rowFields[member];
+    return {
+      type: spec?.type ?? null,
+      nullable: spec?.nullable ?? false,
+      ...(spec?.enum?.length ? { enum: spec.enum } : {}),
+    };
   }
   return { type: null, nullable: false };
 }
@@ -202,7 +205,7 @@ export function buildContractBindingTypes(input: {
   nodes: readonly WorkflowNodeSpec[];
   outputRowsId: string;
 }): ContractBindingTypes {
-  const rowFieldTypes = collectAiFieldTypes(input.nodes);
+  const rowFields = collectAiFieldSpecs(input.nodes);
   const publishedAtSafe = publishedAtGuaranteed(
     input.nodes,
     input.outputRowsId,
@@ -214,12 +217,13 @@ export function buildContractBindingTypes(input: {
   )) {
     groupTypes.set(
       groupPath,
-      resolveRefType(byRef, rowFieldTypes, publishedAtSafe),
+      resolveRefType(byRef, rowFields, publishedAtSafe),
     );
   }
 
   const types: Record<string, ContractSourceType> = {};
   const nullable = new Set<string>();
+  const enums: Record<string, Array<string | number>> = {};
   for (const [outputPath, refPath] of Object.entries(
     input.shapeIndex.fieldBindings,
   )) {
@@ -230,13 +234,14 @@ export function buildContractBindingTypes(input: {
         ? (groupTypes.get(groupPath) ?? { type: null, nullable: false })
         : { type: null, nullable: false };
     } else {
-      resolved = resolveRefType(refPath, rowFieldTypes, publishedAtSafe);
+      resolved = resolveRefType(refPath, rowFields, publishedAtSafe);
     }
     if (resolved.type) types[outputPath] = resolved.type;
     if (resolved.nullable) nullable.add(outputPath);
+    if (resolved.enum?.length) enums[outputPath] = resolved.enum;
   }
 
-  return { types, nullable };
+  return { types, nullable, enums };
 }
 
 function isTypeCompatible(
@@ -381,10 +386,27 @@ export function validateContractConsistency(input: {
     const sourceType = bindingTypes.types[pointer];
     if (!sourceType) continue;
     if (bindingTypes.nullable.has(pointer) && !declared.has('null')) {
+      const refBinding = input.shapeIndex.fieldBindings[pointer] ?? '';
+      const hint = refBinding.startsWith('row.')
+        ? `请将输出契约字段类型声明为 ["${sourceType}", "null"]，或在 AI 提取节点中关闭该字段的“允许为空”`
+        : '必要时应在官方读取节点启用 requirePublishedAt，或将契约字段声明为可空类型';
       issues.push({
         path: shapePathToSpecPath(pointer),
         code: 'contract_nullable_binding',
-        message: `投影字段 "${pointer}" 绑定的来源在运行时可能为 null，但契约未声明 null 类型（必要时应在官方读取节点启用 requirePublishedAt）`,
+        message: `投影字段 "${pointer}" 绑定的来源在运行时可能为 null，但契约未声明 null 类型（${hint}）`,
+        nodeId: WORKFLOW_OUTPUT_NODE_ID,
+      });
+      continue;
+    }
+    if (
+      bindingTypes.nullable.has(pointer) &&
+      Array.isArray(schemaNode.enum) &&
+      !schemaNode.enum.includes(null)
+    ) {
+      issues.push({
+        path: shapePathToSpecPath(pointer),
+        code: 'contract_nullable_binding',
+        message: `投影字段 "${pointer}" 运行时可能为 null，但契约 enum 未包含 null（请重新同步输出字段或将 null 加入 enum）`,
         nodeId: WORKFLOW_OUTPUT_NODE_ID,
       });
       continue;
@@ -396,6 +418,20 @@ export function validateContractConsistency(input: {
         message: `投影字段 "${pointer}" 绑定来源类型为 ${sourceType}，契约声明为 ${formatDeclaredTypes(declared)}，发布后输出校验必然失败`,
         nodeId: WORKFLOW_OUTPUT_NODE_ID,
       });
+      continue;
+    }
+    const sourceEnum = bindingTypes.enums[pointer];
+    if (sourceEnum && Array.isArray(schemaNode.enum)) {
+      const schemaEnumSet = new Set(schemaNode.enum);
+      const missing = sourceEnum.filter((v) => !schemaEnumSet.has(v));
+      if (missing.length > 0) {
+        issues.push({
+          path: shapePathToSpecPath(pointer),
+          code: 'contract_enum_mismatch',
+          message: `投影字段 "${pointer}" 绑定来源的枚举值与输出契约 enum 不一致（缺少 ${missing.map((v) => JSON.stringify(v)).join(', ')}），请重新同步输出字段`,
+          nodeId: WORKFLOW_OUTPUT_NODE_ID,
+        });
+      }
     }
   }
 

@@ -94,6 +94,12 @@ const LIMITS_KEYS = new Set([
 ]);
 const NODE_KEYS = new Set(['id', 'kind', 'version', 'inputs', 'params']);
 const FOLLOW_UP_KEYS = new Set(['enabled', 'sourcePolicy', 'maxQueries']);
+const EXTRACT_FIELD_CONFIG_KEYS = new Set([
+  'type',
+  'description',
+  'nullable',
+  'enum',
+]);
 const OUTPUT_KEYS = new Set([
   'rows',
   'deliveryMode',
@@ -628,6 +634,44 @@ export function validateEditorDraftStructure(
                 `/nodes/${i}/params/followUp`,
                 errors,
               );
+            }
+          }
+          if (
+            rawNode.kind === 'ai.extract' &&
+            rawNode.params.fields !== undefined
+          ) {
+            if (!isPlainRecord(rawNode.params.fields)) {
+              errors.push({
+                field: `/nodes/${i}/params/fields`,
+                message: 'fields 必须是对象',
+              });
+            } else {
+              for (const [fieldKey, fieldVal] of Object.entries(
+                rawNode.params.fields,
+              )) {
+                if (isPlainRecord(fieldVal)) {
+                  checkAllowedKeys(
+                    fieldVal,
+                    EXTRACT_FIELD_CONFIG_KEYS,
+                    `/nodes/${i}/params/fields/${fieldKey}`,
+                    errors,
+                  );
+                  if (
+                    fieldVal.enum !== undefined &&
+                    !Array.isArray(fieldVal.enum)
+                  ) {
+                    errors.push({
+                      field: `/nodes/${i}/params/fields/${fieldKey}/enum`,
+                      message: 'enum 必须是数组',
+                    });
+                  }
+                } else if (typeof fieldVal !== 'string') {
+                  errors.push({
+                    field: `/nodes/${i}/params/fields/${fieldKey}`,
+                    message: '提取字段声明须为类型字符串或字段配置对象',
+                  });
+                }
+              }
             }
           }
         } else {

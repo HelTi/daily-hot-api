@@ -20,6 +20,7 @@ import {
   formatNodeKind,
   formatShortCardTime,
 } from '../utils/workflowLabels';
+import { collectUniqueProvenanceRefs } from '../utils/workflowProvenance';
 
 function isSafeHttpUrl(url: string | null | undefined): url is string {
   if (!url) return false;
@@ -314,9 +315,16 @@ export function WorkflowReaderPreview({
     selectedCardId && cardRefLookup.has(selectedCardId)
       ? selectedCardId
       : firstCardId;
+  const fallbackPayloadRefs = useMemo(
+    () =>
+      !readerView && payload !== undefined && payload !== null
+        ? collectUniqueProvenanceRefs(provenance)
+        : [],
+    [payload, provenance, readerView],
+  );
   const activeRefs = effectiveCardId
     ? (cardRefLookup.get(effectiveCardId) ?? [])
-    : [];
+    : fallbackPayloadRefs;
 
   const primaryBadges = badges.slice(0, 2);
 
@@ -438,7 +446,11 @@ export function WorkflowReaderPreview({
         <Card
           size="small"
           type="inner"
-          title="所选卡片的原始证据核验（点击上方任意卡片切换）"
+          title={
+            readerView
+              ? '所选卡片的原始证据核验（点击上方任意卡片切换）'
+              : '本次输出引用的原始证据核验'
+          }
         >
           <Flex vertical gap={8}>
             {activeRefs.map((ref) => {

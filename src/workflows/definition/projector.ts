@@ -26,6 +26,7 @@ export interface ShapeBindingIndex {
 
 interface ShapeScope {
   inEach: boolean;
+  inFirst: boolean;
   inGroup: boolean;
 }
 
@@ -88,11 +89,11 @@ function validateFieldReference(
   }
 
   if (root === 'row') {
-    if (!scope.inEach && !allowRowOrEvidenceWithoutEach) {
+    if (!scope.inEach && !scope.inFirst && !allowRowOrEvidenceWithoutEach) {
       issues.push({
         path: specPath,
         code: 'shape_row_outside_each',
-        message: `行字段 "${refPath}" 只能在 each 遍历上下文中绑定`,
+        message: `行字段 "${refPath}" 只能在 each 列表或 first 单对象投影上下文中绑定`,
       });
       return;
     }
@@ -107,11 +108,11 @@ function validateFieldReference(
   }
 
   if (root === 'evidence') {
-    if (!scope.inEach && !allowRowOrEvidenceWithoutEach) {
+    if (!scope.inEach && !scope.inFirst && !allowRowOrEvidenceWithoutEach) {
       issues.push({
         path: specPath,
         code: 'shape_evidence_outside_each',
-        message: `证据字段 "${refPath}" 只能在 each 遍历上下文中绑定`,
+        message: `证据字段 "${refPath}" 只能在 each 列表或 first 单对象投影上下文中绑定`,
       });
       return;
     }
@@ -166,7 +167,7 @@ function walkShape(
       path: specPath,
       code: 'shape_invalid_operator',
       message:
-        '每个投影节点只能包含一个操作键（object / each / field / count / groupBy）',
+        '每个投影节点只能包含一个操作键（object / each / first / field / count / groupBy）',
     });
     return;
   }
@@ -220,11 +221,11 @@ function walkShape(
   }
 
   if (op === 'each') {
-    if (scope.inEach) {
+    if (scope.inEach || scope.inFirst) {
       issues.push({
         path: `${specPath}/each`,
         code: 'shape_nested_each',
-        message: '不支持在 each 内部再次嵌套 each',
+        message: '不支持在 each 或 first 内部再次嵌套 each',
       });
       return;
     }
@@ -242,12 +243,34 @@ function walkShape(
     return;
   }
 
+  if (op === 'first') {
+    if (scope.inEach || scope.inFirst) {
+      issues.push({
+        path: `${specPath}/first`,
+        code: 'shape_nested_first',
+        message: '不支持在 each 或 first 内部再次嵌套 first',
+      });
+      return;
+    }
+    walkShape(
+      node.first,
+      `${specPath}/first`,
+      outputPath,
+      depth + 1,
+      { ...scope, inFirst: true },
+      declaredRowFields,
+      state,
+      issues,
+    );
+    return;
+  }
+
   if (op === 'groupBy') {
-    if (scope.inEach || scope.inGroup) {
+    if (scope.inEach || scope.inFirst || scope.inGroup) {
       issues.push({
         path: `${specPath}/groupBy`,
         code: 'shape_nested_group_by',
-        message: '不支持在 each 或 groupBy 内部再次嵌套 groupBy',
+        message: '不支持在 each、first 或 groupBy 内部再次嵌套 groupBy',
       });
       return;
     }
@@ -287,7 +310,7 @@ function walkShape(
       `${specPath}/groupBy/item`,
       joinPointer(outputPath, '*'),
       depth + 1,
-      { inEach: false, inGroup: true },
+      { inEach: false, inFirst: false, inGroup: true },
       declaredRowFields,
       state,
       issues,
@@ -321,11 +344,11 @@ function walkShape(
       });
       return;
     }
-    if (scope.inEach) {
+    if (scope.inEach || scope.inFirst) {
       issues.push({
         path: `${specPath}/count`,
         code: 'shape_count_inside_each',
-        message: 'count 只能作用于行集或分组，不能在单行 each 内部使用',
+        message: 'count 只能作用于行集或分组，不能在单行 each / first 内部使用',
       });
       return;
     }
@@ -357,7 +380,7 @@ export function validateShapeBindings(
     '/output/shape',
     '',
     1,
-    { inEach: false, inGroup: false },
+    { inEach: false, inFirst: false, inGroup: false },
     declaredRowFields,
     state,
     issues,
@@ -473,6 +496,15 @@ function evaluateShape(
         { ...ctx, currentRow: row },
         provenance,
       ),
+    );
+  }
+
+  if ('first' in node) {
+    return evaluateShape(
+      node.first,
+      pointer,
+      { ...ctx, currentRow: ctx.rows[0] },
+      provenance,
     );
   }
 

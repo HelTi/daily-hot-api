@@ -2,9 +2,12 @@ import type { BriefSearchResult } from './daily-brief.interface';
 
 export type SearchProviderName = 'tavily' | 'deepseek';
 
+export type SearchTimeRange = 'day' | 'week' | 'month' | 'year';
+
 export interface SearchProviderOptions {
   signal?: AbortSignal;
   maxResults?: number;
+  timeRange?: SearchTimeRange;
 }
 
 export interface SearchProvider {

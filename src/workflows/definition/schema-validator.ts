@@ -482,6 +482,13 @@ function formatAjvError(err: ErrorObject): WorkflowValidationIssue {
   } else if (err.keyword === 'type') {
     const expected = (err.params as { type?: string }).type;
     message = `字段类型不符合要求，期望 ${expected ?? '合法类型'}`;
+  } else if (err.keyword === 'enum') {
+    const allowed = (err.params as { allowedValues?: unknown[] }).allowedValues;
+    message = `字段值不在允许的枚举范围内${
+      allowed && allowed.length > 0
+        ? `（仅允许 ${allowed.map((v) => JSON.stringify(v)).join(' / ')}）`
+        : ''
+    }`;
   } else if (err.keyword === 'maxItems') {
     const limit = (err.params as { limit?: number }).limit;
     message = `数组条数超过上限（最多 ${limit ?? 0} 条）`;

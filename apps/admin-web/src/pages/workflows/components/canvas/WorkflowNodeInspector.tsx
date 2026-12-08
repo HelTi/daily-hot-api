@@ -6,9 +6,11 @@ import {
   ExclamationCircleOutlined,
   LockOutlined,
   PlusOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
+  Badge,
   Button,
   Divider,
   Empty,
@@ -30,6 +32,14 @@ import type {
   WorkflowParamDescriptor,
   WorkflowValidationIssue,
 } from '@contracts';
+import {
+  detectExtractOutputSyncDrift,
+  inspectEditableOutputBindings,
+  normalizeUiExtractFields,
+  parseEnumValuesForType,
+  serializeUiExtractFields,
+  syncExtractFieldsToOutput,
+} from '../../utils/workflowFieldResolver';
 import {
   cloneJsonValue,
   pruneEditorLayout,
@@ -90,6 +100,9 @@ export function WorkflowNodeInspector({
   const [newAiFieldKey, setNewAiFieldKey] = useState('');
   const [newAiFieldType, setNewAiFieldType] =
     useState<WorkflowExtractFieldType>('string');
+  const [newAiFieldDesc, setNewAiFieldDesc] = useState('');
+  const [newAiFieldNullable, setNewAiFieldNullable] = useState(false);
+  const [newAiFieldEnum, setNewAiFieldEnum] = useState<string[]>([]);
 
   const node = useMemo(
     () => draft.nodes.find((item) => item.id === nodeId) ?? null,
@@ -541,6 +554,25 @@ export function WorkflowNodeInspector({
               })
             : { enabled: false };
 
+        const timeRange =
+          typeof currentNode.params.timeRange === 'string'
+            ? currentNode.params.timeRange
+            : 'auto';
+
+        const appendQueryTemplateVar = (token: string) => {
+          const nextQueries =
+            queries.length === 0
+              ? [token]
+              : [
+                  ...queries.slice(0, -1),
+                  `${queries[queries.length - 1]} ${token}`.trim(),
+                ];
+          updateNodeParams((prev) => ({
+            ...prev,
+            queries: nextQueries,
+          }));
+        };
+
         return (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <div>
@@ -553,7 +585,7 @@ export function WorkflowNodeInspector({
                 size="small"
                 style={{ marginTop: 4 }}
                 value={queries.join('\n')}
-                placeholder="例如：AI 开发工具 官方 发布 更新"
+                placeholder="例如：纳斯达克综合指数 收盘点位 {{today}}"
                 onChange={(event) =>
                   updateNodeParams(
                     (prev) => ({
@@ -564,6 +596,31 @@ export function WorkflowNodeInspector({
                   )
                 }
               />
+              <Space wrap size={4} style={{ marginTop: 6 }}>
+                {[
+                  { token: '{{today}}', label: '今日 {{today}}' },
+                  { token: '{{yesterday}}', label: '昨日 {{yesterday}}' },
+                  { token: '{{year}}', label: '当年 {{year}}' },
+                  { token: '{{month}}', label: '当月 {{month}}' },
+                ].map((item) => (
+                  <Button
+                    key={item.token}
+                    size="small"
+                    type="dashed"
+                    style={{ fontSize: 11, padding: '0 6px', height: 22 }}
+                    onClick={() => appendQueryTemplateVar(item.token)}
+                  >
+                    + {item.label}
+                  </Button>
+                ))}
+              </Space>
+              <Typography.Text
+                type="secondary"
+                style={{ display: 'block', fontSize: 11, marginTop: 4 }}
+              >
+                日期变量按栏目时区动态替换为实际日期（另支持{' '}
+                <code>{'{{windowStart}}'}</code>）。
+              </Typography.Text>
             </div>
 
             <div>
@@ -612,6 +669,39 @@ export function WorkflowNodeInspector({
                   }))
                 }
               />
+            </div>
+
+            <div>
+              <Typography.Text strong className="wf-inspector-label">
+                搜索时效范围（timeRange）
+              </Typography.Text>
+              <Select
+                size="small"
+                style={{ width: '100%', marginTop: 4 }}
+                value={timeRange}
+                options={[
+                  { value: 'auto', label: '跟随流程时间窗口（自动，推荐）' },
+                  { value: 'day', label: '最近 1 天（day）' },
+                  { value: 'week', label: '最近 1 周（week）' },
+                  { value: 'month', label: '最近 1 月（month）' },
+                  { value: 'year', label: '最近 1 年（year）' },
+                  { value: 'none', label: '不限时间（none）' },
+                ]}
+                onChange={(nextRange) =>
+                  updateNodeParams((prev) => ({
+                    ...prev,
+                    timeRange: nextRange,
+                  }))
+                }
+              />
+              <Typography.Text
+                type="secondary"
+                style={{ display: 'block', fontSize: 11, marginTop: 4 }}
+              >
+                对 Tavily 生效；DeepSeek Search 建议结合{' '}
+                <code>{'{{today}}'}</code> / <code>{'{{yesterday}}'}</code>{' '}
+                变量控制时效。
+              </Typography.Text>
             </div>
 
             <Divider style={{ margin: '4px 0' }} />
@@ -830,25 +920,65 @@ export function WorkflowNodeInspector({
       }
 
       case 'ai.extract': {
-        const fieldsObj =
-          typeof currentNode.params.fields === 'object' &&
-          currentNode.params.fields !== null &&
-          !Array.isArray(currentNode.params.fields)
-            ? (currentNode.params.fields as Record<
-                string,
-                WorkflowExtractFieldType
-              >)
-            : {};
-        const entries = Object.entries(fieldsObj);
+        const fieldsMap = normalizeUiExtractFields(currentNode.params.fields);
+        const entries = Object.entries(fieldsMap);
+        const currentOutputMode = inspectEditableOutputBindings(draft)?.mode;
+        const syncDrift = detectExtractOutputSyncDrift(draft);
+        const driftParts: string[] = [];
+        if (syncDrift?.missingInOutput.length) {
+          driftParts.push(
+            `新增未输出：${syncDrift.missingInOutput.join('、')}`,
+          );
+        }
+        if (syncDrift?.removedFromExtract.length) {
+          driftParts.push(
+            `输出存在失效引用：${syncDrift.removedFromExtract.join('、')}`,
+          );
+        }
+        if (syncDrift?.mismatchedFields.length) {
+          driftParts.push(
+            `属性（类型/枚举/可空/描述）未同步：${syncDrift.mismatchedFields.join('、')}`,
+          );
+        }
+        if (syncDrift?.staleRowsSelectRefs.length) {
+          driftParts.push(
+            `排序/去重引用已失效：${syncDrift.staleRowsSelectRefs.join('、')}`,
+          );
+        }
+
+        const commitFieldsMap = (
+          nextMap: typeof fieldsMap,
+          mergeKey?: string,
+        ) => {
+          updateNodeParams(
+            (prev) => ({
+              ...prev,
+              fields: serializeUiExtractFields(nextMap),
+            }),
+            mergeKey,
+          );
+        };
 
         const handleAddField = () => {
           const clean = newAiFieldKey.trim();
-          if (!FIELD_KEY_PATTERN.test(clean) || clean in fieldsObj) return;
-          updateNodeParams((prev) => ({
-            ...prev,
-            fields: { ...fieldsObj, [clean]: newAiFieldType },
-          }));
+          if (!FIELD_KEY_PATTERN.test(clean) || clean in fieldsMap) return;
+          const parsedEnum =
+            newAiFieldType !== 'boolean'
+              ? parseEnumValuesForType(newAiFieldEnum, newAiFieldType).values
+              : [];
+          commitFieldsMap({
+            ...fieldsMap,
+            [clean]: {
+              type: newAiFieldType,
+              description: newAiFieldDesc.trim(),
+              nullable: newAiFieldNullable,
+              ...(parsedEnum.length > 0 ? { enum: parsedEnum } : {}),
+            },
+          });
           setNewAiFieldKey('');
+          setNewAiFieldDesc('');
+          setNewAiFieldNullable(false);
+          setNewAiFieldEnum([]);
         };
 
         return (
@@ -858,76 +988,254 @@ export function WorkflowNodeInspector({
                 提取字段声明（供下游输出引用为 row.&lt;字段名&gt;）
               </Typography.Text>
               <div className="wf-ai-fields-list">
-                {entries.map(([key, type]) => (
-                  <div key={key} className="wf-ai-field-row">
-                    <Typography.Text code style={{ flex: 1 }}>
-                      {key}
-                    </Typography.Text>
-                    <Select
+                {entries.map(([key, spec]) => (
+                  <div key={key} className="wf-ai-field-card">
+                    <div className="wf-ai-field-top">
+                      <Typography.Text
+                        code
+                        style={{ flex: 1, minWidth: 0 }}
+                        ellipsis={{ tooltip: key }}
+                      >
+                        {key}
+                      </Typography.Text>
+                      <Space size={4}>
+                        <Select
+                          size="small"
+                          style={{ width: 82 }}
+                          value={spec.type}
+                          options={[
+                            { value: 'string', label: '文本' },
+                            { value: 'number', label: '数值' },
+                            { value: 'integer', label: '整数' },
+                            { value: 'boolean', label: '布尔' },
+                          ]}
+                          onChange={(nextType: WorkflowExtractFieldType) => {
+                            const nextEnum =
+                              nextType !== 'boolean' && spec.enum?.length
+                                ? parseEnumValuesForType(spec.enum, nextType)
+                                    .values
+                                : [];
+                            commitFieldsMap({
+                              ...fieldsMap,
+                              [key]: {
+                                ...spec,
+                                type: nextType,
+                                ...(nextEnum.length > 0
+                                  ? { enum: nextEnum }
+                                  : { enum: undefined }),
+                              },
+                            });
+                          }}
+                        />
+                        <Switch
+                          size="small"
+                          checkedChildren="可空"
+                          unCheckedChildren="必填"
+                          checked={spec.nullable}
+                          onChange={(nullable) =>
+                            commitFieldsMap({
+                              ...fieldsMap,
+                              [key]: { ...spec, nullable },
+                            })
+                          }
+                        />
+                        <Button
+                          size="small"
+                          type="text"
+                          danger
+                          icon={<DeleteOutlined />}
+                          disabled={entries.length <= 1}
+                          aria-label={`删除提取字段 ${key}`}
+                          onClick={() => {
+                            const rest = { ...fieldsMap };
+                            delete rest[key];
+                            commitFieldsMap(rest);
+                          }}
+                        />
+                      </Space>
+                    </div>
+                    <Input
                       size="small"
-                      style={{ width: 92 }}
-                      value={type}
-                      options={[
-                        { value: 'string', label: '文本' },
-                        { value: 'number', label: '数值' },
-                        { value: 'integer', label: '整数' },
-                        { value: 'boolean', label: '布尔' },
-                      ]}
-                      onChange={(nextType) =>
-                        updateNodeParams((prev) => ({
-                          ...prev,
-                          fields: { ...fieldsObj, [key]: nextType },
-                        }))
+                      maxLength={400}
+                      placeholder="字段提取描述（如：纳斯达克最新收盘点位，纯数字）"
+                      value={spec.description}
+                      onChange={(event) =>
+                        commitFieldsMap(
+                          {
+                            ...fieldsMap,
+                            [key]: { ...spec, description: event.target.value },
+                          },
+                          `node:${currentNode.id}:fieldDesc:${key}`,
+                        )
                       }
                     />
-                    <Button
-                      size="small"
-                      type="text"
-                      danger
-                      icon={<DeleteOutlined />}
-                      disabled={entries.length <= 1}
-                      aria-label={`删除提取字段 ${key}`}
-                      onClick={() => {
-                        const rest = { ...fieldsObj };
-                        delete rest[key];
-                        updateNodeParams((prev) => ({ ...prev, fields: rest }));
-                      }}
-                    />
+                    {spec.type !== 'boolean' ? (
+                      <Select
+                        mode="tags"
+                        size="small"
+                        style={{ width: '100%' }}
+                        tokenSeparators={[',', '，']}
+                        open={false}
+                        suffixIcon={null}
+                        placeholder={
+                          spec.type === 'string'
+                            ? '可选：限定枚举值（输入后回车，如 open, closed）'
+                            : '可选：限定数值枚举（输入数字后回车，如 1, 2, 3）'
+                        }
+                        value={(spec.enum ?? []).map(String)}
+                        onChange={(rawTokens: string[]) => {
+                          const parsed = parseEnumValuesForType(
+                            rawTokens,
+                            spec.type,
+                          );
+                          commitFieldsMap({
+                            ...fieldsMap,
+                            [key]: {
+                              ...spec,
+                              ...(parsed.values.length > 0
+                                ? { enum: parsed.values }
+                                : { enum: undefined }),
+                            },
+                          });
+                        }}
+                      />
+                    ) : null}
                   </div>
                 ))}
               </div>
-              <Space.Compact
-                size="small"
-                style={{ width: '100%', marginTop: 6 }}
+
+              <div
+                className="wf-ai-field-card"
+                style={{ marginTop: 8, background: '#ffffff' }}
               >
-                <Input
-                  placeholder="新字段名，如 summary"
-                  value={newAiFieldKey}
-                  onChange={(event) => setNewAiFieldKey(event.target.value)}
-                  onPressEnter={handleAddField}
-                />
-                <Select
-                  style={{ width: 88 }}
-                  value={newAiFieldType}
-                  options={[
-                    { value: 'string', label: '文本' },
-                    { value: 'number', label: '数值' },
-                    { value: 'integer', label: '整数' },
-                    { value: 'boolean', label: '布尔' },
-                  ]}
-                  onChange={(t) => setNewAiFieldType(t)}
-                />
-                <Button
-                  icon={<PlusOutlined />}
-                  disabled={
-                    !FIELD_KEY_PATTERN.test(newAiFieldKey.trim()) ||
-                    newAiFieldKey.trim() in fieldsObj
+                <Space.Compact size="small" style={{ width: '100%' }}>
+                  <Input
+                    placeholder="新字段名，如 NasdaqIndex"
+                    value={newAiFieldKey}
+                    onChange={(event) => setNewAiFieldKey(event.target.value)}
+                    onPressEnter={handleAddField}
+                  />
+                  <Select
+                    style={{ width: 82 }}
+                    value={newAiFieldType}
+                    options={[
+                      { value: 'string', label: '文本' },
+                      { value: 'number', label: '数值' },
+                      { value: 'integer', label: '整数' },
+                      { value: 'boolean', label: '布尔' },
+                    ]}
+                    onChange={(t) => {
+                      setNewAiFieldType(t);
+                      if (t === 'boolean') setNewAiFieldEnum([]);
+                    }}
+                  />
+                  <Button
+                    type="primary"
+                    ghost
+                    icon={<PlusOutlined />}
+                    disabled={
+                      !FIELD_KEY_PATTERN.test(newAiFieldKey.trim()) ||
+                      newAiFieldKey.trim() in fieldsMap
+                    }
+                    onClick={handleAddField}
+                  >
+                    添加
+                  </Button>
+                </Space.Compact>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <Input
+                    size="small"
+                    style={{ flex: 1 }}
+                    maxLength={400}
+                    placeholder="可选：新字段提取描述（按此口径提取返回）"
+                    value={newAiFieldDesc}
+                    onChange={(event) => setNewAiFieldDesc(event.target.value)}
+                    onPressEnter={handleAddField}
+                  />
+                  <Switch
+                    size="small"
+                    checkedChildren="可空"
+                    unCheckedChildren="必填"
+                    checked={newAiFieldNullable}
+                    onChange={setNewAiFieldNullable}
+                  />
+                </div>
+                {newAiFieldType !== 'boolean' ? (
+                  <Select
+                    mode="tags"
+                    size="small"
+                    style={{ width: '100%' }}
+                    tokenSeparators={[',', '，']}
+                    open={false}
+                    suffixIcon={null}
+                    placeholder={
+                      newAiFieldType === 'string'
+                        ? '可选：限定枚举值（输入后回车，如 open, closed）'
+                        : '可选：限定数值枚举（输入数字后回车，如 1, 2, 3）'
+                    }
+                    value={newAiFieldEnum}
+                    onChange={(rawTokens: string[]) => {
+                      const parsed = parseEnumValuesForType(
+                        rawTokens,
+                        newAiFieldType,
+                      );
+                      setNewAiFieldEnum(parsed.values.map(String));
+                    }}
+                  />
+                ) : null}
+              </div>
+
+              {syncDrift?.hasDrift ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  style={{ marginTop: 8 }}
+                  message="提取字段与下游输出尚未同步"
+                  description={
+                    <Typography.Text style={{ fontSize: 12 }}>
+                      {driftParts.join('；')}
+                      。请点击下方「同步」按钮一键对齐，避免画布节点连环报红。
+                    </Typography.Text>
                   }
-                  onClick={handleAddField}
+                />
+              ) : null}
+
+              <Space wrap size={6} style={{ marginTop: 8 }}>
+                <Badge dot={Boolean(syncDrift?.hasDrift)}>
+                  <Button
+                    size="small"
+                    type={syncDrift?.hasDrift ? 'primary' : 'default'}
+                    icon={<SyncOutlined />}
+                    onClick={() =>
+                      onApplyDraftAndLayout(
+                        syncExtractFieldsToOutput(draft),
+                        currentLayout,
+                      )
+                    }
+                  >
+                    同步字段至输出终点
+                  </Button>
+                </Badge>
+                <Button
+                  size="small"
+                  type={
+                    currentOutputMode === 'single_object'
+                      ? 'primary'
+                      : 'default'
+                  }
+                  ghost={currentOutputMode === 'single_object'}
+                  onClick={() =>
+                    onApplyDraftAndLayout(
+                      syncExtractFieldsToOutput(draft, {
+                        targetMode: 'single_object',
+                      }),
+                      currentLayout,
+                    )
+                  }
                 >
-                  添加
+                  同步为单对象平铺输出
                 </Button>
-              </Space.Compact>
+              </Space>
             </div>
 
             <div>

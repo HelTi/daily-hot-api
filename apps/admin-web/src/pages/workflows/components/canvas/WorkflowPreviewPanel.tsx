@@ -5,6 +5,7 @@ import {
   CopyOutlined,
   ExclamationCircleOutlined,
   PlayCircleOutlined,
+  RetweetOutlined,
   RobotOutlined,
 } from '@ant-design/icons';
 import {
@@ -18,6 +19,7 @@ import {
   Space,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type {
@@ -38,6 +40,7 @@ import {
   formatNodeKind,
   formatRunState,
 } from '../../utils/workflowLabels';
+import { extractProvenanceFieldRows } from '../../utils/workflowProvenance';
 import { WorkflowReaderPreview } from '../WorkflowReaderPreview';
 import { WorkflowPreviewNodeData } from './WorkflowPreviewNodeData';
 
@@ -57,6 +60,10 @@ export interface WorkflowPreviewPanelProps {
   previewRunning?: boolean;
   animateNodeStatuses: boolean;
   onTriggerLivePreview?: () => void;
+  canReplaySnapshot?: boolean;
+  snapshotExpired?: boolean;
+  onTriggerReplayPreview?: () => void;
+  previewRunMode?: 'live' | 'replay' | null;
   onApplyCompiledSuggestion: (spec: WorkflowSpecV1) => void;
   onApplyScheduleSuggestion?: (
     plan: Record<string, unknown>,
@@ -88,20 +95,34 @@ export function WorkflowPreviewPanel({
   previewRunning = false,
   animateNodeStatuses,
   onTriggerLivePreview,
+  canReplaySnapshot = false,
+  snapshotExpired = false,
+  onTriggerReplayPreview,
+  previewRunMode = null,
   onApplyCompiledSuggestion,
   onApplyScheduleSuggestion,
   onLocateNode,
 }: WorkflowPreviewPanelProps) {
   const [activeTab, setActiveTab] = useState('nodes');
   useEffect(() => {
-    if (previewRunning) setActiveTab('nodes');
-  }, [previewRunning]);
+    if (previewRunning && previewRunMode !== 'replay') {
+      setActiveTab('nodes');
+    }
+  }, [previewRunning, previewRunMode]);
   const { message } = AntdApp.useApp();
   const [instruction, setInstruction] = useState('');
   const [compiling, setCompiling] = useState(false);
   const [compileResult, setCompileResult] = useState<CompileResultState | null>(
     null,
   );
+  const [selectedEvidence, setSelectedEvidence] = useState<{
+    previewId: string | null;
+    ref: string | null;
+  }>({ previewId: null, ref: null });
+  const [highlightedEvidence, setHighlightedEvidence] = useState<{
+    previewId: string | null;
+    ref: string | null;
+  }>({ previewId: null, ref: null });
 
   const nodeDisplayNameMap = useMemo(() => {
     const capMap = new Map(
@@ -146,6 +167,33 @@ export function WorkflowPreviewPanel({
       message.warning('当前浏览器不支持自动复制，请手动选择复制');
     }
   };
+
+  const currentPreviewId = preview?.previewId ?? null;
+  const activeSelectedEvidenceRef =
+    selectedEvidence.previewId === currentPreviewId
+      ? selectedEvidence.ref
+      : null;
+  const activeHighlightedEvidenceRef =
+    highlightedEvidence.previewId === currentPreviewId
+      ? highlightedEvidence.ref
+      : null;
+
+  const provenanceRows = useMemo(
+    () => extractProvenanceFieldRows(preview?.payload, preview?.provenance),
+    [preview?.payload, preview?.provenance],
+  );
+
+  const selectedEvidenceBrief =
+    activeSelectedEvidenceRef && preview?.evidenceMap
+      ? (preview.evidenceMap[activeSelectedEvidenceRef] ?? null)
+      : null;
+
+  const replayDisabled = !canReplaySnapshot || previewRunning;
+  const replayTooltip = snapshotExpired
+    ? '当前快照已超过 24 小时有效期，请重新实时试跑后再重放'
+    : !canReplaySnapshot
+      ? '请先执行一次实时试跑以生成可重放快照'
+      : '使用上次保存的证据快照重跑 AI 与投影，不重新调用搜索或抓取接口';
 
   const handleCompileSuggestion = async () => {
     if (!server || !instruction.trim()) return;
@@ -236,7 +284,7 @@ export function WorkflowPreviewPanel({
         />
       ) : (
         <Space direction="vertical" size={8} style={{ width: '100%' }}>
-          <Space>
+          <Space wrap>
             <Button
               size="small"
               icon={<CopyOutlined />}
@@ -244,13 +292,219 @@ export function WorkflowPreviewPanel({
             >
               复制 JSON
             </Button>
+            {onTriggerReplayPreview ? (
+              <Tooltip title={replayTooltip}>
+                <span style={{ display: 'inline-block' }}>
+                  <Button
+                    size="small"
+                    icon={<RetweetOutlined />}
+                    disabled={replayDisabled}
+                    loading={previewRunning}
+                    onClick={onTriggerReplayPreview}
+                  >
+                    用本次快照重跑 AI（免重搜）
+                  </Button>
+                </span>
+              </Tooltip>
+            ) : null}
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               快照模型：{preview.usedModel ?? '未使用 AI / 未记录'}
             </Typography.Text>
           </Space>
+          {preview.inputMode === 'replay' && preview.diff !== null ? (
+            preview.diff.length === 0 ? (
+              <Alert
+                type="success"
+                showIcon
+                message="快照重跑结果与上次试跑完全一致（0 项字段变更）"
+              />
+            ) : (
+              <Alert
+                type="info"
+                showIcon
+                message={`快照重跑共变更 ${preview.diff.length} 项字段`}
+                description={
+                  <Space
+                    direction="vertical"
+                    size={2}
+                    style={{ width: '100%' }}
+                  >
+                    {preview.diff.slice(0, 6).map((entry) => (
+                      <Typography.Text
+                        key={entry.path}
+                        style={{ fontSize: 12, display: 'block' }}
+                      >
+                        <code>{entry.path}</code>：
+                        <Typography.Text type="secondary">
+                          {JSON.stringify(entry.before)}
+                        </Typography.Text>
+                        {' → '}
+                        <Typography.Text strong>
+                          {JSON.stringify(entry.after)}
+                        </Typography.Text>
+                      </Typography.Text>
+                    ))}
+                    {preview.diff.length > 6 ? (
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 12 }}
+                      >
+                        另有 {preview.diff.length - 6}{' '}
+                        项变更，可在「简报预览」查看完整对比
+                      </Typography.Text>
+                    ) : null}
+                  </Space>
+                }
+              />
+            )
+          ) : null}
           <pre className="wf-preview-json-pre">
             {JSON.stringify(preview.payload, null, 2)}
           </pre>
+          {provenanceRows.length > 0 ? (
+            <Card
+              size="small"
+              type="inner"
+              title="字段来源溯源（点击引用查看原文）"
+            >
+              <div className="wf-provenance-list">
+                {provenanceRows.map((row) => (
+                  <div key={row.pointer} className="wf-provenance-row">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="wf-provenance-path">
+                        {row.displayPath}
+                      </div>
+                      <div className="wf-provenance-val">{row.valueText}</div>
+                    </div>
+                    <Space wrap size={4}>
+                      {row.refs.map((ref) => (
+                        <Button
+                          key={ref}
+                          size="small"
+                          type={
+                            activeSelectedEvidenceRef === ref
+                              ? 'primary'
+                              : 'default'
+                          }
+                          onClick={() =>
+                            setSelectedEvidence({
+                              previewId: preview.previewId,
+                              ref:
+                                activeSelectedEvidenceRef === ref ? null : ref,
+                            })
+                          }
+                        >
+                          {ref}
+                        </Button>
+                      ))}
+                    </Space>
+                  </div>
+                ))}
+              </div>
+              {activeSelectedEvidenceRef ? (
+                <div className="wf-provenance-evidence-box">
+                  {selectedEvidenceBrief ? (
+                    <Space
+                      direction="vertical"
+                      size={4}
+                      style={{ width: '100%' }}
+                    >
+                      <Space
+                        wrap
+                        size={6}
+                        style={{
+                          width: '100%',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <Space wrap size={6}>
+                          <Tag color="blue">{selectedEvidenceBrief.ref}</Tag>
+                          <Tag>
+                            {selectedEvidenceBrief.sourceName ??
+                              selectedEvidenceBrief.source}
+                          </Tag>
+                          <Typography.Text strong>
+                            {selectedEvidenceBrief.title}
+                          </Typography.Text>
+                        </Space>
+                        <Space size={4}>
+                          <Button
+                            size="small"
+                            type="link"
+                            style={{ paddingInline: 4 }}
+                            onClick={() => {
+                              setHighlightedEvidence({
+                                previewId: preview.previewId,
+                                ref: selectedEvidenceBrief.ref,
+                              });
+                              setActiveTab('evidence');
+                            }}
+                          >
+                            在『证据快照』中定位
+                          </Button>
+                          <Button
+                            size="small"
+                            type="text"
+                            onClick={() =>
+                              setSelectedEvidence({
+                                previewId: preview.previewId,
+                                ref: null,
+                              })
+                            }
+                          >
+                            收起
+                          </Button>
+                        </Space>
+                      </Space>
+                      {selectedEvidenceBrief.excerpt ? (
+                        <Typography.Text
+                          type="secondary"
+                          style={{ display: 'block', fontSize: 12 }}
+                        >
+                          {selectedEvidenceBrief.excerpt}
+                        </Typography.Text>
+                      ) : null}
+                      <div className="wf-evidence-meta">
+                        <span>
+                          发布：
+                          {formatInTimezone(
+                            selectedEvidenceBrief.publishedAt,
+                            timezone,
+                          )}
+                        </span>
+                        <span>
+                          收录：
+                          {formatInTimezone(
+                            selectedEvidenceBrief.observedAt,
+                            timezone,
+                          )}
+                        </span>
+                        {selectedEvidenceBrief.canonicalUrl.startsWith(
+                          'http://',
+                        ) ||
+                        selectedEvidenceBrief.canonicalUrl.startsWith(
+                          'https://',
+                        ) ? (
+                          <a
+                            href={selectedEvidenceBrief.canonicalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            查看出处 ↗
+                          </a>
+                        ) : null}
+                      </div>
+                    </Space>
+                  ) : (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      未在当前证据快照中找到 {activeSelectedEvidenceRef}{' '}
+                      的原文摘录。
+                    </Typography.Text>
+                  )}
+                </div>
+              ) : null}
+            </Card>
+          ) : null}
         </Space>
       ),
     },
@@ -344,41 +598,57 @@ export function WorkflowPreviewPanel({
               </Descriptions.Item>
             </Descriptions>
             <div className="wf-evidence-list">
-              {Object.values(preview.evidenceMap).map((item) => (
-                <div key={item.ref} className="wf-evidence-item">
-                  <Space wrap size={6}>
-                    <Tag color="blue">{item.ref}</Tag>
-                    <Tag>{item.sourceName ?? item.source}</Tag>
-                    <Typography.Text strong>{item.title}</Typography.Text>
-                  </Space>
-                  {item.excerpt ? (
-                    <Typography.Text
-                      type="secondary"
-                      style={{ display: 'block', fontSize: 12, marginTop: 4 }}
-                    >
-                      {item.excerpt}
-                    </Typography.Text>
-                  ) : null}
-                  <div className="wf-evidence-meta">
-                    <span>
-                      发布：{formatInTimezone(item.publishedAt, timezone)}
-                    </span>
-                    <span>
-                      收录：{formatInTimezone(item.observedAt, timezone)}
-                    </span>
-                    {item.canonicalUrl.startsWith('http://') ||
-                    item.canonicalUrl.startsWith('https://') ? (
-                      <a
-                        href={item.canonicalUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
+              {Object.values(preview.evidenceMap).map((item) => {
+                const highlighted = activeHighlightedEvidenceRef === item.ref;
+                return (
+                  <div
+                    key={item.ref}
+                    className={`wf-evidence-item${highlighted ? ' is-highlighted' : ''}`}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() =>
+                      setHighlightedEvidence({
+                        previewId: preview.previewId,
+                        ref: highlighted ? null : item.ref,
+                      })
+                    }
+                  >
+                    <Space wrap size={6}>
+                      <Tag color={highlighted ? 'processing' : 'blue'}>
+                        {item.ref}
+                      </Tag>
+                      <Tag>{item.sourceName ?? item.source}</Tag>
+                      <Typography.Text strong>{item.title}</Typography.Text>
+                    </Space>
+                    {item.excerpt ? (
+                      <Typography.Text
+                        type="secondary"
+                        style={{ display: 'block', fontSize: 12, marginTop: 4 }}
                       >
-                        查看出处 ↗
-                      </a>
+                        {item.excerpt}
+                      </Typography.Text>
                     ) : null}
+                    <div className="wf-evidence-meta">
+                      <span>
+                        发布：{formatInTimezone(item.publishedAt, timezone)}
+                      </span>
+                      <span>
+                        收录：{formatInTimezone(item.observedAt, timezone)}
+                      </span>
+                      {item.canonicalUrl.startsWith('http://') ||
+                      item.canonicalUrl.startsWith('https://') ? (
+                        <a
+                          href={item.canonicalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          查看出处 ↗
+                        </a>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </Space>
         ),
@@ -513,6 +783,9 @@ export function WorkflowPreviewPanel({
           {preview && (
             <>
               <Tag color="blue">试跑 {preview.previewId.slice(-8)}</Tag>
+              {preview.inputMode === 'replay' && (
+                <Tag color="purple">快照回放</Tag>
+              )}
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 定义摘要：<code>{preview.draftHash.slice(0, 12)}</code>
               </Typography.Text>
@@ -523,18 +796,35 @@ export function WorkflowPreviewPanel({
           )}
           {previewRunning && <Tag color="processing">试跑进行中</Tag>}
         </Space>
-        {onTriggerLivePreview ? (
-          <Button
-            size="small"
-            type="primary"
-            ghost
-            icon={<PlayCircleOutlined />}
-            loading={previewRunning}
-            onClick={onTriggerLivePreview}
-          >
-            {preview ? '重新实时试跑' : '立即测试运行'}
-          </Button>
-        ) : null}
+        <Space wrap size={8}>
+          {onTriggerReplayPreview ? (
+            <Tooltip title={replayTooltip}>
+              <span style={{ display: 'inline-block' }}>
+                <Button
+                  size="small"
+                  icon={<RetweetOutlined />}
+                  disabled={replayDisabled}
+                  loading={previewRunning}
+                  onClick={onTriggerReplayPreview}
+                >
+                  用快照重跑 AI
+                </Button>
+              </span>
+            </Tooltip>
+          ) : null}
+          {onTriggerLivePreview ? (
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              icon={<PlayCircleOutlined />}
+              loading={previewRunning}
+              onClick={onTriggerLivePreview}
+            >
+              {preview ? '重新实时试跑' : '实时试跑'}
+            </Button>
+          ) : null}
+        </Space>
       </div>
 
       {preview && isPreviewStale ? (
