@@ -292,7 +292,7 @@ CLI 管理的是自己启动的进程（通过状态目录里的 PID），不会
 
 ## 发布到 npm（维护者）
 
-当前发布目标是 `0.6.0`：仓库 `package.json` 已改为 `0.6.0`，npm 上已发布的最新版本仍是 `0.5.1`。Agent Skill 的 `CLI_PIN` 暂时保持 `0.5.0`，等 `0.6.0` 在 npm 上确认可安装后再按「发布后：同步 Agent Skill 的 CLI 固定版本」统一升级。发布新版本前先确认版本号，并合并到 `main`：
+当前已发布 `0.6.0`（自定义简报工作流 AI 字段提取、单对象输出与试跑体验），Agent Skill 的 `CLI_PIN` / `cli-version` 已同步到 `0.6.0`。发布新版本前先确认版本号，并合并到 `main`：
 
 ```bash
 npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 major
