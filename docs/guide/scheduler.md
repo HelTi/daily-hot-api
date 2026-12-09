@@ -50,6 +50,8 @@ curl -X POST http://localhost:6689/api/scheduler/trigger \
 curl http://localhost:6689/api/scheduler/runs/<runId>
 ```
 
+管理后台「热点历史」页的「手动抓取」与「定时任务」页的手动触发走任务中心接口（`POST /api/admin/tasks/hot-data-fetch/run`），共用 `hot-data-fetch` 的 running 唯一锁与 `task_runs` 执行记录；已有抓取在执行时再次提交返回 `409 task_running`，即使自动调度停用也可以手动抓取。操作说明见[管理后台 · 热点历史](/guide/admin-console#热点历史)。
+
 ## 来源级配置
 
 来源配置保存在 MongoDB，包括是否启用、抓取间隔和最后抓取时间。

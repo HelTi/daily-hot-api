@@ -3,6 +3,7 @@
 > [!NOTE]
 > **Phase 1 与 Phase 2 均已落地实施（2026-12-09）**
 > 后端 BFF 聚合端点（`GET /api/admin/dashboard` 与 `GET /api/admin/dashboard/ingestion`）、前端总览页（L0–L3、纯 SVG 微可视化、自适应静默轮询与跨页下钻联动）均已完成并随单测与构建验证通过。
+> **实现与维护入口**：当前实现细节与维护要点见[管理后台与运行时配置](/development/admin-console)的「1.12 总览（Dashboard）」与「1.11 热点历史」小节；本文末尾的[第 7 节](#_7-实施落地与维护索引)汇总关键文件、接口缓存、测试命令与截图；面向使用者的说明见[管理后台使用指南](/guide/admin-console)。
 
 本文定义 `daily-hot-api` 管理后台（`/admin/`）新增首页「总览（Dashboard）」的产品定位、信息架构、视觉品味规范、交互细节与后端 BFF 聚合架构，作为前后端实施与后续维护的设计基线。
 
@@ -328,6 +329,8 @@ src/admin/dashboard/
 
 纯类型定义，零运行时依赖，供前后端共用：
 
+> **说明**：以下契约是设计稿草案，最终字段以 `src/admin/contracts.ts` 的 Dashboard 区段为准（实施时补充了 `DashboardOverallStatus`、`DashboardXPostsSummarySnapshot`、`DashboardTaskPulseRun`、`schedulePlan` / `cronExpression` 等字段，部分字段为可选）。维护契约时以代码为准并同步前端 `import type`，不要以本节草案为字段事实源。
+
 ```ts
 export type DashboardSectionStatus = 'ok' | 'degraded';
 
@@ -606,3 +609,79 @@ Dashboard 绝对不能拖慢线上热榜与简报业务，每项查询均需严�
    - `GET /api/admin/dashboard` 未登录返回 `401`，`ADMIN_MODE=off` 返回 `404`，响应带 `Cache-Control: no-store` 且无 CORS 头，响应体不含任何真实 API Key 或 Mongo/Redis 凭据；
    - `pnpm exec jest src/database/repositories/mongo-compatibility.spec.ts` 通过（确认新增聚合管道 100% 兼容 MongoDB 6.0）；
    - `pnpm run build`、`pnpm exec eslint "src/**/*.ts"`、`pnpm test`、`pnpm run test:admin`、`pnpm run pack:check` 全部通过，且前端新增代码打包体积增长 < 15 KB（gzip）。
+
+---
+
+## 7. 实施落地与维护索引
+
+前面 1–6 节保留为设计基线与验收依据；本节是落地后的**实现索引**，日常维护、排障和改字段时从这里进入。当前实现与维护要点的完整说明见[管理后台与运行时配置](/development/admin-console)的「1.12 总览（Dashboard）」与「1.11 热点历史」小节。
+
+### 7.1 关键文件
+
+| 位置 | 作用 |
+| --- | --- |
+| `src/admin/dashboard/admin-dashboard.controller.ts` | `GET /api/admin/dashboard` 与 `GET /api/admin/dashboard/ingestion`；`AdminModeGuard` → `AdminSessionGuard` 只读鉴权、`AdminNoStoreInterceptor`；非法 `range` 返回 `400 invalid_request` |
+| `src/admin/dashboard/admin-dashboard.service.ts` | 只读 BFF 聚合：`Promise.allSettled` 分区降级、15 秒 / 30 秒进程内缓存与 in-flight 合并、`refresh=1` 绕过读缓存、Redis ping 1.5 秒超时、模块门控与安全脱敏 |
+| `src/admin/dashboard/admin-dashboard.service.spec.ts` | Jest 单测：缓存与 refresh、分区降级、模块门控（不查禁用集合）、密钥不泄露、24h/7d 遥测与滞后来源、工作流 UTC 额度、近期动态 |
+| `src/admin/contracts.ts` | Dashboard 契约的**最终版本**：`AdminDashboardResponse` / `DashboardOverallStatus` / `DashboardKpiSummary` / `DashboardIngestionResponse` / `DashboardSystemHealth` / `DashboardQuotasSnapshot` 等；前端只能 `import type` 引用 |
+| `src/database/repositories/hot-item.repository.ts` | `getIngestionTelemetry(range)`（24h 24 桶 / 7d 7 桶 + Top 源）、`getRecentIngestionSummary()`（24h / 前 24h / 7 日 sparkline + `estimatedDocumentCount()` 总量），均带 30 秒缓存 |
+| `src/database/repositories/task-run.repository.ts`、`src/task-runs/task-runs.service.ts` | `findRecentByTaskKeys()`（每任务最近 14 条心跳）与 `summarizeWindow()`（近 24h 成功率、running 数、最近失败时间） |
+| `src/database/repositories/workflow-quota-usage.repository.ts`、`workflow.repository.ts` | `findByWorkflowIdsAndDate()` 按 UTC 日读取栏目额度；仅在 `workflowsEnabled` 时经 `WorkflowRepository.listAdmin()` 读取未归档栏目，绝不触碰 6 个 `autoCreate: false` 集合 |
+| `src/database/repositories/x-post-account.repository.ts`、`src/x-posts/x-posts.service.ts` | `getDashboardStats()`（监控账号统计带 `removedAt: null`）与 `getDashboardSummary()`；仅在 `xPostsEnabled` 时调用 |
+| `apps/admin-web/src/pages/dashboard/` | `DashboardPage.tsx`（L0–L3、自适应轮询、下钻）、`dashboardHelpers.ts`（纯函数格式化 / 微图表几何计算）、`components/` 下 `HeartbeatStrip.tsx` / `IngestionPulseChart.tsx` / `HairlineMeter.tsx` / `Sparkline.tsx` |
+| `apps/admin-web/src/pages/hot-history/`、`apps/admin-web/src/api/hotHistory.ts` | 下钻目标热点历史页（`?source=` 深链、`timestamp` 无效回退 `createdAt`、每页 20/50/100）与历史查询客户端 |
+| `apps/admin-web/src/routes.tsx` | `/dashboard` 默认路由与登录落地、`/hot-history` 路由及 `?source=` / `?taskKey=` 下钻参数解析 |
+| `docs/public/images/admin/dashboard.png`、`docs/public/images/admin/hot-history.png` | 后台总览与热点历史截图（见 7.5） |
+
+### 7.2 接口与缓存
+
+| 方法与路径 | 认证 | 缓存 / 备注 |
+| --- | --- | --- |
+| `GET /api/admin/dashboard` | 管理会话 Cookie（只读） | 进程内 **15 秒** + in-flight 合并；`refresh=1`（也接受 `true`）绕过读缓存重新聚合并透传刷新子缓存 |
+| `GET /api/admin/dashboard/ingestion?range=24h\|7d` | 管理会话 Cookie（只读） | 按 `range` 分别缓存 **30 秒**；`range` 缺省 `24h`，其它值 `400 invalid_request` |
+
+两个接口都返回 `Cache-Control: no-store`、不返回 CORS 头，响应体不含真实密钥 / 原始 Mongo、Redis 连接串。数据库侧 `getIngestionTelemetry` / `getRecentIngestionSummary` 另有 30 秒缓存，会被 `refresh=1` 一并绕过。接口冒烟步骤见[管理后台与运行时配置](/development/admin-console)第 10.10 节。
+
+### 7.3 前端交互
+
+- 登录后默认落地 `/admin/#/dashboard`，未知 hash 路由兜底重定向到总览；`/hot-history`、`/tasks?taskKey=` 等深链在登录后可恢复。
+- 首次拉 `GET /api/admin/dashboard`；切换采集窗口（`24h` ↔ `7d`）只调 `/dashboard/ingestion`，不重刷整页。
+- 自适应静默轮询：有任务 `running` 时 10 秒，全部空闲时 60 秒；`visibilitychange` 切后台暂停，切回且距上次更新超过 15 秒时补拉一次；静默刷新失败保留旧数据，只给温和提示。
+- 下钻：任务心跳 → `/tasks?taskKey=<key>`，采集 Top / 滞后来源 → `/hot-history?source=<source>`，其余处置入口由后端 `attention[].actionRoute` 下发。
+- 关闭 `X_POSTS_ENABLED` / 工作流时对应区块不渲染，也不产生失效路由。
+
+### 7.4 测试与验证
+
+```bash
+# 后端 Dashboard 单测（缓存 / 降级 / 门控 / 脱敏 / 遥测 / 额度 / 近期动态）
+# 以及 hotitems 新聚合管道的 MongoDB 6.0 兼容检查
+pnpm exec jest src/admin/dashboard src/database/repositories/mongo-compatibility.spec.ts
+
+# 前端纯函数单测（dashboardHelpers、hot-history 时间回退）
+pnpm run test:admin
+
+# 构建（服务端 + 管理后台静态资源）
+pnpm run build
+
+# VitePress 构建（死链与侧栏校验，发布前必跑）
+pnpm run docs:build
+```
+
+单测文件：`src/admin/dashboard/admin-dashboard.service.spec.ts`、`apps/admin-web/test/dashboardHelpers.spec.ts`、`apps/admin-web/test/hot-history-time.spec.ts`、`src/database/repositories/mongo-compatibility.spec.ts`。
+
+### 7.5 截图
+
+![管理后台总览](/images/admin/dashboard.png)
+
+总览：`docs/public/images/admin/dashboard.png`
+
+![热点历史](/images/admin/hot-history.png)
+
+热点历史：`docs/public/images/admin/hot-history.png`
+
+### 7.6 相关文档
+
+- 用户向说明：[管理后台使用指南](/guide/admin-console)、[历史热点](/guide/history)
+- 维护文档：[管理后台与运行时配置](/development/admin-console)（1.11 热点历史、1.12 总览）
+- 设计基线：本文（1–6 节）；5.3 节契约草案与最终 `src/admin/contracts.ts` 有差异时以代码为准
+- 数据库与聚合兼容：[数据库与缓存](/development/database-and-cache)

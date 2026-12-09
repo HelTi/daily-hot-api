@@ -6,7 +6,7 @@
 
 管理后台允许管理员在浏览器里修改一小部分运行时配置。配置不直接改 `.env`，也不改业务代码：后台把「覆盖项」写进 MongoDB，每个实例维护一份**只读快照**，业务请求从快照取值。实例重启后覆盖仍然生效。
 
-登录后侧栏提供运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口在模块启用后出现，简报工作流入口在工作流可用（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`）时出现。
+登录后默认落在总览（`/admin/#/dashboard`），侧栏提供热点历史（`/admin/#/hot-history`）、运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口常驻（模块关闭时页面显示启用说明），简报工作流入口在工作流可用（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`）时出现。
 
 ## 1. 功能与用户可见行为
 
@@ -110,9 +110,56 @@
 
 ### 1.11 热点历史
 
-页面位于 `apps/admin-web/src/pages/hot-history/`，入口为 `/admin/#/hot-history`。查询使用 `GET /api/history/search`，来源下拉读取 `GET /api/history/sources`，展示名称取自 `GET /hot-lists/all`。日期按浏览器时区展开为当天起止时间，再以 ISO 时间传给历史接口。Vite 开发代理将这些请求与 `/api/admin` 转发到同一 Nest 服务。
+页面位于 `apps/admin-web/src/pages/hot-history/`（`HotHistoryPage.tsx`、`HotHistoryHeader.tsx`、`hotHistoryTime.ts`），入口为 `/admin/#/hot-history`。查询使用公开的 `GET /api/history/search`，界面字段与查询参数一一对应：
 
-手动抓取复用 `POST /api/admin/tasks/hot-data-fetch/run`，使用后台会话、Origin 和 CSRF 校验，并与定时任务共用 `task_runs` 的并发锁及执行记录。页面通过 `GET /api/admin/tasks` 跟踪运行状态，完成后重新读取当前查询和历史来源。验证时可在已停用自动调度的环境中触发一次，核对状态、执行摘要以及结果自动刷新。
+| 界面 | 查询参数 | 说明 |
+| --- | --- | --- |
+| 关键词 | `keyword` | 匹配标题或描述，最长 100 字符 |
+| 来源 | `source` | 来源名；来源下拉读取 `GET /api/history/sources`，中文名取自 `GET /hot-lists/all` 的 `routes[].title`，未收录时显示原始 `source` |
+| 起止日期 | `startDate` / `endDate` | ISO 时间；选择器按**浏览器时区**把日期展开为当天 `startOf('day')` / `endOf('day')` 后再转 ISO，服务端按时刻过滤，不做时区换算 |
+| 分页 | `page` / `limit` | 默认每页 20，可切换 20 / 50 / 100；服务端返回 `{ data, total }` |
+| 排序 | `sortBy` / `sortOrder` | `sortBy` 取 `timestamp` 或 `title`，`sortOrder` 取 `asc` / `desc`，默认热点时间倒序 |
+
+热点时间列优先使用 `timestamp`（毫秒）；`timestamp` 缺失或非法时回退展示 `createdAt`（入库时间）并加「入库时间」标注，两者都不可用时显示 `—`（今日头条早期记录可能把话题 ID 写进 `timestamp`，所以不能直接当作时间）。Vite 开发代理把 `/api/admin`、`/api/history` 与 `/hot-lists/all` 转发到同一 Nest 服务。
+
+手动抓取复用 `POST /api/admin/tasks/hot-data-fetch/run`，使用后台会话、Origin 和 CSRF 校验，并与定时任务共用 `task_runs` 的并发锁及执行记录。接口返回 `202` 只表示已抢占执行权；已有抓取在跑时返回 `409`（`code: "task_running"`），页面按「正在执行」继续跟踪。拿到 `202`（或 `409`）后每 **3 秒**轮询 `GET /api/admin/tasks`，观察 `hot-data-fetch` 的 `lastRun.status`，从 `running` 变为终态后自动重新读取当前查询与来源列表，并展示成功/失败来源数。验证时可在已停用自动调度的环境中触发一次，核对状态、执行摘要以及结果自动刷新。
+
+登录后直接访问 `/admin/#/hot-history?source=<source>` 会以该来源预填筛选（`routes.tsx` 读取 `source` 查询参数传给 `HotHistoryPage.initialSource`）；总览页的采集 Top / 滞后来源可一步下钻到对应来源。
+
+### 1.12 总览（Dashboard）
+
+页面位于 `apps/admin-web/src/pages/dashboard/`（`DashboardPage.tsx`、`dashboardHelpers.ts`，以及 `components/` 下的 `HeartbeatStrip.tsx`、`IngestionPulseChart.tsx`、`HairlineMeter.tsx`、`Sparkline.tsx`），入口为 `/admin/#/dashboard`，同时是 `manage` 模式登录后的默认落地页与未知 hash 路由的兜底重定向。页面按 L0 态势顶栏（`overallStatus` / `headline` / 数据新鲜度）、L1 待处理事项（`attention`，健康时零占位）、L2 四张 KPI 卡（`kpi`）、L3 内容产出 / 任务心跳 / 采集脉搏 / 基础设施与额度布局；所有数据由服务端一次聚合返回，前端不并发拼 12+ 个接口。
+
+后端实现在 `src/admin/dashboard/`（`admin-dashboard.controller.ts`、`admin-dashboard.service.ts`、`admin-dashboard.service.spec.ts`），由 `AdminModule` 注册。两个**只读**接口：
+
+| 方法与路径 | 查询参数 | 语义与缓存 |
+| --- | --- | --- |
+| `GET /api/admin/dashboard` | `refresh=1`（也接受 `true`） | 完整总览快照，含默认 `24h` 采集遥测。进程内缓存 **15 秒** + in-flight 合并；`refresh=1` 绕过读缓存重新聚合，并把刷新意图透传给子缓存（热榜汇总与 24h 遥测） |
+| `GET /api/admin/dashboard/ingestion?range=24h\|7d` | `range` 缺省 `24h`，仅接受 `24h` / `7d`；`refresh=1` | 单独返回指定窗口的采集遥测：24h 为 24 个时间桶、7d 为 7 个日桶，附 Top 来源与滞后来源。按 `range` 分别缓存 **30 秒**（进程内 + in-flight 合并）；非法 `range` 返回 `400`（`code: "invalid_request"`） |
+
+鉴权与传输沿用管理后台只读链：`AdminModeGuard` → `AdminSessionGuard`（登录会话 Cookie），响应由 `AdminNoStoreInterceptor` 统一设置 `Cache-Control: no-store`，`/api/admin` 不下发任何 CORS 头。响应不包含真实密钥或原始 Mongo/Redis 连接串：`system.providers` 只返回模型名与各供应商是否已配置的布尔值，Mongo 目标只给脱敏预览，Redis 只给连通性、缓存模式与默认 TTL。
+
+聚合与降级：`buildDashboard()` 用 `Promise.allSettled` 并行执行任务域、热榜与来源域、24h 采集遥测、内容域、系统域、工作流额度域和近期动态域。任一子域抛错只把对应区块标为 `degraded`（`content` / `tasks` / `ingestion` 带 `status` 与 `error`），其余区块照常返回，前端按区块局部降级而不是整页报错。Redis 的 `ping` 由 `Promise.race` 包一层 **1.5 秒**超时，Redis 断连重连阶段挂起时按 `redis.connected=false` / `mode=memory-fallback` 降级返回，不拖慢整页。
+
+各数据域来源与模块门控：
+
+- **热榜与来源**：`HotItemRepository.getRecentIngestionSummary()`（近 24h 入库量、前 24h 对照、7 日 Sparkline、`estimatedDocumentCount()` 总量，30 秒缓存）与 `getIngestionTelemetry(range)`（24h / 7d 时间桶与按来源 Top 8）；来源启用数与滞后数来自 `SourceConfigRepository.findAll()` + `HotListsService` 来源元数据。滞后判定为「最近一次抓取距今超过 `max(2 × interval, 120)` 分钟」或「近 24h 零入库」，列表最多 20 个。
+- **定时任务**：`AdminTasksService.getTasks()` 提供实时状态与调度，`TaskRunRepository.findRecentByTaskKeys()` 每任务取最近 **14** 条心跳，`summarizeWindow()` 汇总近 24h 成功率与 running 数。
+- **今日内容**：`DailyBriefRepository` / `NewsBriefRepository` 按当日 `briefDate` 与已启用板块点查，沿用公开投影（不含 `rawInputItems` / `searchEvidence`）。
+- **工作流**：仅 `workflowsEnabled`（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`）时读取未归档栏目摘要与 UTC 日额度分桶；关闭时**完全不查询** 6 个 `autoCreate: false` 工作流集合。
+- **X 帖子**：仅 `xPostsEnabled`（`X_POSTS_ENABLED` 及运行时覆盖）时调用 `XPostsService.getDashboardSummary()`，账号统计走 `XPostAccountRepository.getDashboardStats()`，所有监控账号统计带 `removedAt: null`，已移出账号不计入。
+- **系统与基础设施**：`RuntimeSettingsService` 的快照状态 / 版本 / 覆盖数、`AdminDeploymentSettingsService` 的 `requiresRestart` 与脱敏 Mongo 目标、`CacheService.ping()`（1.5 秒超时）、进程 uptime / 内存 / Node 版本与服务器时区。
+- **近期动态**：`RuntimeSettingsRepository.findHistory()` 的配置变更 + `TaskRunsService` 中 `trigger=manual` 的手动触发记录，合并后按时间倒序取最多 **5** 条。
+
+前端交互：首次进入拉取 `GET /api/admin/dashboard`；切换采集窗口（`24h` ↔ `7d`）只请求轻量接口 `/ingestion`，不重刷整页。自适应静默轮询：有任务 `running` 时每 **10 秒**、全部空闲时每 **60 秒**；`document.visibilitychange` 切到后台立即暂停，切回且距上次更新超过 15 秒时补拉一次；静默刷新失败保留页面上已有数据，只在新鲜度旁提示。下钻全部走 hash 路由：任务心跳 → `/tasks?taskKey=<key>`、采集 Top / 滞后来源 → `/hot-history?source=<source>`，其余处置入口由后端下发的 `attention[].actionRoute` 决定。
+
+维护要点：
+
+- **不要在关闭工作流时查询工作流集合**：Dashboard 对 `WorkflowRepository` / `WorkflowQuotaUsageRepository` 的访问必须被 `workflowsEnabled` 门控（`@Optional()` 注入 + 显式判断），否则会在 6 个 `autoCreate: false` 集合上触发隐式建集合 / 建索引。
+- **不要在响应里返回密钥或原始连接串**：新增字段只能是布尔 `configured`、脱敏预览或进程状态；`admin-dashboard.service.spec.ts` 有专门的「不泄露密钥」用例，改聚合逻辑时同步维护。
+- **新增聚合操作符要过 MongoDB 6.0 兼容检查**：`hotitems` 的聚合管道（`$facet` / `$group` / `$floor` / `$divide` / `$subtract` 等）会被 `src/database/repositories/mongo-compatibility.spec.ts` 提取并与白名单比对，引入 6.0 之后的操作符或漏登记都会让该 spec 失败。
+
+本期总览没有新增集合、索引或环境变量：数据全部来自既有集合与进程状态，缓存只在进程内。截图见 `docs/public/images/admin/dashboard.png`。
 
 ## 2. 可以在后台修改的 17 个键
 
@@ -180,9 +227,14 @@
 | `src/task-schedules/`、`src/database/repositories/task-schedule.repository.ts` | 调度计划：结构化计划编译/校验、`task_schedules` 按版本读写、统一注册 CronJob，`read`/`manage` 实例 15 秒轮询同步 |
 | `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、调度配置、执行记录分页、手动触发与异步执行 |
 | `src/admin/workflows/`（`admin-workflows.controller.ts` / `admin-workflows.service.ts`） | 自定义简报工作流管理 API：栏目草稿、编辑草稿/布局、校验、编译、试跑、版本、上线、排期、运行、重试、撤回与伸缩；只在 `WORKFLOWS_ENABLED && ADMIN_MODE === 'manage'` 时可达 |
+| `src/admin/dashboard/admin-dashboard.controller.ts`、`admin-dashboard.service.ts` | 总览只读 BFF：`GET /api/admin/dashboard` 与 `/dashboard/ingestion`；15 秒 / 30 秒进程内缓存与 in-flight 合并、`Promise.allSettled` 分区降级、Redis ping 1.5 秒超时、模块门控与安全脱敏 |
+| `src/admin/dashboard/admin-dashboard.service.spec.ts` | 总览 Jest 单测：缓存与 refresh、分区降级、模块门控（不查禁用集合）、密钥不泄露、24h/7d 遥测、工作流额度、近期动态 |
+| `src/database/repositories/hot-item.repository.ts`、`task-run.repository.ts`、`workflow-quota-usage.repository.ts`、`x-post-account.repository.ts` | 总览的只读查询入口：`getRecentIngestionSummary` / `getIngestionTelemetry`、`findRecentByTaskKeys` / `summarizeWindow`、按 UTC 日读额度、账号统计（`removedAt: null`） |
 | `src/deployment-settings/` | 启动层部署配置：注册表/校验/脱敏、`deployment-settings.json` 原子读写（0600、`.bak` 备份）、`bootstrap()` 加载 |
 | `src/admin/deployment-settings/` | `GET/PATCH /api/admin/deployment-settings`、`POST .../test`；连接测试在 `deployment-connection.tester.ts` |
 | `apps/admin-web/` | 私有 React + Vite 工作区，构建产物复制到 `dist/admin-web/` |
+| `apps/admin-web/src/pages/dashboard/` | 总览页：L0–L3 布局、纯 SVG 微可视化组件（`HeartbeatStrip` / `IngestionPulseChart` / `HairlineMeter` / `Sparkline`）、10 秒 / 60 秒自适应轮询与页签可见性暂停、`/hot-history?source=` 与 `/tasks?taskKey=` 下钻 |
+| `apps/admin-web/src/pages/hot-history/`、`apps/admin-web/src/api/hotHistory.ts` | 热点历史检索页：筛选 / 分页 / 排序、`timestamp` 无效回退 `createdAt`、手动抓取 3 秒轮询与 `?source=` 深链；历史查询客户端（`GET /api/history/search`、来源列表、`/hot-lists/all` 中文名） |
 
 ### 3.2 数据流
 
@@ -225,6 +277,7 @@ AdminModeGuard（非 manage 直接 404）
 - 读设置（`GET /api/admin/settings`）会先向主库刷新一次版本，避免返回过期 `revision` 让用户白填；读操作不写文档。
 - 主库读取结果可应用恢复后的较早版本。文档不存在时恢复到版本 0 的启动配置。读取过程中已有新快照发布时，服务保留该快照。恢复完成前发起的写入若稍后才返回确认，服务会重新读取主库。
 - 存储暂时不可用时**不会清空已有快照**——已初始化的业务继续用最后一份验证通过的配置，恢复连接后主动刷新。
+- 总览是**只读 BFF 聚合**，不写任何集合：`GET /api/admin/dashboard` 在进程内缓存 15 秒（in-flight 合并）、`/dashboard/ingestion` 按 `range` 缓存 30 秒，`refresh=1` 绕过读缓存；各子域用 `Promise.allSettled` 隔离，单个子域失败只把对应区块标为 `degraded`，Redis 不可达时按 `memory-fallback` 降级，不影响其它接口。
 
 ## 4. 数据模型、索引与版本语义
 
@@ -325,6 +378,8 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | `200`，保存自动执行开关和执行计划，返回新版本 |
 | `GET /api/admin/tasks/runs?page=1&limit=20&taskKey=&status=` | Cookie | `200`，分页 `{ items, total, page, limit }`；`limit` 1–100 |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`） |
+| `GET /api/admin/dashboard?refresh=1` | Cookie | `200`，总览快照 `{ generatedAt, serverTimezone, overallStatus, headline, attention, kpi, content, tasks, ingestion, system, quotas, recentActivity }`；进程内缓存 15 秒，`refresh=1`（或 `true`）绕过读缓存 |
+| `GET /api/admin/dashboard/ingestion?range=24h\|7d` | Cookie | `200`，`{ range, generatedAt, status, buckets, topSources, staleSources }`；24h 24 桶 / 7d 7 桶，按 range 缓存 30 秒；非法 `range` 返回 `400 invalid_request` |
 
 错误体统一为 `{ code, message, fieldErrors?, currentRevision?, retryAfterSeconds? }`：
 
@@ -602,10 +657,10 @@ pnpm run dev:admin
 
 ### 8.1 前端实现（apps/admin-web）
 
-前端是 React 19 + **Ant Design 6** 的单页应用，运行依赖只有 `react`、`react-dom`、`antd`、`@ant-design/icons`。整体是正式后台形态：左侧固定 Sider 菜单（运行时配置 / 变更记录 / 定时任务）+ 右侧 Header/Content。
+前端是 React 19 + **Ant Design 6** 的单页应用，运行依赖只有 `react`、`react-dom`、`antd`、`@ant-design/icons`。整体是正式后台形态：左侧固定 Sider 菜单（总览、配置（运行时配置 / 部署配置）、变更记录、定时任务、热点历史、X 帖子；`workflowsEnabled` 时追加简报工作流）+ 右侧 Header/Content。
 
 - **布局与组件**：`src/routes.tsx` 用 antd `Layout`（Sider 宽 220、可折叠、窄屏自动收起；底部只有 GitHub 仓库入口（登录用户与退出在 Header 右上角的下拉菜单里））+ Header（折叠按钮、面包屑、用户下拉退出）+ Content（最大宽度 1200 居中）；页面使用 `Card` / `Table` / `Form` / `InputNumber` / `Switch` / `Select` / `Radio` / `Tag` / `Popconfirm` / `Alert` / `Skeleton` / `Result`。`src/main.tsx` 全局包 `ConfigProvider`（`zh_CN` 语言包 + 主题 token）与 antd `App`，站内反馈统一用 `App.useApp()` 的 `message` / `modal`（不使用静态方法）。
-- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/settings`、`/admin/#/deployment`、`/admin/#/history`、`/admin/#/tasks`、`/admin/#/x-posts*`；工作流启用后另有 `/admin/#/workflows`、`/admin/#/workflows/new`、`/admin/#/workflows/:id`、`/admin/#/workflows/:id/runs/:runId`。
+- **路由**：`src/router.tsx` 里自写的极简 hash 路由——用 `useSyncExternalStore` 订阅 `hashchange`，导出 `useRoute()` / `navigate()` / `Link`，**没有引入 react-router**。服务端只为 `/admin/` 提供静态入口、不做 history 回退，所以页面切换全部走 hash。URL 形态与设计稿一致：`/admin/#/login`、`/admin/#/dashboard`（登录后默认落地页）、`/admin/#/settings`、`/admin/#/deployment`、`/admin/#/history`、`/admin/#/tasks`、`/admin/#/hot-history`（支持 `?source=` 预填筛选）、`/admin/#/x-posts*`；工作流启用后另有 `/admin/#/workflows`、`/admin/#/workflows/new`、`/admin/#/workflows/:id`、`/admin/#/workflows/:id/runs/:runId`。
 - **交互**：设置页按模块分标签页、每页独立保存（只提交本页字段，切换标签页保留其他页草稿，标签页徽标与页面顶部展示未保存数量，当前标签页写入 `?tab=` 查询串）、每页可单独「放弃本页修改」、页面级「重新加载」二次确认后丢弃全部草稿；「显式继承 / 自定义」切换（自定义值等于启动值也能区分）、有序列表的上下移动与搜索添加、密钥字段用密码输入框且只展示「已配置 / 未配置」、`409` 时自动刷新并保留草稿、行内并列展示服务器值与本地草稿、离开页面用 antd `Modal.confirm` 提示、登录页刷新恢复会话、历史页按版本倒序展示并可逐项恢复继承；部署配置页展示当前进程连接值、启动层文件覆盖、文件路径与 revision，支持 Mongo/Redis 试连、脱敏密码/连接串、保存前二次确认并提示「重启后生效」。定时任务页通过标签切换任务概览和执行记录，手动触发和轮询见[第 7 节](#_7-定时任务中心)。
 - **契约**：通过 `apps/admin-web/tsconfig.json` 的路径别名 `@contracts` 引用 `src/admin/contracts.ts`，**只能 `import type`**；`contracts.ts` 不允许引入任何运行时依赖（否则服务端依赖会被打进浏览器包）。请求客户端在 `apps/admin-web/src/api/admin.ts`，统一处理同源 Cookie、内存中的 CSRF 令牌和错误映射。
 - **产物与分包**：antd 等基础依赖打入主 chunk（约 1.17 MB，gzip ≈ 377 KB），工作流页面按路由懒加载拆成独立 chunk（含 `WorkflowsPage-*.js`、`WorkflowCanvas-*.js` 与 `@xyflow/react`），非工作流路由首屏体积不因此增长；`pnpm run test:package` 会断言这些 chunk 在 npm tarball 内。CSS 约 3.4 KB。
@@ -828,6 +883,32 @@ curl -sS -b "$COOKIE" "$BASE/api/admin/settings" > /dev/null && echo "覆盖与�
 ```
 
 切回 `ADMIN_MODE=read` 并重启后，再执行 10.1 的 404 检查，同时确认业务接口仍按覆盖值运行；切回 `off` 并重启后，业务接口回到启动配置。
+
+### 10.10 总览（Dashboard）
+
+```bash
+# 未登录：401（说明 manage 模式生效）；响应同时带 Cache-Control: no-store、无 Access-Control-* 头
+curl -i -sS "$BASE/api/admin/dashboard"
+
+# 登录后：200，核对整体状态与各区块
+curl -sS -b "$COOKIE" "$BASE/api/admin/dashboard" \
+  | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const r=JSON.parse(s);console.log('overallStatus',r.overallStatus,'attention',r.attention.length);console.log('kpi',Object.keys(r.kpi).join(','));console.log('tasks',r.tasks.status,r.tasks.items.length);console.log('ingestion',r.ingestion.range,r.ingestion.buckets.length,r.ingestion.status);console.log('system',r.system.mongodb.connected,r.system.redis.mode,r.system.runtimeSettings.state);console.log('content',r.content.status,'daily',r.content.dailyBrief.status,'news',r.content.newsBrief.categories.length)})"
+
+# 400：range 只支持 24h / 7d（需要登录；未登录会先得到 401）
+curl -i -sS -b "$COOKIE" "$BASE/api/admin/dashboard/ingestion?range=30d"
+
+# 采集遥测：24h 应是 24 个桶，7d 应是 7 个日桶
+curl -sS -b "$COOKIE" "$BASE/api/admin/dashboard/ingestion?range=24h" \
+  | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const r=JSON.parse(s);console.log('buckets',r.buckets.length,'top',r.topSources.length,'stale',r.staleSources.length)})"
+curl -sS -b "$COOKIE" "$BASE/api/admin/dashboard/ingestion?range=7d" \
+  | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const r=JSON.parse(s);console.log('range',r.range,'buckets',r.buckets.length)})"
+
+# 强刷：refresh=1 绕过 15 秒读缓存，generatedAt 应更新
+curl -sS -b "$COOKIE" "$BASE/api/admin/dashboard?refresh=1" \
+  | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const r=JSON.parse(s);console.log('generatedAt',r.generatedAt,'overallStatus',r.overallStatus)})"
+```
+
+检查点：`overallStatus` 为 `healthy` / `warning` / `blocking`；`attention` 有阻塞或提醒时按级别排序、健康时为空数组；`content` 子域成功时 `status: "ok"`，当日简报未生成只是 `content.dailyBrief.status: "missing"`，不算整页降级；关闭 `WORKFLOWS_ENABLED` / `X_POSTS_ENABLED` 时 `content.workflows` 与 `quotas.xPosts` 不出现。在 `ADMIN_MODE=off` 的实例上重复上述检查应为 `404`。
 
 ## 11. 回退方案
 
