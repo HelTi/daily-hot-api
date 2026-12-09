@@ -70,6 +70,20 @@ export class WorkflowQuotaUsageRepository {
       .exec();
   }
 
+  /** 批量点查指定栏目列表在今日（UTC）的额度消耗分桶（命中主键 `_id` 索引）。 */
+  async findByWorkflowIdsAndDate(
+    workflowIds: readonly string[],
+    now: Date = new Date(),
+  ): Promise<WorkflowQuotaUsage[]> {
+    if (workflowIds.length === 0) return [];
+    const { dateUtc } = workflowQuotaUtcWindow(now);
+    const ids = workflowIds.map((id) => `${id}:${dateUtc}`);
+    return this.model
+      .find({ _id: { $in: ids } })
+      .lean<WorkflowQuotaUsage[]>()
+      .exec();
+  }
+
   /**
    * 跨日分桶原子预留额度：
    * 1. 幂等确保 `(workflowId, dateUtc)` 分桶存在；

@@ -37,7 +37,16 @@ export interface RecentIngestionSummary {
   totalCount: number;
 }
 
-const DAY_MS = 24 * 60 * 60_000;
+export interface IngestionTelemetryRaw {
+  startMs: number;
+  bucketMs: number;
+  bucketCount: number;
+  bucketCounts: number[];
+  sourceCounts: Array<{ source: string; count: number }>;
+}
+
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
 const RECENT_INGESTION_CACHE_MS = 30_000;
 
 const MIGRATION_DOC = 'docs/operations/hot-item-index-migration.md';
@@ -52,6 +61,14 @@ export class HotItemRepository implements OnApplicationBootstrap {
     expiresAt: number;
   };
   private ingestionInFlight?: Promise<RecentIngestionSummary>;
+  private telemetryCache = new Map<
+    '24h' | '7d',
+    { value: IngestionTelemetryRaw; expiresAt: number }
+  >();
+  private telemetryInFlight = new Map<
+    '24h' | '7d',
+    Promise<IngestionTelemetryRaw>
+  >();
   private statsVersion = 0;
 
   constructor(
@@ -329,6 +346,108 @@ export class HotItemRepository implements OnApplicationBootstrap {
     this.statsInFlight = undefined;
     this.ingestionCache = undefined;
     this.ingestionInFlight = undefined;
+    this.telemetryCache.clear();
+    this.telemetryInFlight.clear();
+  }
+
+  /**
+   * 后台 Dashboard 用的 24h / 7d 采集脉搏时间桶与来源写入排行（30 秒短缓存）。
+   */
+  async getIngestionTelemetry(
+    range: '24h' | '7d',
+    now: Date = new Date(),
+    options?: { bypassCache?: boolean },
+  ): Promise<IngestionTelemetryRaw> {
+    if (!options?.bypassCache) {
+      const cached = this.telemetryCache.get(range);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
+      }
+      const pending = this.telemetryInFlight.get(range);
+      if (pending) return pending;
+    }
+
+    const version = this.statsVersion;
+    const pending = this.loadIngestionTelemetry(range, now);
+    this.telemetryInFlight.set(range, pending);
+    try {
+      const result = await pending;
+      if (version === this.statsVersion) {
+        this.telemetryCache.set(range, {
+          value: result,
+          expiresAt: Date.now() + RECENT_INGESTION_CACHE_MS,
+        });
+      }
+      return result;
+    } finally {
+      if (this.telemetryInFlight.get(range) === pending) {
+        this.telemetryInFlight.delete(range);
+      }
+    }
+  }
+
+  private async loadIngestionTelemetry(
+    range: '24h' | '7d',
+    now: Date,
+  ): Promise<IngestionTelemetryRaw> {
+    const endMs = now.getTime();
+    const bucketMs = range === '24h' ? HOUR_MS : DAY_MS;
+    const bucketCount = range === '24h' ? 24 : 7;
+    const startMs =
+      range === '24h'
+        ? Math.floor(endMs / bucketMs) * bucketMs - 23 * bucketMs
+        : endMs - 7 * DAY_MS;
+
+    const facetRows = await this.hotItemModel.aggregate<{
+      buckets: Array<{ _id: number; count: number }>;
+      sources: Array<{ _id: string; count: number }>;
+    }>([
+      {
+        $match: {
+          timestamp: { $gte: startMs, $lte: endMs },
+        },
+      },
+      {
+        $facet: {
+          buckets: [
+            {
+              $group: {
+                _id: {
+                  $floor: {
+                    $divide: [{ $subtract: ['$timestamp', startMs] }, bucketMs],
+                  },
+                },
+                count: { $sum: 1 },
+              },
+            },
+          ],
+          sources: [
+            { $group: { _id: '$source', count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
+          ],
+        },
+      },
+    ]);
+
+    const facet = facetRows[0];
+    const bucketCounts = Array<number>(bucketCount).fill(0);
+    for (const row of facet?.buckets ?? []) {
+      if (typeof row._id !== 'number' || !Number.isFinite(row._id)) continue;
+      const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor(row._id)));
+      bucketCounts[idx] += row.count || 0;
+    }
+
+    const sourceCounts = (facet?.sources ?? [])
+      .filter((row) => typeof row._id === 'string' && row.count > 0)
+      .map((row) => ({ source: row._id, count: row.count }));
+
+    return {
+      startMs,
+      bucketMs,
+      bucketCount,
+      bucketCounts,
+      sourceCounts,
+    };
   }
 
   /**

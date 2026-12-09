@@ -19,6 +19,8 @@ import type {
   AdminTaskSchedulePreview,
   AdminTasksResponse,
   AdminTaskTriggerResponse,
+  DashboardIngestionRange,
+  DashboardIngestionResponse,
   TaskSchedulePlan,
   AdminXPostAccount,
   AdminXPostAccountCreate,
@@ -465,6 +467,18 @@ export function getDashboard(options?: {
 }): Promise<AdminDashboardResponse> {
   const query = options?.refresh ? '?refresh=1' : '';
   return request<AdminDashboardResponse>(`/dashboard${query}`);
+}
+
+/** 总览页采集遥测（支持切换 24h / 7d）。 */
+export function getDashboardIngestion(
+  range: DashboardIngestionRange,
+  options?: { refresh?: boolean },
+): Promise<DashboardIngestionResponse> {
+  const params = new URLSearchParams({ range });
+  if (options?.refresh) params.set('refresh', '1');
+  return request<DashboardIngestionResponse>(
+    `/dashboard/ingestion?${params.toString()}`,
+  );
 }
 
 /** 定时任务概览：实时调度状态 + 每个任务最近一次执行。 */

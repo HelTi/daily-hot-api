@@ -122,3 +122,58 @@ export function buildSparklinePath(
 
   return { linePath, areaPath };
 }
+
+export function formatUsd(amount: number): string {
+  if (!Number.isFinite(amount) || amount < 0) return '$0.00';
+  return `$${amount.toFixed(2)}`;
+}
+
+export interface PulseBarGeometry {
+  index: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hitX: number;
+  hitWidth: number;
+}
+
+export function computePulseBars(
+  counts: readonly number[],
+  svgWidth: number,
+  svgHeight: number,
+  options?: { topPadding?: number; bottomPadding?: number },
+): { maxCount: number; bars: PulseBarGeometry[] } {
+  if (counts.length === 0) {
+    return { maxCount: 0, bars: [] };
+  }
+
+  const topPadding = options?.topPadding ?? 16;
+  const bottomPadding = options?.bottomPadding ?? 24;
+  const plotHeight = Math.max(8, svgHeight - topPadding - bottomPadding);
+  const maxCount = Math.max(...counts, 0);
+  const slotWidth = svgWidth / counts.length;
+  const barWidth = Math.max(4, Math.min(34, slotWidth * 0.58));
+
+  const bars: PulseBarGeometry[] = counts.map((raw, index) => {
+    const count = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    const hitX = index * slotWidth;
+    const x = hitX + (slotWidth - barWidth) / 2;
+    const height =
+      maxCount > 0 && count > 0
+        ? Math.max(3, (count / maxCount) * plotHeight)
+        : 2;
+    const y = topPadding + plotHeight - height;
+    return {
+      index,
+      x: Math.round(x * 100) / 100,
+      y: Math.round(y * 100) / 100,
+      width: Math.round(barWidth * 100) / 100,
+      height: Math.round(height * 100) / 100,
+      hitX: Math.round(hitX * 100) / 100,
+      hitWidth: Math.round(slotWidth * 100) / 100,
+    };
+  });
+
+  return { maxCount, bars };
+}

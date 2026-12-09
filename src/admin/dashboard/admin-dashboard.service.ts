@@ -11,13 +11,20 @@ import {
   type RecentIngestionSummary,
 } from '../../database/repositories/hot-item.repository';
 import { NewsBriefRepository } from '../../database/repositories/news-brief.repository';
+import { RuntimeSettingsRepository } from '../../database/repositories/runtime-settings.repository';
 import { SourceConfigRepository } from '../../database/repositories/source-config.repository';
 import type { TaskRunRecord } from '../../database/repositories/task-run.repository';
+import {
+  WorkflowQuotaUsageRepository,
+  workflowQuotaUtcWindow,
+} from '../../database/repositories/workflow-quota-usage.repository';
+import { WorkflowRepository } from '../../database/repositories/workflow.repository';
 import { HotListsService } from '../../host-lists/hot-lists.service';
 import { listNewsCategoryProfiles } from '../../news-brief/categories/news-category.registry';
 import type { NewsCategoryProfile } from '../../news-brief/interfaces/news-brief.interface';
 import { NewsBriefConfigService } from '../../news-brief/news-brief.config';
 import { RuntimeSettingsService } from '../../runtime-settings/runtime-settings.service';
+import { SCHEDULED_TASKS } from '../../task-runs/task.registry';
 import { TaskRunsService } from '../../task-runs/task-runs.service';
 import { TaskSchedulesService } from '../../task-schedules/task-schedules.service';
 import { WorkflowsConfigService } from '../../workflows/workflows.config';
@@ -28,11 +35,18 @@ import type {
   AdminTaskKey,
   AdminTaskSummary,
   AdminWorkflowSummary,
+  DashboardActivityItem,
   DashboardAttentionItem,
   DashboardDailyBriefSnapshot,
+  DashboardIngestionBucket,
+  DashboardIngestionRange,
+  DashboardIngestionResponse,
+  DashboardIngestionStaleSource,
+  DashboardIngestionTopSource,
   DashboardKpiSummary,
   DashboardNewsBriefCategorySnapshot,
   DashboardOverallStatus,
+  DashboardQuotasSnapshot,
   DashboardSectionStatus,
   DashboardSystemHealth,
   DashboardTaskPulseItem,
@@ -45,10 +59,15 @@ import { AdminTasksService } from '../tasks/admin-tasks.service';
 import { AdminWorkflowsService } from '../workflows/admin-workflows.service';
 
 const DASHBOARD_CACHE_MS = 15_000;
+const INGESTION_CACHE_MS = 30_000;
 const REDIS_PING_TIMEOUT_MS = 1_500;
-const DAY_MS = 24 * 60 * 60_000;
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
 const HEARTBEAT_RUN_LIMIT = 14;
 const WORKFLOW_PREVIEW_LIMIT = 5;
+const TOP_SOURCES_LIMIT = 8;
+const STALE_SOURCES_LIMIT = 20;
+const RECENT_ACTIVITY_LIMIT = 5;
 const ATTENTION_Rank = { blocking: 0, warning: 1 } as const;
 
 @Injectable()
@@ -56,11 +75,20 @@ export class AdminDashboardService {
   private readonly logger = new Logger(AdminDashboardService.name);
   private cache?: { value: AdminDashboardResponse; expiresAt: number };
   private inFlight?: Promise<AdminDashboardResponse>;
+  private ingestionCache = new Map<
+    DashboardIngestionRange,
+    { value: DashboardIngestionResponse; expiresAt: number }
+  >();
+  private ingestionInFlight = new Map<
+    DashboardIngestionRange,
+    Promise<DashboardIngestionResponse>
+  >();
 
   constructor(
     private readonly configService: ConfigService,
     private readonly cacheService: CacheService,
     private readonly runtimeSettings: RuntimeSettingsService,
+    private readonly runtimeSettingsRepository: RuntimeSettingsRepository,
     private readonly hotListsService: HotListsService,
     private readonly hotItemRepository: HotItemRepository,
     private readonly sourceConfigRepository: SourceConfigRepository,
@@ -77,6 +105,9 @@ export class AdminDashboardService {
     @InjectConnection() private readonly mongoConnection: Connection,
     @Optional() private readonly workflowsConfig?: WorkflowsConfigService,
     @Optional() private readonly adminWorkflows?: AdminWorkflowsService,
+    @Optional() private readonly workflowRepository?: WorkflowRepository,
+    @Optional()
+    private readonly workflowQuotaUsageRepository?: WorkflowQuotaUsageRepository,
   ) {}
 
   async getDashboard(options?: {
@@ -106,19 +137,190 @@ export class AdminDashboardService {
     }
   }
 
+  async getIngestion(
+    range: DashboardIngestionRange,
+    options?: { refresh?: boolean },
+  ): Promise<DashboardIngestionResponse> {
+    const refresh = options?.refresh === true;
+    if (!refresh) {
+      const cached = this.ingestionCache.get(range);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
+      }
+      const pending = this.ingestionInFlight.get(range);
+      if (pending) return pending;
+    }
+
+    const pending = this.buildIngestion(range, refresh);
+    this.ingestionInFlight.set(range, pending);
+    try {
+      const result = await pending;
+      this.ingestionCache.set(range, {
+        value: result,
+        expiresAt: Date.now() + INGESTION_CACHE_MS,
+      });
+      return result;
+    } finally {
+      if (this.ingestionInFlight.get(range) === pending) {
+        this.ingestionInFlight.delete(range);
+      }
+    }
+  }
+
+  private async buildIngestion(
+    range: DashboardIngestionRange,
+    bypassCache: boolean,
+  ): Promise<DashboardIngestionResponse> {
+    const now = new Date();
+    const serverTimezone = this.taskSchedules.serverTimezone;
+    try {
+      const [telemetry, configs, recent24h] = await Promise.all([
+        this.hotItemRepository.getIngestionTelemetry(range, now, {
+          bypassCache,
+        }),
+        this.sourceConfigRepository.findAll(),
+        range === '7d'
+          ? this.hotItemRepository.getRecentIngestionSummary(now, {
+              bypassCache,
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const titleMap = new Map(
+        this.hotListsService
+          .getAllSourcesWithMetadata()
+          .map((item) => [item.name, item.title]),
+      );
+      const configBySource = new Map(configs.map((cfg) => [cfg.source, cfg]));
+
+      const buckets: DashboardIngestionBucket[] = telemetry.bucketCounts.map(
+        (count, index) => {
+          const startAtMs = telemetry.startMs + index * telemetry.bucketMs;
+          const endAtMs = startAtMs + telemetry.bucketMs;
+          return {
+            startAt: new Date(startAtMs).toISOString(),
+            endAt: new Date(endAtMs).toISOString(),
+            label: formatBucketLabel(startAtMs, range, serverTimezone),
+            count,
+          };
+        },
+      );
+
+      const topSources: DashboardIngestionTopSource[] = telemetry.sourceCounts
+        .slice(0, TOP_SOURCES_LIMIT)
+        .map((row) => {
+          const cfg = configBySource.get(row.source);
+          return {
+            source: row.source,
+            title: titleMap.get(row.source) ?? row.source,
+            count: row.count,
+            lastFetchAt: toIso(cfg?.lastFetchAt),
+          };
+        });
+
+      const count24hBySource = new Map<string, number>();
+      if (range === '24h') {
+        for (const row of telemetry.sourceCounts) {
+          count24hBySource.set(row.source, row.count);
+        }
+      }
+      const active24hSet = recent24h
+        ? new Set(recent24h.activeSources24h)
+        : new Set(count24hBySource.keys());
+
+      const registered = this.hotListsService.getAllSources();
+      const sourceNames =
+        registered.length > 0 ? registered : configs.map((cfg) => cfg.source);
+      const nowMs = now.getTime();
+      const staleSources: DashboardIngestionStaleSource[] = [];
+
+      for (const name of sourceNames) {
+        const cfg = configBySource.get(name);
+        if (cfg && cfg.enabled === false) continue;
+
+        const intervalMinutes =
+          cfg && Number.isFinite(cfg.interval) && cfg.interval > 0
+            ? cfg.interval
+            : 30;
+        const staleThresholdMs = Math.max(2 * intervalMinutes, 120) * 60_000;
+        const lastFetchMs = cfg?.lastFetchAt
+          ? new Date(cfg.lastFetchAt).getTime()
+          : Number.NaN;
+        const overdue =
+          !Number.isFinite(lastFetchMs) ||
+          nowMs - lastFetchMs > staleThresholdMs;
+        const count24h =
+          count24hBySource.get(name) ?? (active24hSet.has(name) ? 1 : 0);
+        const empty24h = !active24hSet.has(name);
+
+        if (overdue || empty24h) {
+          staleSources.push({
+            source: name,
+            title: titleMap.get(name) ?? name,
+            intervalMinutes,
+            lastFetchAt: toIso(cfg?.lastFetchAt),
+            count24h:
+              range === '24h' ? (count24hBySource.get(name) ?? 0) : count24h,
+            reason: overdue ? 'overdue' : 'empty_24h',
+          });
+        }
+      }
+
+      staleSources.sort((a, b) => {
+        if (a.reason !== b.reason) {
+          return a.reason === 'overdue' ? -1 : 1;
+        }
+        const aTime = a.lastFetchAt ? Date.parse(a.lastFetchAt) : 0;
+        const bTime = b.lastFetchAt ? Date.parse(b.lastFetchAt) : 0;
+        return aTime - bTime;
+      });
+
+      return {
+        range,
+        generatedAt: now.toISOString(),
+        status: 'ok',
+        buckets,
+        topSources,
+        staleSources: staleSources.slice(0, STALE_SOURCES_LIMIT),
+      };
+    } catch (error) {
+      const msg = errorMessage(error);
+      this.logger.warn(`Dashboard 采集遥测降级（${range}）：${msg}`);
+      return {
+        range,
+        generatedAt: now.toISOString(),
+        status: 'degraded',
+        error: msg,
+        buckets: [],
+        topSources: [],
+        staleSources: [],
+      };
+    }
+  }
+
   private async buildDashboard(
     bypassSubCaches: boolean,
   ): Promise<AdminDashboardResponse> {
     const now = new Date();
     const serverTimezone = this.taskSchedules.serverTimezone;
 
-    const [tasksResult, ingestionResult, contentResult, systemResult] =
-      await Promise.allSettled([
-        this.loadTasksDomain(now),
-        this.loadHotAndSourcesDomain(now, bypassSubCaches),
-        this.loadContentDomain(now),
-        this.loadSystemDomain(),
-      ]);
+    const [
+      tasksResult,
+      ingestionSummaryResult,
+      ingestionTelemetryResult,
+      contentResult,
+      systemResult,
+      workflowQuotasResult,
+      recentActivityResult,
+    ] = await Promise.allSettled([
+      this.loadTasksDomain(now),
+      this.loadHotAndSourcesDomain(now, bypassSubCaches),
+      this.getIngestion('24h', { refresh: bypassSubCaches }),
+      this.loadContentDomain(now),
+      this.loadSystemDomain(),
+      this.loadWorkflowQuotasDomain(now),
+      this.loadRecentActivityDomain(),
+    ]);
 
     const tasksSection =
       tasksResult.status === 'fulfilled'
@@ -137,9 +339,9 @@ export class AdminDashboardService {
             },
           };
 
-    const ingestion =
-      ingestionResult.status === 'fulfilled'
-        ? ingestionResult.value
+    const ingestionSummary =
+      ingestionSummaryResult.status === 'fulfilled'
+        ? ingestionSummaryResult.value
         : {
             summary: {
               count24h: 0,
@@ -152,6 +354,19 @@ export class AdminDashboardService {
             disabledCount: 0,
             active24h: 0,
             staleCount: 0,
+          };
+
+    const ingestion: DashboardIngestionResponse =
+      ingestionTelemetryResult.status === 'fulfilled'
+        ? ingestionTelemetryResult.value
+        : {
+            range: '24h',
+            generatedAt: now.toISOString(),
+            status: 'degraded',
+            error: errorMessage(ingestionTelemetryResult.reason),
+            buckets: [],
+            topSources: [],
+            staleSources: [],
           };
 
     const content =
@@ -180,14 +395,24 @@ export class AdminDashboardService {
         ? systemResult.value
         : this.fallbackSystemHealth(serverTimezone);
 
+    const workflowQuotas =
+      workflowQuotasResult.status === 'fulfilled'
+        ? workflowQuotasResult.value
+        : undefined;
+
+    const recentActivity: DashboardActivityItem[] =
+      recentActivityResult.status === 'fulfilled'
+        ? recentActivityResult.value
+        : [];
+
     if (tasksResult.status === 'rejected') {
       this.logger.warn(
         `Dashboard 任务域降级：${errorMessage(tasksResult.reason)}`,
       );
     }
-    if (ingestionResult.status === 'rejected') {
+    if (ingestionSummaryResult.status === 'rejected') {
       this.logger.warn(
-        `Dashboard 热榜域降级：${errorMessage(ingestionResult.reason)}`,
+        `Dashboard 热榜域降级：${errorMessage(ingestionSummaryResult.reason)}`,
       );
     }
     if (contentResult.status === 'rejected') {
@@ -200,6 +425,16 @@ export class AdminDashboardService {
         `Dashboard 系统域降级：${errorMessage(systemResult.reason)}`,
       );
     }
+    if (workflowQuotasResult.status === 'rejected') {
+      this.logger.warn(
+        `Dashboard 工作流额度域降级：${errorMessage(workflowQuotasResult.reason)}`,
+      );
+    }
+    if (recentActivityResult.status === 'rejected') {
+      this.logger.warn(
+        `Dashboard 近期动态域降级：${errorMessage(recentActivityResult.reason)}`,
+      );
+    }
 
     const hotTask = tasksSection.summaries.find(
       (task) => task.key === 'hot-data-fetch',
@@ -208,20 +443,20 @@ export class AdminDashboardService {
 
     const kpi: DashboardKpiSummary = {
       hotItems24h: {
-        count: ingestion.summary.count24h,
-        previousCount: ingestion.summary.previousCount24h,
+        count: ingestionSummary.summary.count24h,
+        previousCount: ingestionSummary.summary.previousCount24h,
         deltaPercent: computeDeltaPercent(
-          ingestion.summary.count24h,
-          ingestion.summary.previousCount24h,
+          ingestionSummary.summary.count24h,
+          ingestionSummary.summary.previousCount24h,
         ),
-        totalCount: ingestion.summary.totalCount,
-        sparkline7d: ingestion.summary.sparkline7d,
+        totalCount: ingestionSummary.summary.totalCount,
+        sparkline7d: ingestionSummary.summary.sparkline7d,
       },
       sourcesHealth: {
-        active24h: ingestion.active24h,
-        enabledCount: ingestion.enabledCount,
-        disabledCount: ingestion.disabledCount,
-        staleCount: ingestion.staleCount,
+        active24h: ingestionSummary.active24h,
+        enabledCount: ingestionSummary.enabledCount,
+        disabledCount: ingestionSummary.disabledCount,
+        staleCount: ingestionSummary.staleCount,
         lastFetchAt: hotLastRun?.finishedAt ?? hotLastRun?.startedAt ?? null,
         lastFetchDurationMs: hotLastRun?.durationMs ?? null,
       },
@@ -248,6 +483,11 @@ export class AdminDashboardService {
       tasksSection.summaries,
     );
 
+    const quotas: DashboardQuotasSnapshot = {
+      ...(content.xPosts ? { xPosts: content.xPosts } : {}),
+      ...(workflowQuotas ? { workflows: workflowQuotas } : {}),
+    };
+
     return {
       generatedAt: now.toISOString(),
       serverTimezone,
@@ -268,7 +508,10 @@ export class AdminDashboardService {
         ...(tasksSection.error ? { error: tasksSection.error } : {}),
         items: tasksSection.items,
       },
+      ingestion,
       system,
+      quotas,
+      recentActivity,
     };
   }
 
@@ -558,6 +801,189 @@ export class AdminDashboardService {
         socialDataConfigured: Boolean(this.xPostsConfig.apiKey?.trim()),
       },
     };
+  }
+
+  private async loadWorkflowQuotasDomain(
+    now: Date,
+  ): Promise<DashboardQuotasSnapshot['workflows'] | undefined> {
+    if (
+      this.workflowsConfig?.manageEnabled !== true ||
+      !this.workflowRepository ||
+      !this.workflowQuotaUsageRepository
+    ) {
+      return undefined;
+    }
+
+    const workflows = await this.workflowRepository.listAdmin({
+      includeArchived: false,
+    });
+    const { dateUtc, resetsAt } = workflowQuotaUtcWindow(now);
+    const usages =
+      await this.workflowQuotaUsageRepository.findByWorkflowIdsAndDate(
+        workflows.map((wf) => wf._id),
+        now,
+      );
+    const usageByWorkflowId = new Map(usages.map((u) => [u.workflowId, u]));
+
+    let searchUsed = 0;
+    let searchLimit = 0;
+    let articleReadUsed = 0;
+    let articleReadLimit = 0;
+    let modelUsed = 0;
+    let modelLimit = 0;
+
+    const tightCandidates: Array<{
+      id: string;
+      name: string;
+      highestKind: 'search' | 'articleRead' | 'model';
+      used: number;
+      limit: number;
+      ratio: number;
+    }> = [];
+
+    for (const wf of workflows) {
+      const limits = wf.dailyLimits ?? {
+        searchCalls: 20,
+        articleReads: 40,
+        modelCalls: 10,
+      };
+      const usage = usageByWorkflowId.get(wf._id);
+      const sUsed = usage?.searchUsed ?? 0;
+      const aUsed = usage?.articleReadUsed ?? 0;
+      const mUsed = usage?.modelUsed ?? 0;
+
+      searchUsed += sUsed;
+      searchLimit += limits.searchCalls;
+      articleReadUsed += aUsed;
+      articleReadLimit += limits.articleReads;
+      modelUsed += mUsed;
+      modelLimit += limits.modelCalls;
+
+      const checks: Array<{
+        kind: 'search' | 'articleRead' | 'model';
+        used: number;
+        limit: number;
+      }> = [
+        { kind: 'search', used: sUsed, limit: limits.searchCalls },
+        { kind: 'articleRead', used: aUsed, limit: limits.articleReads },
+        { kind: 'model', used: mUsed, limit: limits.modelCalls },
+      ];
+
+      let best: {
+        kind: 'search' | 'articleRead' | 'model';
+        used: number;
+        limit: number;
+        ratio: number;
+      } | null = null;
+      for (const c of checks) {
+        if (c.limit <= 0) continue;
+        const ratio = c.used / c.limit;
+        if (!best || ratio > best.ratio) {
+          best = { ...c, ratio };
+        }
+      }
+      if (best && best.ratio >= 0.7) {
+        tightCandidates.push({
+          id: wf._id,
+          name: wf.name,
+          highestKind: best.kind,
+          used: best.used,
+          limit: best.limit,
+          ratio: best.ratio,
+        });
+      }
+    }
+
+    tightCandidates.sort((a, b) => b.ratio - a.ratio);
+
+    return {
+      dateUtc,
+      resetsAt: resetsAt.toISOString(),
+      totals: {
+        searchUsed,
+        searchLimit,
+        articleReadUsed,
+        articleReadLimit,
+        modelUsed,
+        modelLimit,
+      },
+      tightWorkflows: tightCandidates
+        .slice(0, 2)
+        .map(({ id, name, highestKind, used, limit }) => ({
+          id,
+          name,
+          highestKind,
+          used,
+          limit,
+        })),
+    };
+  }
+
+  private async loadRecentActivityDomain(): Promise<DashboardActivityItem[]> {
+    const [historyChanges, manualRuns] = await Promise.all([
+      this.runtimeSettingsRepository.findHistory(RECENT_ACTIVITY_LIMIT),
+      this.taskRunsService.listRuns({
+        page: 1,
+        limit: RECENT_ACTIVITY_LIMIT,
+        trigger: 'manual',
+      }),
+    ]);
+
+    const items: DashboardActivityItem[] = [];
+
+    for (const change of historyChanges) {
+      const at = toIso(change.at);
+      if (!at) continue;
+      const setKeys = change.setKeys ?? [];
+      const resetKeys = change.resetKeys ?? [];
+      const actions: string[] = [];
+      if (setKeys.length > 0) actions.push(`修改 ${setKeys.join('、')}`);
+      if (resetKeys.length > 0) actions.push(`恢复 ${resetKeys.join('、')}`);
+
+      items.push({
+        id: `setting:${change.revision}:${at}`,
+        kind: 'setting_change',
+        at,
+        actor: change.actor || 'admin',
+        title: `运行时配置 v${change.revision}`,
+        detail: actions.join('；') || '更新配置覆盖',
+        route: '/history',
+      });
+    }
+
+    for (const run of manualRuns.items) {
+      const at = run.startedAt.toISOString();
+      const summaryPreview = formatTaskRunSummaryPreview(
+        run.taskKey as AdminTaskKey,
+        run.summary,
+      );
+      const taskRoute = run.taskKey.startsWith('workflow/')
+        ? `/workflows/${encodeURIComponent(run.taskKey.slice('workflow/'.length))}`
+        : `/tasks?taskKey=${encodeURIComponent(run.taskKey)}`;
+      const label =
+        run.taskKey.startsWith('workflow/') &&
+        typeof run.summary?.workflowName === 'string' &&
+        run.summary.workflowName.trim() !== ''
+          ? run.summary.workflowName
+          : resolveTaskLabel(run.taskKey);
+
+      items.push({
+        id: `manual:${run.id}`,
+        kind: 'manual_task_run',
+        at,
+        actor: run.actor || 'admin',
+        title: `手动触发 ${label}`,
+        detail: run.error
+          ? truncateText(run.error, 80)
+          : (summaryPreview ??
+            (run.status === 'running' ? '正在执行…' : '执行完成')),
+        status: run.status,
+        route: taskRoute,
+      });
+    }
+
+    items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    return items.slice(0, RECENT_ACTIVITY_LIMIT);
   }
 
   private safeNewsCategories(): NewsCategoryProfile[] {
@@ -1029,6 +1455,38 @@ function formatTaskRunSummaryPreview(
 
   const text = parts.join(' · ').trim();
   return text ? truncateText(text, 80) : undefined;
+}
+
+function resolveTaskLabel(taskKey: string): string {
+  const def = SCHEDULED_TASKS.find((item) => item.key === taskKey);
+  return def?.label ?? taskKey;
+}
+
+function formatBucketLabel(
+  startAtMs: number,
+  range: DashboardIngestionRange,
+  timeZone: string,
+): string {
+  const date = new Date(startAtMs);
+  try {
+    if (range === '24h') {
+      return new Intl.DateTimeFormat('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        timeZone,
+      }).format(date);
+    }
+    return new Intl.DateTimeFormat('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      timeZone,
+    }).format(date);
+  } catch {
+    return range === '24h'
+      ? date.toISOString().slice(11, 16)
+      : date.toISOString().slice(5, 10);
+  }
 }
 
 function truncateText(text: string, maxLength: number): string {

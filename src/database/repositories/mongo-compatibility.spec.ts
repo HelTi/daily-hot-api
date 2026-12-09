@@ -181,8 +181,10 @@ describe('hot item aggregation pipelines stay MongoDB 6.0 compatible', () => {
 
     await repository.getStats();
     await repository.getRecentIngestionSummary();
+    await repository.getIngestionTelemetry('24h');
+    await repository.getIngestionTelemetry('7d');
 
-    expect(capturedPipelines).toHaveLength(2);
+    expect(capturedPipelines).toHaveLength(4);
     const allowed = new Set([
       '$match',
       '$facet',

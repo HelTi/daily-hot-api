@@ -83,6 +83,13 @@ function createHarness(opts?: {
   workflowItems?: AdminWorkflowSummary[];
   hotStatsError?: Error;
   xBlockedUntil?: string | null;
+  sourceConfigs?: Array<{
+    source: string;
+    enabled: boolean;
+    interval: number;
+    lastFetchAt: Date | null;
+  }>;
+  recentActivityError?: Error;
 }) {
   const now = new Date();
   const tasks = opts?.tasks ?? [
@@ -133,18 +140,41 @@ function createHarness(opts?: {
           sparkline7d: [100, 200, 300, 400, 500, 600, 700],
           totalCount: 142_800,
         }),
+    getIngestionTelemetry: opts?.hotStatsError
+      ? jest.fn().mockRejectedValue(opts.hotStatsError)
+      : jest.fn().mockImplementation((range: '24h' | '7d') =>
+          Promise.resolve({
+            startMs:
+              now.getTime() -
+              (range === '24h' ? 24 * 3600_000 : 7 * 86_400_000),
+            bucketMs: range === '24h' ? 3600_000 : 86_400_000,
+            bucketCount: range === '24h' ? 24 : 7,
+            bucketCounts: Array<number>(range === '24h' ? 24 : 7).fill(10),
+            sourceCounts: [
+              { source: 'weibo', count: 200 },
+              { source: 'zhihu', count: 100 },
+            ],
+          }),
+        ),
   };
 
   const sourceConfigRepository = {
-    findAll: jest.fn().mockResolvedValue([
-      { source: 'weibo', enabled: true, interval: 30, lastFetchAt: now },
-      { source: 'zhihu', enabled: true, interval: 30, lastFetchAt: now },
-      { source: 'tieba', enabled: false, interval: 30, lastFetchAt: now },
-    ]),
+    findAll: jest.fn().mockResolvedValue(
+      opts?.sourceConfigs ?? [
+        { source: 'weibo', enabled: true, interval: 30, lastFetchAt: now },
+        { source: 'zhihu', enabled: true, interval: 30, lastFetchAt: now },
+        { source: 'tieba', enabled: false, interval: 30, lastFetchAt: now },
+      ],
+    ),
   };
 
   const hotListsService = {
     getAllSources: jest.fn().mockReturnValue(['weibo', 'zhihu', 'tieba']),
+    getAllSourcesWithMetadata: jest.fn().mockReturnValue([
+      { name: 'weibo', title: '微博热搜' },
+      { name: 'zhihu', title: '知乎热榜' },
+      { name: 'tieba', title: '贴吧热议' },
+    ]),
   };
 
   const dailyBriefRepository = {
@@ -178,6 +208,34 @@ function createHarness(opts?: {
       runningCount: 0,
       lastFailureAt: new Date(now.getTime() - 3600_000),
     }),
+    listRuns: opts?.recentActivityError
+      ? jest.fn().mockRejectedValue(opts.recentActivityError)
+      : jest.fn().mockResolvedValue({
+          items: [
+            makeTaskRun({
+              id: 'manual-1',
+              taskKey: 'hot-data-fetch',
+              trigger: 'manual',
+              actor: 'admin',
+              startedAt: new Date(now.getTime() - 2 * 60_000),
+            }),
+          ],
+          total: 1,
+        }),
+  };
+
+  const runtimeSettingsRepository = {
+    findHistory: opts?.recentActivityError
+      ? jest.fn().mockRejectedValue(opts.recentActivityError)
+      : jest.fn().mockResolvedValue([
+          {
+            revision: 7,
+            at: new Date(now.getTime() - 5 * 60_000),
+            actor: 'admin',
+            setKeys: ['AI_MODEL'],
+            resetKeys: [],
+          },
+        ]),
   };
 
   const taskSchedules = {
@@ -287,6 +345,38 @@ function createHarness(opts?: {
     }),
   };
 
+  const workflowRepository = {
+    listAdmin: jest.fn().mockResolvedValue([
+      {
+        _id: 'wf-1',
+        name: 'AI 工具周报',
+        dailyLimits: { searchCalls: 20, articleReads: 40, modelCalls: 10 },
+      },
+      {
+        _id: 'wf-2',
+        name: '政策速递',
+        dailyLimits: { searchCalls: 10, articleReads: 20, modelCalls: 10 },
+      },
+    ]),
+  };
+
+  const workflowQuotaUsageRepository = {
+    findByWorkflowIdsAndDate: jest.fn().mockResolvedValue([
+      {
+        workflowId: 'wf-1',
+        searchUsed: 16,
+        articleReadUsed: 10,
+        modelUsed: 4,
+      },
+      {
+        workflowId: 'wf-2',
+        searchUsed: 2,
+        articleReadUsed: 5,
+        modelUsed: 9,
+      },
+    ]),
+  };
+
   const mongoConnection = {
     readyState: ConnectionStates.connected,
   };
@@ -295,6 +385,7 @@ function createHarness(opts?: {
     configService as never,
     cacheService as never,
     runtimeSettings as never,
+    runtimeSettingsRepository as never,
     hotListsService as never,
     hotItemRepository as never,
     sourceConfigRepository as never,
@@ -311,6 +402,8 @@ function createHarness(opts?: {
     mongoConnection as never,
     workflowsConfig as never,
     adminWorkflows as never,
+    workflowRepository as never,
+    workflowQuotaUsageRepository as never,
   );
 
   return {
@@ -318,6 +411,8 @@ function createHarness(opts?: {
     hotItemRepository,
     adminWorkflows,
     xPostsService,
+    workflowRepository,
+    workflowQuotaUsageRepository,
   };
 }
 
@@ -429,16 +524,28 @@ describe('AdminDashboardService', () => {
   });
 
   it('respects module gates and never queries disabled workflows or x-posts', async () => {
-    const { service, adminWorkflows, xPostsService } = createHarness({
+    const {
+      service,
+      adminWorkflows,
+      xPostsService,
+      workflowRepository,
+      workflowQuotaUsageRepository,
+    } = createHarness({
       workflowsEnabled: false,
       xPostsEnabled: false,
     });
 
     const result = await service.getDashboard();
     expect(adminWorkflows.listWorkflows).not.toHaveBeenCalled();
+    expect(workflowRepository.listAdmin).not.toHaveBeenCalled();
+    expect(
+      workflowQuotaUsageRepository.findByWorkflowIdsAndDate,
+    ).not.toHaveBeenCalled();
     expect(xPostsService.getDashboardSummary).not.toHaveBeenCalled();
     expect(result.content.workflows).toBeUndefined();
     expect(result.content.xPosts).toBeUndefined();
+    expect(result.quotas.workflows).toBeUndefined();
+    expect(result.quotas.xPosts).toBeUndefined();
   });
 
   it('never leaks raw provider secrets in response JSON', async () => {
@@ -453,5 +560,105 @@ describe('AdminDashboardService', () => {
     expect(serialized).not.toContain('sd-SECRET-SOCIALDATA-KEY-99999');
     expect(result.system.providers.openaiConfigured).toBe(true);
     expect(result.system.providers.socialDataConfigured).toBe(true);
+  });
+
+  it('builds ingestion telemetry for 24h and 7d, classifies stale sources, and honors cache bypass', async () => {
+    const now = Date.now();
+    const { service, hotItemRepository } = createHarness({
+      sourceConfigs: [
+        {
+          source: 'weibo',
+          enabled: true,
+          interval: 30,
+          lastFetchAt: new Date(now - 10 * 60_000),
+        },
+        {
+          source: 'zhihu',
+          enabled: true,
+          interval: 30,
+          // 超过 max(2 * 30, 120) = 120 分钟未刷新 -> overdue
+          lastFetchAt: new Date(now - 180 * 60_000),
+        },
+        { source: 'tieba', enabled: false, interval: 30, lastFetchAt: null },
+      ],
+    });
+
+    const res24 = await service.getIngestion('24h');
+    expect(res24.status).toBe('ok');
+    expect(res24.buckets).toHaveLength(24);
+    expect(res24.topSources[0]).toMatchObject({
+      source: 'weibo',
+      title: '微博热搜',
+      count: 200,
+    });
+    expect(res24.staleSources).toEqual([
+      expect.objectContaining({
+        source: 'zhihu',
+        title: '知乎热榜',
+        reason: 'overdue',
+      }),
+    ]);
+
+    // 缓存命中
+    expect(await service.getIngestion('24h')).toBe(res24);
+    expect(hotItemRepository.getIngestionTelemetry).toHaveBeenCalledTimes(1);
+
+    // 7d 独立查询
+    const res7d = await service.getIngestion('7d', { refresh: true });
+    expect(res7d.buckets).toHaveLength(7);
+    expect(hotItemRepository.getIngestionTelemetry).toHaveBeenLastCalledWith(
+      '7d',
+      expect.any(Date),
+      { bypassCache: true },
+    );
+  });
+
+  it('aggregates workflow UTC quotas, tight workflows, and merges recent activities in descending order', async () => {
+    const { service } = createHarness({
+      workflowsEnabled: true,
+      xPostsEnabled: true,
+    });
+
+    const result = await service.getDashboard();
+    expect(result.quotas.workflows?.totals).toEqual({
+      searchUsed: 18,
+      searchLimit: 30,
+      articleReadUsed: 15,
+      articleReadLimit: 60,
+      modelUsed: 13,
+      modelLimit: 20,
+    });
+    expect(result.quotas.workflows?.tightWorkflows).toEqual([
+      {
+        id: 'wf-2',
+        name: '政策速递',
+        highestKind: 'model',
+        used: 9,
+        limit: 10,
+      },
+      {
+        id: 'wf-1',
+        name: 'AI 工具周报',
+        highestKind: 'search',
+        used: 16,
+        limit: 20,
+      },
+    ]);
+
+    expect(result.recentActivity).toHaveLength(2);
+    expect(result.recentActivity[0].kind).toBe('manual_task_run');
+    expect(result.recentActivity[0].title).toBe('手动触发 热榜抓取');
+    expect(result.recentActivity[1].kind).toBe('setting_change');
+    expect(result.recentActivity[1].route).toBe('/history');
+  });
+
+  it('keeps dashboard ok when recent activity query fails', async () => {
+    const { service } = createHarness({
+      recentActivityError: new Error('history unavailable'),
+    });
+
+    const result = await service.getDashboard();
+    expect(result.recentActivity).toEqual([]);
+    expect(result.overallStatus).toBe('healthy');
   });
 });

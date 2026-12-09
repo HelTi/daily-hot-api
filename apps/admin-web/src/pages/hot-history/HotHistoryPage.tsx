@@ -26,6 +26,7 @@ import {
   type HotHistoryQuery,
 } from '../../api/hotHistory';
 import { useRequest } from '../../hooks/useRequest';
+import { navigate } from '../../router';
 import { formatDateTime } from '../../utils/format';
 import { HotHistoryHeader } from './HotHistoryHeader';
 import { getHotHistoryTime } from './hotHistoryTime';
@@ -79,11 +80,17 @@ function HotHistoryTitle({ item }: { item: HotHistoryItem }) {
   );
 }
 
-export function HotHistoryPage() {
+export function HotHistoryPage({
+  initialSource,
+}: {
+  initialSource?: string;
+} = {}) {
   const [form] = Form.useForm<FilterFields>();
   const startDate = Form.useWatch('startDate', form);
   const endDate = Form.useWatch('endDate', form);
-  const [query, setQuery] = useState(DEFAULT_QUERY);
+  const [query, setQuery] = useState<HotHistoryQuery>(() =>
+    initialSource ? { ...DEFAULT_QUERY, source: initialSource } : DEFAULT_QUERY,
+  );
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
 
@@ -107,8 +114,16 @@ export function HotHistoryPage() {
   };
 
   const resetFilters = () => {
-    form.resetFields();
+    form.setFieldsValue({
+      keyword: undefined,
+      source: undefined,
+      startDate: null,
+      endDate: null,
+    });
     applyFilters({});
+    if (initialSource) {
+      navigate('/hot-history');
+    }
   };
 
   const onTableChange: NonNullable<TableProps<HotHistoryItem>['onChange']> = (
@@ -200,6 +215,7 @@ export function HotHistoryPage() {
         <Form<FilterFields>
           className="hot-history-filters"
           form={form}
+          initialValues={initialSource ? { source: initialSource } : undefined}
           layout="vertical"
           onFinish={applyFilters}
         >

@@ -1,6 +1,10 @@
 # 管理后台 Dashboard（总览页）设计文档
 
-**实施前设计稿 · 2026-12-09**。本文定义 `daily-hot-api` 管理后台（`/admin/`）新增首页「总览（Dashboard）」的产品定位、信息架构、视觉品味规范、交互细节与后端 BFF 聚合架构，作为后续前后端实施的设计基线。
+> [!NOTE]
+> **Phase 1 与 Phase 2 均已落地实施（2026-12-09）**
+> 后端 BFF 聚合端点（`GET /api/admin/dashboard` 与 `GET /api/admin/dashboard/ingestion`）、前端总览页（L0–L3、纯 SVG 微可视化、自适应静默轮询与跨页下钻联动）均已完成并随单测与构建验证通过。
+
+本文定义 `daily-hot-api` 管理后台（`/admin/`）新增首页「总览（Dashboard）」的产品定位、信息架构、视觉品味规范、交互细节与后端 BFF 聚合架构，作为前后端实施与后续维护的设计基线。
 
 ---
 

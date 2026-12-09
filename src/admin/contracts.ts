@@ -948,6 +948,75 @@ export interface DashboardSystemHealth {
   };
 }
 
+export type DashboardIngestionRange = '24h' | '7d';
+
+export interface DashboardIngestionBucket {
+  startAt: string;
+  endAt: string;
+  label: string;
+  count: number;
+}
+
+export interface DashboardIngestionTopSource {
+  source: string;
+  title: string;
+  count: number;
+  lastFetchAt: string | null;
+}
+
+export interface DashboardIngestionStaleSource {
+  source: string;
+  title: string;
+  intervalMinutes: number;
+  lastFetchAt: string | null;
+  count24h: number;
+  reason: 'overdue' | 'empty_24h';
+}
+
+export interface DashboardIngestionResponse {
+  range: DashboardIngestionRange;
+  generatedAt: string;
+  status: DashboardSectionStatus;
+  error?: string;
+  buckets: DashboardIngestionBucket[];
+  topSources: DashboardIngestionTopSource[];
+  staleSources: DashboardIngestionStaleSource[];
+}
+
+export interface DashboardQuotasSnapshot {
+  xPosts?: DashboardXPostsSummarySnapshot;
+  workflows?: {
+    dateUtc: string;
+    resetsAt: string;
+    totals: {
+      searchUsed: number;
+      searchLimit: number;
+      articleReadUsed: number;
+      articleReadLimit: number;
+      modelUsed: number;
+      modelLimit: number;
+    };
+    tightWorkflows: Array<{
+      id: string;
+      name: string;
+      highestKind: 'search' | 'articleRead' | 'model';
+      used: number;
+      limit: number;
+    }>;
+  };
+}
+
+export interface DashboardActivityItem {
+  id: string;
+  kind: 'setting_change' | 'manual_task_run';
+  at: string;
+  actor: string;
+  title: string;
+  detail?: string;
+  status?: AdminTaskRunStatus;
+  route: string;
+}
+
 export interface AdminDashboardResponse {
   generatedAt: string;
   serverTimezone: string;
@@ -976,5 +1045,8 @@ export interface AdminDashboardResponse {
     error?: string;
     items: DashboardTaskPulseItem[];
   };
+  ingestion: DashboardIngestionResponse;
   system: DashboardSystemHealth;
+  quotas: DashboardQuotasSnapshot;
+  recentActivity: DashboardActivityItem[];
 }

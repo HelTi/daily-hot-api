@@ -26,6 +26,7 @@ import {
   ReadOutlined,
   ScheduleOutlined,
   SettingOutlined,
+  SlidersOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import type { AdminTaskKey } from '@contracts';
@@ -76,6 +77,11 @@ const HotHistoryPage = lazy(() =>
 
 const DASHBOARD_PATH = '/dashboard';
 const HOT_HISTORY_PATH = '/hot-history';
+const CONFIG_MENU_KEY = 'config';
+
+function isConfigPath(path: string): boolean {
+  return path === '/settings' || path === '/deployment';
+}
 
 const VALID_TASK_KEYS = new Set<AdminTaskKey>([
   'hot-data-fetch',
@@ -110,8 +116,15 @@ const PAGE_TITLES: Record<string, string> = {
 
 const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
   { key: DASHBOARD_PATH, icon: <DashboardOutlined />, label: '总览' },
-  { key: '/settings', icon: <SettingOutlined />, label: '运行时配置' },
-  { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
+  {
+    key: CONFIG_MENU_KEY,
+    icon: <SettingOutlined />,
+    label: '配置',
+    children: [
+      { key: '/settings', icon: <SlidersOutlined />, label: '运行时配置' },
+      { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
+    ],
+  },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
   { key: HOT_HISTORY_PATH, icon: <FireOutlined />, label: '热点历史' },
@@ -147,7 +160,18 @@ function AppLayout({ children }: { children: ReactNode }) {
   const compactOnMobile =
     xPosts || path === HOT_HISTORY_PATH || path === DASHBOARD_PATH;
   const [collapsed, setCollapsed] = useState(false);
+  const [openKeys, setOpenKeys] = useState<string[]>(() =>
+    isConfigPath(path) ? [CONFIG_MENU_KEY] : [],
+  );
   const [loggingOut, setLoggingOut] = useState(false);
+
+  useEffect(() => {
+    if (isConfigPath(path)) {
+      setOpenKeys((prev) =>
+        prev.includes(CONFIG_MENU_KEY) ? prev : [...prev, CONFIG_MENU_KEY],
+      );
+    }
+  }, [path]);
 
   const menuItems: NonNullable<MenuProps['items']> =
     session?.workflowsEnabled === true
@@ -173,6 +197,7 @@ function AppLayout({ children }: { children: ReactNode }) {
           ? '运行详情'
           : '管理后台');
   const breadcrumb = [{ title: '管理后台' }, { title: pageTitle }];
+  if (isConfigPath(path)) breadcrumb.splice(1, 0, { title: '配置' });
   if (xPosts && path !== POSTS_PATH)
     breadcrumb.splice(1, 0, { title: 'X 帖子' });
   if (workflows && path !== WORKFLOWS_PATH)
@@ -301,6 +326,7 @@ function AppLayout({ children }: { children: ReactNode }) {
               selectedKeys={[
                 xPosts ? POSTS_PATH : workflows ? WORKFLOWS_PATH : path,
               ]}
+              {...(!collapsed ? { openKeys, onOpenChange: setOpenKeys } : {})}
               items={menuItems}
               onClick={({ key }) => handleMenuClick(key)}
               style={{ borderInlineEnd: 0 }}
@@ -464,10 +490,15 @@ export function AdminApp() {
     );
   }
   if (path === HOT_HISTORY_PATH) {
+    const initialSource =
+      routeQuery(location).get('source')?.trim() || undefined;
     return (
       <AppLayout>
         <Suspense fallback={<LoadingState text="正在加载热点历史…" />}>
-          <HotHistoryPage />
+          <HotHistoryPage
+            key={initialSource ?? 'all'}
+            initialSource={initialSource}
+          />
         </Suspense>
       </AppLayout>
     );

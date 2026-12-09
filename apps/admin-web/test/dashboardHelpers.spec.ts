@@ -1,11 +1,13 @@
 import {
   buildSparklinePath,
   computeMeterPercent,
+  computePulseBars,
   formatCompactCount,
   formatDeltaPercent,
   formatMegabytes,
   formatPastRelative,
   formatUptime,
+  formatUsd,
   resolveMeterStatus,
 } from '../src/pages/dashboard/dashboardHelpers';
 
@@ -66,5 +68,23 @@ describe('dashboardHelpers', () => {
     const series = buildSparklinePath([10, 40, 20, 80], 64, 22);
     expect(series.linePath).toContain('M2 ');
     expect(series.linePath).not.toContain('NaN');
+  });
+
+  it('formats usd and computes pulse bar geometry cleanly', () => {
+    expect(formatUsd(-1)).toBe('$0.00');
+    expect(formatUsd(0.084)).toBe('$0.08');
+
+    expect(computePulseBars([], 600, 132)).toEqual({ maxCount: 0, bars: [] });
+
+    const zeroRes = computePulseBars([0, 0, 0], 600, 132);
+    expect(zeroRes.maxCount).toBe(0);
+    expect(zeroRes.bars).toHaveLength(3);
+    expect(zeroRes.bars.every((b) => b.height === 2)).toBe(true);
+
+    const normalRes = computePulseBars([50, 100, 0], 600, 132);
+    expect(normalRes.maxCount).toBe(100);
+    expect(normalRes.bars[1].height).toBeGreaterThan(normalRes.bars[0].height);
+    expect(normalRes.bars[2].height).toBe(2);
+    expect(normalRes.bars.every((b) => !Number.isNaN(b.y))).toBe(true);
   });
 });

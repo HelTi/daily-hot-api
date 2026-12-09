@@ -13,8 +13,10 @@ import {
   Dropdown,
   Flex,
   Popover,
+  Segmented,
   Skeleton,
   Space,
+  Spin,
   Tag,
   Tooltip,
   Typography,
@@ -27,18 +29,26 @@ import {
   CompassOutlined,
   DownOutlined,
   ExportOutlined,
+  HistoryOutlined,
   ReloadOutlined,
   SyncOutlined,
+  ThunderboltOutlined,
   WarningFilled,
 } from '@ant-design/icons';
 import type {
   AdminDashboardResponse,
   DashboardAttentionItem,
   DashboardDailyBriefSnapshot,
+  DashboardIngestionRange,
+  DashboardIngestionResponse,
   DashboardNewsBriefCategorySnapshot,
   DashboardWorkflowItemSnapshot,
 } from '@contracts';
-import { describeAdminError, getDashboard } from '../../api/admin';
+import {
+  describeAdminError,
+  getDashboard,
+  getDashboardIngestion,
+} from '../../api/admin';
 import { ErrorState } from '../../components/Feedback';
 import { useSession } from '../../hooks/useSession';
 import { navigate } from '../../router';
@@ -55,6 +65,7 @@ import {
 } from '../workflows/navigation';
 import { HairlineMeter } from './components/HairlineMeter';
 import { HeartbeatStrip } from './components/HeartbeatStrip';
+import { IngestionPulseChart } from './components/IngestionPulseChart';
 import { Sparkline } from './components/Sparkline';
 import {
   formatCompactCount,
@@ -63,6 +74,7 @@ import {
   formatMegabytes,
   formatPastRelative,
   formatUptime,
+  formatUsd,
 } from './dashboardHelpers';
 
 const POLL_RUNNING_MS = 10_000;
@@ -366,8 +378,16 @@ export function DashboardPage() {
     null,
   );
   const [compactHeartbeat, setCompactHeartbeat] = useState(false);
+  const [ingestionRange, setIngestionRange] =
+    useState<DashboardIngestionRange>('24h');
+  const [ingestionOverride, setIngestionOverride] =
+    useState<DashboardIngestionResponse | null>(null);
+  const [ingestionLoading, setIngestionLoading] = useState(false);
+  const [sourceTab, setSourceTab] = useState<'top' | 'stale'>('top');
 
   const contentBoardRef = useRef<HTMLDivElement | null>(null);
+  const ingestionCardRef = useRef<HTMLDivElement | null>(null);
+  const ingestionRangeRef = useRef<DashboardIngestionRange>('24h');
   const lastFetchedAtRef = useRef<number>(0);
   const inFlightRef = useRef<boolean>(false);
 
@@ -382,8 +402,19 @@ export function DashboardPage() {
       }
 
       try {
-        const res = await getDashboard({ refresh: opts?.manual });
+        const activeRange = ingestionRangeRef.current;
+        const [res, ingestion7d] = await Promise.all([
+          getDashboard({ refresh: opts?.manual }),
+          activeRange === '7d'
+            ? getDashboardIngestion('7d', { refresh: opts?.manual }).catch(
+                () => null,
+              )
+            : Promise.resolve(null),
+        ]);
         setData(res);
+        if (activeRange === '7d' && ingestion7d) {
+          setIngestionOverride(ingestion7d);
+        }
         setLoadError(null);
         setSilentRefreshError(null);
         lastFetchedAtRef.current = Date.now();
@@ -398,6 +429,29 @@ export function DashboardPage() {
         inFlightRef.current = false;
         setLoading(false);
         setRefreshing(false);
+      }
+    },
+    [],
+  );
+
+  const handleIngestionRangeChange = useCallback(
+    async (nextRange: DashboardIngestionRange) => {
+      ingestionRangeRef.current = nextRange;
+      setIngestionRange(nextRange);
+      if (nextRange === '24h') {
+        setIngestionOverride(null);
+        return;
+      }
+      setIngestionLoading(true);
+      try {
+        const res = await getDashboardIngestion('7d');
+        if (ingestionRangeRef.current === '7d') {
+          setIngestionOverride(res);
+        }
+      } catch {
+        // 切换失败时保持现有视图，不打断其它板块
+      } finally {
+        setIngestionLoading(false);
       }
     },
     [],
@@ -504,7 +558,11 @@ export function DashboardPage() {
 
   if (!data) return null;
 
-  const { kpi, content, tasks, system } = data;
+  const { kpi, content, tasks, system, quotas, recentActivity } = data;
+  const activeIngestion =
+    ingestionRange === '7d' && ingestionOverride
+      ? ingestionOverride
+      : data.ingestion;
   const deltaText = formatDeltaPercent(kpi.hotItems24h.deltaPercent);
   const dailyBriefMeta = BRIEF_STATUS_META[content.dailyBrief.status];
   const pulseAnimating = data.overallStatus === 'blocking' || hasRunningTask;
@@ -520,6 +578,14 @@ export function DashboardPage() {
 
   const scrollToContentBoard = () => {
     contentBoardRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  };
+
+  const scrollToIngestionSources = () => {
+    setSourceTab(kpi.sourcesHealth.staleCount > 0 ? 'stale' : 'top');
+    ingestionCardRef.current?.scrollIntoView({
       behavior: 'smooth',
       block: 'start',
     });
@@ -631,10 +697,8 @@ export function DashboardPage() {
           className="dashboard-kpi-card is-clickable"
           role="button"
           tabIndex={0}
-          onClick={() => navigate('/tasks?taskKey=hot-data-fetch')}
-          onKeyDown={(e) =>
-            onCardActivate(() => navigate('/tasks?taskKey=hot-data-fetch'), e)
-          }
+          onClick={scrollToIngestionSources}
+          onKeyDown={(e) => onCardActivate(scrollToIngestionSources, e)}
         >
           <Flex justify="space-between" align="center">
             <span className="dashboard-kpi-label">热榜来源活跃度</span>
@@ -1030,6 +1094,217 @@ export function DashboardPage() {
               </div>
             )}
           </Card>
+
+          {/* 模块 C：热榜采集遥测 */}
+          <div ref={ingestionCardRef}>
+            <Card
+              className="dashboard-card"
+              title="热榜采集遥测"
+              extra={
+                <Segmented
+                  size="small"
+                  value={ingestionRange}
+                  options={[
+                    { label: '近 24 小时', value: '24h' },
+                    { label: '近 7 天', value: '7d' },
+                  ]}
+                  onChange={(val) =>
+                    void handleIngestionRangeChange(
+                      val as DashboardIngestionRange,
+                    )
+                  }
+                />
+              }
+            >
+              {activeIngestion.status === 'degraded' && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message={activeIngestion.error ?? '采集遥测数据暂时不可用'}
+                  style={{ marginBottom: 12 }}
+                />
+              )}
+
+              <Spin spinning={ingestionLoading}>
+                {activeIngestion.buckets.every((b) => b.count === 0) ? (
+                  <Flex
+                    vertical
+                    align="center"
+                    gap={8}
+                    className="dashboard-pulse-empty"
+                  >
+                    <Typography.Text type="secondary">
+                      当前时间窗口尚未记录到历史热榜入库数据
+                    </Typography.Text>
+                    <Button
+                      size="small"
+                      onClick={() => navigate('/tasks?taskKey=hot-data-fetch')}
+                    >
+                      前往定时任务执行抓取 →
+                    </Button>
+                  </Flex>
+                ) : (
+                  <IngestionPulseChart
+                    buckets={activeIngestion.buckets}
+                    range={activeIngestion.range}
+                  />
+                )}
+
+                <div className="dashboard-sources-panel">
+                  <Flex
+                    align="center"
+                    justify="space-between"
+                    gap={8}
+                    wrap
+                    style={{ marginBottom: 10 }}
+                  >
+                    <Segmented
+                      size="small"
+                      value={sourceTab}
+                      options={[
+                        {
+                          label: `Top 写入源 (${activeIngestion.topSources.length})`,
+                          value: 'top',
+                        },
+                        {
+                          label: `滞后与异常源 (${activeIngestion.staleSources.length})`,
+                          value: 'stale',
+                        },
+                      ]}
+                      onChange={(val) => setSourceTab(val as 'top' | 'stale')}
+                    />
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => navigate('/hot-history')}
+                      style={{ paddingInline: 0 }}
+                    >
+                      历史检索 <ArrowRightOutlined />
+                    </Button>
+                  </Flex>
+
+                  {sourceTab === 'top' ? (
+                    activeIngestion.topSources.length === 0 ? (
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 13 }}
+                      >
+                        暂无入库来源分布
+                      </Typography.Text>
+                    ) : (
+                      <div className="dashboard-source-list">
+                        {(() => {
+                          const maxCount = Math.max(
+                            ...activeIngestion.topSources.map((s) => s.count),
+                            1,
+                          );
+                          return activeIngestion.topSources.map((src) => (
+                            <div
+                              key={src.source}
+                              className="dashboard-source-row"
+                              role="button"
+                              tabIndex={0}
+                              onClick={() =>
+                                navigate(
+                                  `/hot-history?source=${encodeURIComponent(src.source)}`,
+                                )
+                              }
+                              onKeyDown={(e) =>
+                                onCardActivate(
+                                  () =>
+                                    navigate(
+                                      `/hot-history?source=${encodeURIComponent(src.source)}`,
+                                    ),
+                                  e,
+                                )
+                              }
+                            >
+                              <Typography.Text strong ellipsis>
+                                {src.title}
+                              </Typography.Text>
+                              <HairlineMeter
+                                value={src.count}
+                                max={maxCount}
+                                label={`${src.title}写入占比`}
+                              />
+                              <Typography.Text style={{ fontSize: 12 }}>
+                                {formatIntegerCount(src.count)} 条
+                              </Typography.Text>
+                              <Typography.Text
+                                type="secondary"
+                                style={{ fontSize: 12 }}
+                              >
+                                {formatPastRelative(src.lastFetchAt)}
+                              </Typography.Text>
+                              <ArrowRightOutlined
+                                className="dashboard-row-arrow"
+                                aria-hidden
+                              />
+                            </div>
+                          ));
+                        })()}
+                      </div>
+                    )
+                  ) : activeIngestion.staleSources.length === 0 ? (
+                    <Alert
+                      type="success"
+                      showIcon
+                      message="全部已启用来源均在计划周期内正常更新"
+                    />
+                  ) : (
+                    <div className="dashboard-source-list">
+                      {activeIngestion.staleSources.map((src) => (
+                        <div
+                          key={src.source}
+                          className="dashboard-source-row is-stale"
+                          role="button"
+                          tabIndex={0}
+                          onClick={() =>
+                            navigate(
+                              `/hot-history?source=${encodeURIComponent(src.source)}`,
+                            )
+                          }
+                          onKeyDown={(e) =>
+                            onCardActivate(
+                              () =>
+                                navigate(
+                                  `/hot-history?source=${encodeURIComponent(src.source)}`,
+                                ),
+                              e,
+                            )
+                          }
+                        >
+                          <Typography.Text strong ellipsis>
+                            {src.title}
+                          </Typography.Text>
+                          <Tag
+                            color={
+                              src.reason === 'overdue' ? 'warning' : 'default'
+                            }
+                            style={{ margin: 0, justifySelf: 'start' }}
+                          >
+                            {src.reason === 'overdue'
+                              ? `超期（每 ${src.intervalMinutes}m）`
+                              : '近 24h 无新增'}
+                          </Tag>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12 }}
+                          >
+                            {formatPastRelative(src.lastFetchAt)}
+                          </Typography.Text>
+                          <ArrowRightOutlined
+                            className="dashboard-row-arrow"
+                            aria-hidden
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Spin>
+            </Card>
+          </div>
         </Flex>
 
         {/* 右栏 4fr：系统底座 */}
@@ -1169,6 +1444,263 @@ export function DashboardPage() {
                 </Flex>
               </div>
             </div>
+          </Card>
+
+          {/* 模块 E：外部额度与成本护栏（按需渲染） */}
+          {(quotas.xPosts || quotas.workflows) && (
+            <Card className="dashboard-card" title="外部额度与成本护栏">
+              <Flex vertical gap={14}>
+                {quotas.xPosts && (
+                  <div className="dashboard-quota-block">
+                    <Flex
+                      align="center"
+                      justify="space-between"
+                      gap={8}
+                      style={{ marginBottom: 6 }}
+                    >
+                      <Typography.Text strong>
+                        SocialData 日配额
+                      </Typography.Text>
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => navigate('/x-posts/config')}
+                        style={{ paddingInline: 0 }}
+                      >
+                        监控配置 <ArrowRightOutlined />
+                      </Button>
+                    </Flex>
+                    <Flex
+                      align="center"
+                      justify="space-between"
+                      gap={8}
+                      style={{ marginBottom: 6 }}
+                    >
+                      <Typography.Text style={{ fontSize: 13 }}>
+                        {quotas.xPosts.requests} / {quotas.xPosts.requestLimit}{' '}
+                        次请求
+                      </Typography.Text>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 12 }}
+                      >
+                        预估 {formatUsd(quotas.xPosts.estimatedUsd)}
+                      </Typography.Text>
+                    </Flex>
+                    <HairlineMeter
+                      value={quotas.xPosts.requests}
+                      max={Math.max(1, quotas.xPosts.requestLimit)}
+                      blocked={
+                        quotas.xPosts.blockedUntil !== null &&
+                        Date.parse(quotas.xPosts.blockedUntil) > Date.now()
+                      }
+                      label="SocialData 请求额度消耗"
+                    />
+                    <Typography.Text
+                      type="secondary"
+                      style={{
+                        display: 'block',
+                        marginTop: 6,
+                        fontSize: 12,
+                      }}
+                    >
+                      返回 {quotas.xPosts.todayReturnedPosts} 贴 · 重置{' '}
+                      {formatRelativeToNow(quotas.xPosts.resetsAt)}
+                    </Typography.Text>
+                    {quotas.xPosts.blockedUntil &&
+                      Date.parse(quotas.xPosts.blockedUntil) > Date.now() && (
+                        <Alert
+                          type="error"
+                          showIcon
+                          style={{ marginTop: 8 }}
+                          message={`限流冷却中（${quotas.xPosts.blockCode ?? 'rate_limited'}）`}
+                          description={`预计恢复：${formatDateTime(quotas.xPosts.blockedUntil, data.serverTimezone)}`}
+                        />
+                      )}
+                  </div>
+                )}
+
+                {quotas.workflows && (
+                  <div className="dashboard-quota-block">
+                    <Flex
+                      align="center"
+                      justify="space-between"
+                      gap={8}
+                      style={{ marginBottom: 8 }}
+                    >
+                      <Typography.Text strong>
+                        工作流日额度（UTC {quotas.workflows.dateUtc}）
+                      </Typography.Text>
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => navigate(WORKFLOWS_PATH)}
+                        style={{ paddingInline: 0 }}
+                      >
+                        全部栏目 <ArrowRightOutlined />
+                      </Button>
+                    </Flex>
+                    <Flex vertical gap={8}>
+                      {[
+                        {
+                          label: '搜索调用',
+                          used: quotas.workflows.totals.searchUsed,
+                          limit: quotas.workflows.totals.searchLimit,
+                        },
+                        {
+                          label: '原文读取',
+                          used: quotas.workflows.totals.articleReadUsed,
+                          limit: quotas.workflows.totals.articleReadLimit,
+                        },
+                        {
+                          label: '模型调用',
+                          used: quotas.workflows.totals.modelUsed,
+                          limit: quotas.workflows.totals.modelLimit,
+                        },
+                      ].map((row) => (
+                        <div key={row.label} className="dashboard-quota-row">
+                          <Flex
+                            justify="space-between"
+                            align="center"
+                            style={{ marginBottom: 4 }}
+                          >
+                            <Typography.Text
+                              type="secondary"
+                              style={{ fontSize: 12 }}
+                            >
+                              {row.label}
+                            </Typography.Text>
+                            <Typography.Text style={{ fontSize: 12 }}>
+                              {row.used} / {row.limit}
+                            </Typography.Text>
+                          </Flex>
+                          <HairlineMeter
+                            value={row.used}
+                            max={Math.max(1, row.limit)}
+                            label={`工作流${row.label}额度`}
+                          />
+                        </div>
+                      ))}
+                    </Flex>
+
+                    {quotas.workflows.tightWorkflows.length > 0 && (
+                      <div className="dashboard-tight-workflows">
+                        <Typography.Text
+                          type="secondary"
+                          style={{ fontSize: 12 }}
+                        >
+                          额度紧张栏目（≥70%）：
+                        </Typography.Text>
+                        <Flex vertical gap={4} style={{ marginTop: 4 }}>
+                          {quotas.workflows.tightWorkflows.map((wf) => (
+                            <div
+                              key={wf.id}
+                              className="dashboard-tight-row"
+                              role="button"
+                              tabIndex={0}
+                              onClick={() =>
+                                navigate(workflowDetailPath(wf.id))
+                              }
+                              onKeyDown={(e) =>
+                                onCardActivate(
+                                  () => navigate(workflowDetailPath(wf.id)),
+                                  e,
+                                )
+                              }
+                            >
+                              <Typography.Text
+                                ellipsis
+                                style={{ fontSize: 12 }}
+                              >
+                                {wf.name}
+                              </Typography.Text>
+                              <Tag color="warning" style={{ margin: 0 }}>
+                                {wf.highestKind === 'search'
+                                  ? '搜索'
+                                  : wf.highestKind === 'articleRead'
+                                    ? '原文'
+                                    : '模型'}{' '}
+                                {wf.used}/{wf.limit}
+                              </Tag>
+                            </div>
+                          ))}
+                        </Flex>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Flex>
+            </Card>
+          )}
+
+          {/* 模块 F：近期后台动态 */}
+          <Card
+            className="dashboard-card"
+            title="近期后台动态"
+            extra={
+              <Button
+                type="link"
+                size="small"
+                onClick={() => navigate('/history')}
+                style={{ paddingInline: 0 }}
+              >
+                变更记录 <ArrowRightOutlined />
+              </Button>
+            }
+          >
+            {recentActivity.length === 0 ? (
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                暂无人工配置变更或手动触发记录
+              </Typography.Text>
+            ) : (
+              <div className="dashboard-activity-list">
+                {recentActivity.map((item) => (
+                  <div
+                    key={item.id}
+                    className="dashboard-activity-row"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => navigate(item.route)}
+                    onKeyDown={(e) =>
+                      onCardActivate(() => navigate(item.route), e)
+                    }
+                  >
+                    <span
+                      className="dashboard-activity-icon"
+                      aria-hidden="true"
+                    >
+                      {item.kind === 'setting_change' ? (
+                        <HistoryOutlined />
+                      ) : (
+                        <ThunderboltOutlined />
+                      )}
+                    </span>
+                    <div className="dashboard-activity-body">
+                      <Flex align="center" justify="space-between" gap={6} wrap>
+                        <Typography.Text strong style={{ fontSize: 13 }}>
+                          {item.title}
+                        </Typography.Text>
+                        <Typography.Text
+                          type="secondary"
+                          style={{ fontSize: 12 }}
+                        >
+                          {formatPastRelative(item.at)}
+                        </Typography.Text>
+                      </Flex>
+                      {item.detail && (
+                        <Typography.Text
+                          type="secondary"
+                          ellipsis={{ tooltip: item.detail }}
+                          style={{ fontSize: 12 }}
+                        >
+                          {item.detail}
+                        </Typography.Text>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </Card>
         </Flex>
       </div>
