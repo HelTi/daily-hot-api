@@ -16,6 +16,7 @@ import {
 import {
   BranchesOutlined,
   DatabaseOutlined,
+  FireOutlined,
   GithubOutlined,
   HistoryOutlined,
   LogoutOutlined,
@@ -59,6 +60,14 @@ const WorkflowsPage = lazy(() =>
   })),
 );
 
+const HotHistoryPage = lazy(() =>
+  import('./pages/hot-history/HotHistoryPage').then(({ HotHistoryPage }) => ({
+    default: HotHistoryPage,
+  })),
+);
+
+const HOT_HISTORY_PATH = '/hot-history';
+
 /** 项目仓库地址：侧边栏底部的 GitHub 入口。 */
 const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
 
@@ -68,6 +77,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/deployment': '部署配置',
   '/history': '变更记录',
   '/tasks': '定时任务',
+  [HOT_HISTORY_PATH]: '热点历史',
   '/x-posts': 'X 帖子',
   '/x-posts/config': '监控配置',
   '/workflows': '简报工作流',
@@ -80,6 +90,7 @@ const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
   { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
+  { key: HOT_HISTORY_PATH, icon: <FireOutlined />, label: '热点历史' },
   { key: '/x-posts', icon: <ReadOutlined />, label: 'X 帖子' },
 ];
 
@@ -91,7 +102,12 @@ function Redirect({ to }: { to: string }) {
 }
 
 function canResumeAfterLogin(path: string) {
-  return path === '/tasks' || isXPostsPath(path) || isWorkflowsPath(path);
+  return (
+    path === '/tasks' ||
+    path === HOT_HISTORY_PATH ||
+    isXPostsPath(path) ||
+    isWorkflowsPath(path)
+  );
 }
 
 /** 登录后的应用外壳：固定 Sider + Header + 内容区。 */
@@ -103,6 +119,7 @@ function AppLayout({ children }: { children: ReactNode }) {
   const path = useRoute();
   const xPosts = isXPostsPath(path);
   const workflows = isWorkflowsPath(path);
+  const compactOnMobile = xPosts || path === HOT_HISTORY_PATH;
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -297,7 +314,7 @@ function AppLayout({ children }: { children: ReactNode }) {
         }}
       >
         <Layout.Header
-          className={xPosts ? 'x-posts-admin-header' : undefined}
+          className={compactOnMobile ? 'admin-compact-header' : undefined}
           style={{
             position: 'sticky',
             top: 0,
@@ -328,9 +345,9 @@ function AppLayout({ children }: { children: ReactNode }) {
         </Layout.Header>
 
         <Layout.Content
-          className={xPosts ? 'x-posts-admin-content' : undefined}
+          className={compactOnMobile ? 'admin-compact-content' : undefined}
           style={{
-            padding: xPosts ? undefined : 24,
+            padding: compactOnMobile ? undefined : 24,
             minHeight: 'calc(100vh - 64px)',
             minWidth: 0,
           }}
@@ -408,6 +425,15 @@ export function AdminApp() {
     return (
       <AppLayout>
         <HistoryPage />
+      </AppLayout>
+    );
+  }
+  if (path === HOT_HISTORY_PATH) {
+    return (
+      <AppLayout>
+        <Suspense fallback={<LoadingState text="正在加载热点历史…" />}>
+          <HotHistoryPage />
+        </Suspense>
       </AppLayout>
     );
   }

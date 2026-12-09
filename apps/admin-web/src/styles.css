@@ -110,9 +110,55 @@ body {
   margin-top: 4px;
 }
 
-.x-posts-admin-content {
+.admin-compact-content {
   padding: 24px;
   min-width: 0;
+}
+
+.hot-history-page {
+  min-width: 0;
+}
+
+.hot-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+}
+
+.hot-history-filters .ant-form-item {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.hot-history-keyword {
+  flex: 1 1 200px;
+}
+
+.hot-history-source {
+  flex: 1 1 152px;
+  max-width: 240px;
+}
+
+.hot-history-dates {
+  flex: 1 1 236px;
+  max-width: 320px;
+}
+
+.hot-history-dates .ant-picker {
+  flex: 1 1 112px;
+  min-width: 0;
+}
+
+.hot-history-item-title .ant-typography {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hot-history-item-title .ant-typography-secondary {
+  font-size: 12px;
 }
 
 .x-posts-workspace {
@@ -664,17 +710,22 @@ body {
 }
 
 @media (max-width: 600px) {
-  .x-posts-admin-content {
+  .admin-compact-content {
     padding: 12px;
   }
 
-  .x-posts-admin-header.ant-layout-header {
+  .admin-compact-header.ant-layout-header {
     padding-inline: 8px !important;
   }
 
-  .x-posts-admin-header .ant-breadcrumb ol > :first-child,
-  .x-posts-admin-header .ant-breadcrumb ol > :nth-child(2) {
+  .admin-compact-header .ant-breadcrumb ol > :first-child,
+  .admin-compact-header .ant-breadcrumb ol > :nth-child(2) {
     display: none;
+  }
+
+  .hot-history-source,
+  .hot-history-dates {
+    max-width: none;
   }
 }
 

@@ -16,7 +16,7 @@ import { Link, routeQuery } from '../../router';
 import { AccountIdentity, actionError } from './AccountDisplay';
 import { accountPath, CONFIG_PATH, readPage, updateQuery } from './navigation';
 import { PostFeed, readPostFilters } from './PostFeed';
-import { useRequest } from './useRequest';
+import { useRequest } from '../../hooks/useRequest';
 
 const DIRECTORY_PAGE_SIZE = 8;
 

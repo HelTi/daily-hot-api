@@ -108,6 +108,12 @@
 - Redis 启动密码绑定到启动配置的地址和端口，文件中的密码绑定到文件的目标。更换目标并需要替换已有密码时，请同时提交新目标的密码，或选择「无密码」（`set.REDIS_PASSWORD: ""`）。恢复启动密码时须同时使用启动目标。历史文件若只覆盖目标，换地址后的 Redis 会以无密码连接，管理员可在页面补上专用密码。
 - **测试连接等于让服务端访问候选地址**：这是管理员显式操作的试连能力（Mongo ping / Redis PING），也意味着后台会话可让进程连接任意主机；与其他管理写接口一样必须限制在可信网络并通过网关保护。
 
+### 1.11 热点历史
+
+页面位于 `apps/admin-web/src/pages/hot-history/`，入口为 `/admin/#/hot-history`。查询使用 `GET /api/history/search`，来源下拉读取 `GET /api/history/sources`，展示名称取自 `GET /hot-lists/all`。日期按浏览器时区展开为当天起止时间，再以 ISO 时间传给历史接口。Vite 开发代理将这些请求与 `/api/admin` 转发到同一 Nest 服务。
+
+手动抓取复用 `POST /api/admin/tasks/hot-data-fetch/run`，使用后台会话、Origin 和 CSRF 校验，并与定时任务共用 `task_runs` 的并发锁及执行记录。页面通过 `GET /api/admin/tasks` 跟踪运行状态，完成后重新读取当前查询和历史来源。验证时可在已停用自动调度的环境中触发一次，核对状态、执行摘要以及结果自动刷新。
+
 ## 2. 可以在后台修改的 17 个键
 
 写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 17 个键，分五组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：

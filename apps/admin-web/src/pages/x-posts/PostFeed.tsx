@@ -28,7 +28,7 @@ import { Link, routeQuery } from '../../router';
 import { formatDateTime } from '../../utils/format';
 import { AccountAvatar, AccountIdentity, actionError } from './AccountDisplay';
 import { accountPath, updateQuery } from './navigation';
-import { useRequest } from './useRequest';
+import { useRequest } from '../../hooks/useRequest';
 
 type TimelinePost = XPostItem & { author?: AdminXPostFeedItem['author'] };
 type FeedPage = { items: TimelinePost[]; nextCursor: string | null };

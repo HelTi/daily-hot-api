@@ -20,6 +20,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // 保留浏览器发来的 Origin：服务端的 Origin 白名单据此校验，代理不能改写它。
-    proxy: { '/api/admin': { target: apiTarget, changeOrigin: false } },
+    proxy: {
+      '/api/admin': { target: apiTarget, changeOrigin: false },
+      '/api/history': { target: apiTarget, changeOrigin: false },
+      '/hot-lists/all': { target: apiTarget, changeOrigin: false },
+    },
   },
 });
