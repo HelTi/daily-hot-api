@@ -1,5 +1,6 @@
 import type {
   AdminCommitRequest,
+  AdminDashboardResponse,
   AdminDeploymentCommitRequest,
   AdminDeploymentSettingsResponse,
   AdminDeploymentTestRequest,
@@ -456,6 +457,14 @@ export function testDeploymentSettings(
     body: payload,
     timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
   });
+}
+
+/** 管理后台总览页（Dashboard）聚合快照。 */
+export function getDashboard(options?: {
+  refresh?: boolean;
+}): Promise<AdminDashboardResponse> {
+  const query = options?.refresh ? '?refresh=1' : '';
+  return request<AdminDashboardResponse>(`/dashboard${query}`);
 }
 
 /** 定时任务概览：实时调度状态 + 每个任务最近一次执行。 */

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CacheModule } from '../cache/cache.module';
 import { DatabaseModule } from '../database/database.module';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { TaskRunsModule } from '../task-runs/task-runs.module';
@@ -28,6 +29,8 @@ import { AdminWorkflowsService } from './workflows/admin-workflows.service';
 import { AdminDeploymentSettingsController } from './deployment-settings/admin-deployment-settings.controller';
 import { AdminDeploymentSettingsService } from './deployment-settings/admin-deployment-settings.service';
 import { DeploymentConnectionTester } from './deployment-settings/deployment-connection.tester';
+import { AdminDashboardController } from './dashboard/admin-dashboard.controller';
+import { AdminDashboardService } from './dashboard/admin-dashboard.service';
 
 /**
  * 管理后台。
@@ -37,6 +40,7 @@ import { DeploymentConnectionTester } from './deployment-settings/deployment-con
 @Module({
   imports: [
     DatabaseModule,
+    CacheModule,
     RuntimeSettingsModule,
     TaskRunsModule,
     TaskSchedulesModule,
@@ -50,6 +54,7 @@ import { DeploymentConnectionTester } from './deployment-settings/deployment-con
   ],
   controllers: [
     AdminAuthController,
+    AdminDashboardController,
     AdminSettingsController,
     AdminTasksController,
     AdminXPostsController,
@@ -59,6 +64,7 @@ import { DeploymentConnectionTester } from './deployment-settings/deployment-con
   providers: [
     AdminCredentialsService,
     AdminSessionService,
+    AdminDashboardService,
     AdminSettingsService,
     AdminDeploymentSettingsService,
     DeploymentConnectionTester,

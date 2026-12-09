@@ -15,6 +15,7 @@ import {
 } from 'antd';
 import {
   BranchesOutlined,
+  DashboardOutlined,
   DatabaseOutlined,
   FireOutlined,
   GithubOutlined,
@@ -27,6 +28,7 @@ import {
   SettingOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import type { AdminTaskKey } from '@contracts';
 import { describeAdminError } from './api/admin';
 import { LoadingState } from './components/Feedback';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
@@ -48,6 +50,12 @@ import {
 } from './pages/workflows/navigation';
 import { navigate, routeQuery, useRoute, useRouteLocation } from './router';
 
+const DashboardPage = lazy(() =>
+  import('./pages/dashboard/DashboardPage').then(({ DashboardPage }) => ({
+    default: DashboardPage,
+  })),
+);
+
 const XPostsPage = lazy(() =>
   import('./pages/XPostsPage').then(({ XPostsPage }) => ({
     default: XPostsPage,
@@ -66,13 +74,28 @@ const HotHistoryPage = lazy(() =>
   })),
 );
 
+const DASHBOARD_PATH = '/dashboard';
 const HOT_HISTORY_PATH = '/hot-history';
+
+const VALID_TASK_KEYS = new Set<AdminTaskKey>([
+  'hot-data-fetch',
+  'daily-brief',
+  'news-brief',
+  'x-posts-sync',
+  'workflow-dispatch',
+]);
+
+function parseTaskKeyParam(raw: string | null): AdminTaskKey | undefined {
+  if (!raw || !VALID_TASK_KEYS.has(raw as AdminTaskKey)) return undefined;
+  return raw as AdminTaskKey;
+}
 
 /** 项目仓库地址：侧边栏底部的 GitHub 入口。 */
 const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
 
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
+  [DASHBOARD_PATH]: '总览',
   '/settings': '运行时配置',
   '/deployment': '部署配置',
   '/history': '变更记录',
@@ -86,6 +109,7 @@ const PAGE_TITLES: Record<string, string> = {
 };
 
 const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
+  { key: DASHBOARD_PATH, icon: <DashboardOutlined />, label: '总览' },
   { key: '/settings', icon: <SettingOutlined />, label: '运行时配置' },
   { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
@@ -103,6 +127,7 @@ function Redirect({ to }: { to: string }) {
 
 function canResumeAfterLogin(path: string) {
   return (
+    path === DASHBOARD_PATH ||
     path === '/tasks' ||
     path === HOT_HISTORY_PATH ||
     isXPostsPath(path) ||
@@ -119,7 +144,8 @@ function AppLayout({ children }: { children: ReactNode }) {
   const path = useRoute();
   const xPosts = isXPostsPath(path);
   const workflows = isWorkflowsPath(path);
-  const compactOnMobile = xPosts || path === HOT_HISTORY_PATH;
+  const compactOnMobile =
+    xPosts || path === HOT_HISTORY_PATH || path === DASHBOARD_PATH;
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -376,7 +402,7 @@ export function AdminApp() {
           to={
             next && canResumeAfterLogin(next.split('?', 1)[0])
               ? next
-              : '/settings'
+              : DASHBOARD_PATH
           }
         />
       );
@@ -407,6 +433,15 @@ export function AdminApp() {
     return <Redirect to={'/login' + next} />;
   }
 
+  if (path === DASHBOARD_PATH) {
+    return (
+      <AppLayout>
+        <Suspense fallback={<LoadingState text="正在加载系统总览…" />}>
+          <DashboardPage />
+        </Suspense>
+      </AppLayout>
+    );
+  }
   if (path === '/settings') {
     return (
       <AppLayout>
@@ -438,10 +473,7 @@ export function AdminApp() {
     );
   }
   if (path === '/tasks') {
-    const taskKey =
-      routeQuery(location).get('taskKey') === 'x-posts-sync'
-        ? 'x-posts-sync'
-        : undefined;
+    const taskKey = parseTaskKeyParam(routeQuery(location).get('taskKey'));
     return (
       <AppLayout>
         <TasksPage key={taskKey ?? 'all'} initialTaskKey={taskKey} />
@@ -466,5 +498,5 @@ export function AdminApp() {
       </AppLayout>
     );
   }
-  return <Redirect to="/settings" />;
+  return <Redirect to={DASHBOARD_PATH} />;
 }

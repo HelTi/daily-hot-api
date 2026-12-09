@@ -176,12 +176,27 @@ describe('hot item aggregation pipelines stay MongoDB 6.0 compatible', () => {
     const repository = new HotItemRepository({
       aggregate,
       countDocuments: jest.fn().mockResolvedValue(0),
+      estimatedDocumentCount: jest.fn().mockResolvedValue(0),
     } as never);
 
     await repository.getStats();
+    await repository.getRecentIngestionSummary();
 
-    expect(capturedPipelines).toHaveLength(1);
-    const allowed = new Set(['$group', '$sort', '$sum', '$max']);
+    expect(capturedPipelines).toHaveLength(2);
+    const allowed = new Set([
+      '$match',
+      '$facet',
+      '$group',
+      '$sort',
+      '$sum',
+      '$max',
+      '$gte',
+      '$lt',
+      '$lte',
+      '$subtract',
+      '$divide',
+      '$floor',
+    ]);
     const used = new Set(
       capturedPipelines.flatMap((pipeline) => [...collectOperators(pipeline)]),
     );

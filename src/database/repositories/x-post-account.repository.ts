@@ -206,4 +206,37 @@ export class XPostAccountRepository {
       activeRunId: runId,
     }));
   }
+
+  /** 管理后台总览统计（严格排除已移出账号 `removedAt !== null`）。 */
+  async getDashboardStats(): Promise<{
+    monitoredAccounts: number;
+    publicAccounts: number;
+    reviewRequiredAccounts: number;
+    lastSuccessAt: Date | null;
+  }> {
+    const [monitoredAccounts, publicAccounts, reviewRequiredAccounts, latest] =
+      await Promise.all([
+        this.model.countDocuments(monitoredAccount).exec(),
+        this.model.countDocuments(publicAccount).exec(),
+        this.model
+          .countDocuments({
+            ...monitoredAccount,
+            availability: 'review_required',
+          })
+          .exec(),
+        this.model
+          .findOne({ ...monitoredAccount, lastSuccessAt: { $ne: null } })
+          .sort({ lastSuccessAt: -1 })
+          .select({ lastSuccessAt: 1 })
+          .lean<Pick<XPostAccount, 'lastSuccessAt'>>()
+          .exec(),
+      ]);
+
+    return {
+      monitoredAccounts,
+      publicAccounts,
+      reviewRequiredAccounts,
+      lastSuccessAt: latest?.lastSuccessAt ?? null,
+    };
+  }
 }

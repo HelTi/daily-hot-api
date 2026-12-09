@@ -200,6 +200,69 @@ export class TaskRunRepository {
     );
   }
 
+  /** 每个任务最近 N 条记录（按时间升序，左旧右新），供总览心跳条展示。 */
+  async findRecentByTaskKeys(
+    taskKeys: readonly string[],
+    limitPerTask: number,
+  ): Promise<Map<string, TaskRunRecord[]>> {
+    const limit = Math.max(1, Math.floor(limitPerTask));
+    const entries = await Promise.all(
+      taskKeys.map(async (taskKey): Promise<[string, TaskRunRecord[]]> => {
+        const docs = await this.taskRunModel
+          .find({ taskKey })
+          .sort({ startedAt: -1 })
+          .limit(limit)
+          .lean();
+        return [taskKey, docs.map(toTaskRunRecord).reverse()];
+      }),
+    );
+
+    return new Map(entries);
+  }
+
+  /** 统计指定时间窗内可见任务的成功/失败/运行中计数及最近失败时间。 */
+  async summarizeWindow(
+    since: Date,
+    taskKeys: readonly string[],
+  ): Promise<{
+    successCount: number;
+    failedCount: number;
+    runningCount: number;
+    lastFailureAt: Date | null;
+  }> {
+    if (taskKeys.length === 0) {
+      return {
+        successCount: 0,
+        failedCount: 0,
+        runningCount: 0,
+        lastFailureAt: null,
+      };
+    }
+
+    const baseFilter = {
+      taskKey: { $in: [...taskKeys] },
+      startedAt: { $gte: since },
+    };
+
+    const [successCount, failedCount, runningCount, latestFailure] =
+      await Promise.all([
+        this.taskRunModel.countDocuments({ ...baseFilter, status: 'success' }),
+        this.taskRunModel.countDocuments({ ...baseFilter, status: 'failed' }),
+        this.taskRunModel.countDocuments({ ...baseFilter, status: 'running' }),
+        this.taskRunModel
+          .findOne({ ...baseFilter, status: 'failed' }, { startedAt: 1 })
+          .sort({ startedAt: -1 })
+          .lean(),
+      ]);
+
+    return {
+      successCount,
+      failedCount,
+      runningCount,
+      lastFailureAt: latestFailure?.startedAt ?? null,
+    };
+  }
+
   /**
    * 幂等写入工作流终态审计（按 runId + 递增 attemptSeq）。
    *
