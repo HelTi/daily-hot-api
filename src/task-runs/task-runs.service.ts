@@ -145,6 +145,25 @@ export class TaskRunsService {
     return this.repository.findLatestByTaskKeys(taskKeys);
   }
 
+  findRecentByTaskKeys(
+    taskKeys: readonly string[],
+    limitPerTask: number,
+  ): Promise<Map<string, TaskRunRecord[]>> {
+    return this.repository.findRecentByTaskKeys(taskKeys, limitPerTask);
+  }
+
+  summarizeWindow(
+    since: Date,
+    taskKeys: readonly string[],
+  ): Promise<{
+    successCount: number;
+    failedCount: number;
+    runningCount: number;
+    lastFailureAt: Date | null;
+  }> {
+    return this.repository.summarizeWindow(since, taskKeys);
+  }
+
   findRunning(taskKey: string): Promise<TaskRunRecord | null> {
     return this.repository.findRunning(taskKey);
   }

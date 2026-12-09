@@ -52,7 +52,7 @@ import {
 } from './navigation';
 import { SyncNotice } from './SyncNotice';
 import type { AccountSync } from './useAccountSync';
-import { useRequest } from './useRequest';
+import { useRequest } from '../../hooks/useRequest';
 
 const PAGE_SIZE = 20;
 const SYNC_FILTERS = [

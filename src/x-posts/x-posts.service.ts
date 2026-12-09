@@ -11,6 +11,7 @@ import type {
   AdminXPostFeedPage,
   AdminXPostPreview,
   AdminXPostProviderState,
+  DashboardXPostsSummarySnapshot,
 } from '../admin/contracts';
 import { isMongoDuplicate } from '../database/mongo-error';
 import {
@@ -211,6 +212,28 @@ export class XPostsService {
         blockedUntil: block?.retryAt.toISOString() ?? null,
         blockCode: block?.code ?? null,
       },
+    };
+  }
+
+  /** 管理后台总览用的轻量摘要（监控账号数、配额消耗与熔断状态）。 */
+  async getDashboardSummary(): Promise<DashboardXPostsSummarySnapshot> {
+    const [provider, stats] = await Promise.all([
+      this.providerState(),
+      this.readStorage(() => this.accounts.getDashboardStats()),
+    ]);
+    return {
+      providerConfigured: provider.providerConfigured,
+      monitoredAccounts: stats.monitoredAccounts,
+      publicAccounts: stats.publicAccounts,
+      reviewRequiredAccounts: stats.reviewRequiredAccounts,
+      todayReturnedPosts: provider.usage.returnedPosts,
+      requests: provider.usage.requests,
+      requestLimit: provider.usage.requestLimit,
+      estimatedUsd: provider.usage.estimatedUsd,
+      resetsAt: provider.usage.resetsAt,
+      blockedUntil: provider.usage.blockedUntil,
+      blockCode: provider.usage.blockCode,
+      lastSyncAt: iso(stats.lastSuccessAt),
     };
   }
 

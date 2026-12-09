@@ -15,7 +15,9 @@ import {
 } from 'antd';
 import {
   BranchesOutlined,
+  DashboardOutlined,
   DatabaseOutlined,
+  FireOutlined,
   GithubOutlined,
   HistoryOutlined,
   LogoutOutlined,
@@ -24,8 +26,10 @@ import {
   ReadOutlined,
   ScheduleOutlined,
   SettingOutlined,
+  SlidersOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import type { AdminTaskKey } from '@contracts';
 import { describeAdminError } from './api/admin';
 import { LoadingState } from './components/Feedback';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
@@ -47,6 +51,12 @@ import {
 } from './pages/workflows/navigation';
 import { navigate, routeQuery, useRoute, useRouteLocation } from './router';
 
+const DashboardPage = lazy(() =>
+  import('./pages/dashboard/DashboardPage').then(({ DashboardPage }) => ({
+    default: DashboardPage,
+  })),
+);
+
 const XPostsPage = lazy(() =>
   import('./pages/XPostsPage').then(({ XPostsPage }) => ({
     default: XPostsPage,
@@ -59,15 +69,44 @@ const WorkflowsPage = lazy(() =>
   })),
 );
 
+const HotHistoryPage = lazy(() =>
+  import('./pages/hot-history/HotHistoryPage').then(({ HotHistoryPage }) => ({
+    default: HotHistoryPage,
+  })),
+);
+
+const DASHBOARD_PATH = '/dashboard';
+const HOT_HISTORY_PATH = '/hot-history';
+const CONFIG_MENU_KEY = 'config';
+
+function isConfigPath(path: string): boolean {
+  return path === '/settings' || path === '/deployment';
+}
+
+const VALID_TASK_KEYS = new Set<AdminTaskKey>([
+  'hot-data-fetch',
+  'daily-brief',
+  'news-brief',
+  'x-posts-sync',
+  'workflow-dispatch',
+]);
+
+function parseTaskKeyParam(raw: string | null): AdminTaskKey | undefined {
+  if (!raw || !VALID_TASK_KEYS.has(raw as AdminTaskKey)) return undefined;
+  return raw as AdminTaskKey;
+}
+
 /** 项目仓库地址：侧边栏底部的 GitHub 入口。 */
 const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
 
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
+  [DASHBOARD_PATH]: '总览',
   '/settings': '运行时配置',
   '/deployment': '部署配置',
   '/history': '变更记录',
   '/tasks': '定时任务',
+  [HOT_HISTORY_PATH]: '热点历史',
   '/x-posts': 'X 帖子',
   '/x-posts/config': '监控配置',
   '/workflows': '简报工作流',
@@ -76,10 +115,19 @@ const PAGE_TITLES: Record<string, string> = {
 };
 
 const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
-  { key: '/settings', icon: <SettingOutlined />, label: '运行时配置' },
-  { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
+  { key: DASHBOARD_PATH, icon: <DashboardOutlined />, label: '总览' },
+  {
+    key: CONFIG_MENU_KEY,
+    icon: <SettingOutlined />,
+    label: '配置',
+    children: [
+      { key: '/settings', icon: <SlidersOutlined />, label: '运行时配置' },
+      { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
+    ],
+  },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
+  { key: HOT_HISTORY_PATH, icon: <FireOutlined />, label: '热点历史' },
   { key: '/x-posts', icon: <ReadOutlined />, label: 'X 帖子' },
 ];
 
@@ -91,7 +139,13 @@ function Redirect({ to }: { to: string }) {
 }
 
 function canResumeAfterLogin(path: string) {
-  return path === '/tasks' || isXPostsPath(path) || isWorkflowsPath(path);
+  return (
+    path === DASHBOARD_PATH ||
+    path === '/tasks' ||
+    path === HOT_HISTORY_PATH ||
+    isXPostsPath(path) ||
+    isWorkflowsPath(path)
+  );
 }
 
 /** 登录后的应用外壳：固定 Sider + Header + 内容区。 */
@@ -103,8 +157,21 @@ function AppLayout({ children }: { children: ReactNode }) {
   const path = useRoute();
   const xPosts = isXPostsPath(path);
   const workflows = isWorkflowsPath(path);
+  const compactOnMobile =
+    xPosts || path === HOT_HISTORY_PATH || path === DASHBOARD_PATH;
   const [collapsed, setCollapsed] = useState(false);
+  const [openKeys, setOpenKeys] = useState<string[]>(() =>
+    isConfigPath(path) ? [CONFIG_MENU_KEY] : [],
+  );
   const [loggingOut, setLoggingOut] = useState(false);
+
+  useEffect(() => {
+    if (isConfigPath(path)) {
+      setOpenKeys((prev) =>
+        prev.includes(CONFIG_MENU_KEY) ? prev : [...prev, CONFIG_MENU_KEY],
+      );
+    }
+  }, [path]);
 
   const menuItems: NonNullable<MenuProps['items']> =
     session?.workflowsEnabled === true
@@ -130,6 +197,7 @@ function AppLayout({ children }: { children: ReactNode }) {
           ? '运行详情'
           : '管理后台');
   const breadcrumb = [{ title: '管理后台' }, { title: pageTitle }];
+  if (isConfigPath(path)) breadcrumb.splice(1, 0, { title: '配置' });
   if (xPosts && path !== POSTS_PATH)
     breadcrumb.splice(1, 0, { title: 'X 帖子' });
   if (workflows && path !== WORKFLOWS_PATH)
@@ -258,6 +326,7 @@ function AppLayout({ children }: { children: ReactNode }) {
               selectedKeys={[
                 xPosts ? POSTS_PATH : workflows ? WORKFLOWS_PATH : path,
               ]}
+              {...(!collapsed ? { openKeys, onOpenChange: setOpenKeys } : {})}
               items={menuItems}
               onClick={({ key }) => handleMenuClick(key)}
               style={{ borderInlineEnd: 0 }}
@@ -297,7 +366,7 @@ function AppLayout({ children }: { children: ReactNode }) {
         }}
       >
         <Layout.Header
-          className={xPosts ? 'x-posts-admin-header' : undefined}
+          className={compactOnMobile ? 'admin-compact-header' : undefined}
           style={{
             position: 'sticky',
             top: 0,
@@ -328,9 +397,9 @@ function AppLayout({ children }: { children: ReactNode }) {
         </Layout.Header>
 
         <Layout.Content
-          className={xPosts ? 'x-posts-admin-content' : undefined}
+          className={compactOnMobile ? 'admin-compact-content' : undefined}
           style={{
-            padding: xPosts ? undefined : 24,
+            padding: compactOnMobile ? undefined : 24,
             minHeight: 'calc(100vh - 64px)',
             minWidth: 0,
           }}
@@ -359,7 +428,7 @@ export function AdminApp() {
           to={
             next && canResumeAfterLogin(next.split('?', 1)[0])
               ? next
-              : '/settings'
+              : DASHBOARD_PATH
           }
         />
       );
@@ -390,6 +459,15 @@ export function AdminApp() {
     return <Redirect to={'/login' + next} />;
   }
 
+  if (path === DASHBOARD_PATH) {
+    return (
+      <AppLayout>
+        <Suspense fallback={<LoadingState text="正在加载系统总览…" />}>
+          <DashboardPage />
+        </Suspense>
+      </AppLayout>
+    );
+  }
   if (path === '/settings') {
     return (
       <AppLayout>
@@ -411,11 +489,22 @@ export function AdminApp() {
       </AppLayout>
     );
   }
+  if (path === HOT_HISTORY_PATH) {
+    const initialSource =
+      routeQuery(location).get('source')?.trim() || undefined;
+    return (
+      <AppLayout>
+        <Suspense fallback={<LoadingState text="正在加载热点历史…" />}>
+          <HotHistoryPage
+            key={initialSource ?? 'all'}
+            initialSource={initialSource}
+          />
+        </Suspense>
+      </AppLayout>
+    );
+  }
   if (path === '/tasks') {
-    const taskKey =
-      routeQuery(location).get('taskKey') === 'x-posts-sync'
-        ? 'x-posts-sync'
-        : undefined;
+    const taskKey = parseTaskKeyParam(routeQuery(location).get('taskKey'));
     return (
       <AppLayout>
         <TasksPage key={taskKey ?? 'all'} initialTaskKey={taskKey} />
@@ -440,5 +529,5 @@ export function AdminApp() {
       </AppLayout>
     );
   }
-  return <Redirect to="/settings" />;
+  return <Redirect to={DASHBOARD_PATH} />;
 }

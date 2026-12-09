@@ -39,7 +39,7 @@ import { CONFIG_PATH, returnPath, X_SYNC_RUNS_PATH } from './navigation';
 import { PostFeed, readPostFilters } from './PostFeed';
 import { SyncNotice } from './SyncNotice';
 import type { AccountSync } from './useAccountSync';
-import { useRequest } from './useRequest';
+import { useRequest } from '../../hooks/useRequest';
 
 export function AccountPostsPage({
   id,

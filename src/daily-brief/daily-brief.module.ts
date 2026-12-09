@@ -42,6 +42,7 @@ import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
   // 复用；只增加 export，不改变任何现有行为。
   // 管理后台的任务中心需要读取调度器的实时启停状态
   exports: [
+    DailyBriefConfigService,
     DailyBriefService,
     DailyBriefScheduler,
     TavilySearchClient,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/** 保留同一查询的已有数据并忽略过期的响应。 */
+/** 保留同一查询的已有数据，并在切换查询或离开页面时忽略过期响应。 */
 export function useRequest<T>(fetchData: () => Promise<T>, revision = 0) {
   const version = useRef(0);
   const [value, setValue] = useState<{ source: typeof fetchData; data: T }>();

@@ -42,7 +42,7 @@ import { NewsBriefService } from './news-brief.service';
     NewsBriefAiClient,
     NewsBriefSearchService,
   ],
-  // 管理后台的任务中心需要读取调度器的实时启停状态
-  exports: [NewsBriefService, NewsBriefScheduler],
+  // 管理后台的任务中心与总览需要读取调度器及配置
+  exports: [NewsBriefConfigService, NewsBriefService, NewsBriefScheduler],
 })
 export class NewsBriefModule {}

@@ -1,5 +1,6 @@
 import type {
   AdminCommitRequest,
+  AdminDashboardResponse,
   AdminDeploymentCommitRequest,
   AdminDeploymentSettingsResponse,
   AdminDeploymentTestRequest,
@@ -18,6 +19,8 @@ import type {
   AdminTaskSchedulePreview,
   AdminTasksResponse,
   AdminTaskTriggerResponse,
+  DashboardIngestionRange,
+  DashboardIngestionResponse,
   TaskSchedulePlan,
   AdminXPostAccount,
   AdminXPostAccountCreate,
@@ -240,6 +243,7 @@ function isTimeoutAbort(error: unknown): boolean {
 async function request<T>(
   path: string,
   options: RequestOptions = {},
+  basePath = API_BASE,
 ): Promise<T> {
   const method = options.method ?? 'GET';
   const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -251,6 +255,7 @@ async function request<T>(
     method,
     headers,
     credentials: 'same-origin',
+    cache: basePath === '' ? 'no-store' : undefined,
     signal: options.signal
       ? mergeAbortSignals([options.signal, timeoutSignal])
       : timeoutSignal,
@@ -269,7 +274,7 @@ async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, init);
+    response = await fetch(`${basePath}${path}`, init);
   } catch (error) {
     // fetch 只在网络层失败/中断时抛错；HTTP 错误码统一走下面的错误体解析。
     if (options.signal?.aborted) {
@@ -295,6 +300,8 @@ async function request<T>(
     }
   }
 
+  if (basePath === '') throw new Error(`请求失败（HTTP ${response.status}）`);
+
   const body = await readErrorBody(response);
   if (response.status === 401 && options.redirectOnUnauthorized !== false) {
     notifyUnauthorized();
@@ -309,6 +316,11 @@ async function request<T>(
       `请求失败（HTTP ${response.status}）`,
     { body, retryAfterSeconds },
   );
+}
+
+/** 同源公开查询复用超时与 JSON 处理，网关错误不影响后台登录态。 */
+export function getPublicJson<T>(path: string): Promise<T> {
+  return request<T>(path, {}, '');
 }
 
 /** 把错误映射成可直接展示的中文提示。 */
@@ -447,6 +459,26 @@ export function testDeploymentSettings(
     body: payload,
     timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
   });
+}
+
+/** 管理后台总览页（Dashboard）聚合快照。 */
+export function getDashboard(options?: {
+  refresh?: boolean;
+}): Promise<AdminDashboardResponse> {
+  const query = options?.refresh ? '?refresh=1' : '';
+  return request<AdminDashboardResponse>(`/dashboard${query}`);
+}
+
+/** 总览页采集遥测（支持切换 24h / 7d）。 */
+export function getDashboardIngestion(
+  range: DashboardIngestionRange,
+  options?: { refresh?: boolean },
+): Promise<DashboardIngestionResponse> {
+  const params = new URLSearchParams({ range });
+  if (options?.refresh) params.set('refresh', '1');
+  return request<DashboardIngestionResponse>(
+    `/dashboard/ingestion?${params.toString()}`,
+  );
 }
 
 /** 定时任务概览：实时调度状态 + 每个任务最近一次执行。 */

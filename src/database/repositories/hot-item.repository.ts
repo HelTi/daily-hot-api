@@ -29,6 +29,26 @@ type HistoryStats = {
   sources: { _id: string; count: number; latestTimestamp: number }[];
 };
 
+export interface RecentIngestionSummary {
+  count24h: number;
+  previousCount24h: number;
+  activeSources24h: string[];
+  sparkline7d: number[];
+  totalCount: number;
+}
+
+export interface IngestionTelemetryRaw {
+  startMs: number;
+  bucketMs: number;
+  bucketCount: number;
+  bucketCounts: number[];
+  sourceCounts: Array<{ source: string; count: number }>;
+}
+
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+const RECENT_INGESTION_CACHE_MS = 30_000;
+
 const MIGRATION_DOC = 'docs/operations/hot-item-index-migration.md';
 
 @Injectable()
@@ -36,6 +56,19 @@ export class HotItemRepository implements OnApplicationBootstrap {
   private readonly logger = new Logger(HotItemRepository.name);
   private statsCache?: { value: HistoryStats; expiresAt: number };
   private statsInFlight?: Promise<HistoryStats>;
+  private ingestionCache?: {
+    value: RecentIngestionSummary;
+    expiresAt: number;
+  };
+  private ingestionInFlight?: Promise<RecentIngestionSummary>;
+  private telemetryCache = new Map<
+    '24h' | '7d',
+    { value: IngestionTelemetryRaw; expiresAt: number }
+  >();
+  private telemetryInFlight = new Map<
+    '24h' | '7d',
+    Promise<IngestionTelemetryRaw>
+  >();
   private statsVersion = 0;
 
   constructor(
@@ -311,6 +344,225 @@ export class HotItemRepository implements OnApplicationBootstrap {
     this.statsVersion++;
     this.statsCache = undefined;
     this.statsInFlight = undefined;
+    this.ingestionCache = undefined;
+    this.ingestionInFlight = undefined;
+    this.telemetryCache.clear();
+    this.telemetryInFlight.clear();
+  }
+
+  /**
+   * 后台 Dashboard 用的 24h / 7d 采集脉搏时间桶与来源写入排行（30 秒短缓存）。
+   */
+  async getIngestionTelemetry(
+    range: '24h' | '7d',
+    now: Date = new Date(),
+    options?: { bypassCache?: boolean },
+  ): Promise<IngestionTelemetryRaw> {
+    if (!options?.bypassCache) {
+      const cached = this.telemetryCache.get(range);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
+      }
+      const pending = this.telemetryInFlight.get(range);
+      if (pending) return pending;
+    }
+
+    const version = this.statsVersion;
+    const pending = this.loadIngestionTelemetry(range, now);
+    this.telemetryInFlight.set(range, pending);
+    try {
+      const result = await pending;
+      if (version === this.statsVersion) {
+        this.telemetryCache.set(range, {
+          value: result,
+          expiresAt: Date.now() + RECENT_INGESTION_CACHE_MS,
+        });
+      }
+      return result;
+    } finally {
+      if (this.telemetryInFlight.get(range) === pending) {
+        this.telemetryInFlight.delete(range);
+      }
+    }
+  }
+
+  private async loadIngestionTelemetry(
+    range: '24h' | '7d',
+    now: Date,
+  ): Promise<IngestionTelemetryRaw> {
+    const endMs = now.getTime();
+    const bucketMs = range === '24h' ? HOUR_MS : DAY_MS;
+    const bucketCount = range === '24h' ? 24 : 7;
+    const startMs =
+      range === '24h'
+        ? Math.floor(endMs / bucketMs) * bucketMs - 23 * bucketMs
+        : endMs - 7 * DAY_MS;
+
+    const facetRows = await this.hotItemModel.aggregate<{
+      buckets: Array<{ _id: number; count: number }>;
+      sources: Array<{ _id: string; count: number }>;
+    }>([
+      {
+        $match: {
+          timestamp: { $gte: startMs, $lte: endMs },
+        },
+      },
+      {
+        $facet: {
+          buckets: [
+            {
+              $group: {
+                _id: {
+                  $floor: {
+                    $divide: [{ $subtract: ['$timestamp', startMs] }, bucketMs],
+                  },
+                },
+                count: { $sum: 1 },
+              },
+            },
+          ],
+          sources: [
+            { $group: { _id: '$source', count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
+          ],
+        },
+      },
+    ]);
+
+    const facet = facetRows[0];
+    const bucketCounts = Array<number>(bucketCount).fill(0);
+    for (const row of facet?.buckets ?? []) {
+      if (typeof row._id !== 'number' || !Number.isFinite(row._id)) continue;
+      const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor(row._id)));
+      bucketCounts[idx] += row.count || 0;
+    }
+
+    const sourceCounts = (facet?.sources ?? [])
+      .filter((row) => typeof row._id === 'string' && row.count > 0)
+      .map((row) => ({ source: row._id, count: row.count }));
+
+    return {
+      startMs,
+      bucketMs,
+      bucketCount,
+      bucketCounts,
+      sourceCounts,
+    };
+  }
+
+  /**
+   * 后台 Dashboard 用的近 24h / 前 24h / 7 日入库脉冲汇总（30 秒短缓存）。
+   * 先通过 `$match: { timestamp: { $gte, $lte } }` 命中 `{ timestamp: -1 }` 索引，
+   * 总量走 O(1) `estimatedDocumentCount()`，避免对历史大表做全表扫描。
+   */
+  async getRecentIngestionSummary(
+    now: Date = new Date(),
+    options?: { bypassCache?: boolean },
+  ): Promise<RecentIngestionSummary> {
+    if (
+      !options?.bypassCache &&
+      this.ingestionCache &&
+      this.ingestionCache.expiresAt > Date.now()
+    ) {
+      return this.ingestionCache.value;
+    }
+    if (!options?.bypassCache && this.ingestionInFlight !== undefined) {
+      return this.ingestionInFlight;
+    }
+
+    const version = this.statsVersion;
+    const pending = this.loadRecentIngestionSummary(now);
+    this.ingestionInFlight = pending;
+    try {
+      const summary = await pending;
+      if (version === this.statsVersion) {
+        this.ingestionCache = {
+          value: summary,
+          expiresAt: Date.now() + RECENT_INGESTION_CACHE_MS,
+        };
+      }
+      return summary;
+    } finally {
+      if (this.ingestionInFlight === pending) {
+        this.ingestionInFlight = undefined;
+      }
+    }
+  }
+
+  private async loadRecentIngestionSummary(
+    now: Date,
+  ): Promise<RecentIngestionSummary> {
+    const endMs = now.getTime();
+    const last24hMs = endMs - DAY_MS;
+    const prev48hMs = endMs - 2 * DAY_MS;
+    const sevenDaysStartMs = endMs - 7 * DAY_MS;
+
+    const [facetRows, totalCount] = await Promise.all([
+      this.hotItemModel.aggregate<{
+        last24h: Array<{ _id: string; count: number }>;
+        prev24h: Array<{ _id: null; count: number }>;
+        daily7d: Array<{ _id: number; count: number }>;
+      }>([
+        {
+          $match: {
+            timestamp: { $gte: sevenDaysStartMs, $lte: endMs },
+          },
+        },
+        {
+          $facet: {
+            last24h: [
+              { $match: { timestamp: { $gte: last24hMs } } },
+              { $group: { _id: '$source', count: { $sum: 1 } } },
+            ],
+            prev24h: [
+              { $match: { timestamp: { $gte: prev48hMs, $lt: last24hMs } } },
+              { $group: { _id: null, count: { $sum: 1 } } },
+            ],
+            daily7d: [
+              {
+                $group: {
+                  _id: {
+                    $floor: {
+                      $divide: [
+                        { $subtract: ['$timestamp', sevenDaysStartMs] },
+                        DAY_MS,
+                      ],
+                    },
+                  },
+                  count: { $sum: 1 },
+                },
+              },
+            ],
+          },
+        },
+      ]),
+      this.hotItemModel.estimatedDocumentCount(),
+    ]);
+
+    const facet = facetRows[0];
+    const last24hRows = facet?.last24h ?? [];
+    const count24h = last24hRows.reduce(
+      (sum, row) => sum + (row.count || 0),
+      0,
+    );
+    const activeSources24h = last24hRows
+      .filter((row) => typeof row._id === 'string' && row.count > 0)
+      .map((row) => row._id);
+    const previousCount24h = facet?.prev24h?.[0]?.count ?? 0;
+
+    const sparkline7d = Array<number>(7).fill(0);
+    for (const bucket of facet?.daily7d ?? []) {
+      const idx = Math.min(6, Math.max(0, Math.floor(bucket._id)));
+      sparkline7d[idx] += bucket.count || 0;
+    }
+
+    return {
+      count24h,
+      previousCount24h,
+      activeSources24h,
+      sparkline7d,
+      totalCount,
+    };
   }
 
   private async loadStats(): Promise<HistoryStats> {

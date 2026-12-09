@@ -292,7 +292,7 @@ CLI 管理的是自己启动的进程（通过状态目录里的 PID），不会
 
 ## 发布到 npm（维护者）
 
-当前已发布 `0.6.0`（自定义简报工作流 AI 字段提取、单对象输出与试跑体验），Agent Skill 的 `CLI_PIN` / `cli-version` 已同步到 `0.6.0`。发布新版本前先确认版本号，并合并到 `main`：
+当前发布目标是 `0.7.0`（管理后台总览 Dashboard 与热点历史页）：仓库 `package.json` 已改为 `0.7.0`，npm 上最新发布版本仍是 `0.6.0`。Agent Skill 的 `CLI_PIN` 暂时保持 `0.6.0`，等 `0.7.0` 在 npm 上确认可安装后再按「发布后：同步 Agent Skill 的 CLI 固定版本」统一升级。发布新版本前先确认版本号，并合并到 `main`：
 
 ```bash
 npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 major
@@ -300,6 +300,7 @@ npm version patch --no-git-tag-version  # 次版本或主版本改用 minor 或 
 
 最近几个版本的变更：
 
+- `0.7.0`：管理后台新增**总览（Dashboard）**与**热点历史**页——登录后默认进入总览，由服务端只读 BFF 一次聚合服务健康态势、待处理事项、4 张 KPI（近 24h 入库 / 来源活跃度 / 今日产出 / 24h 调度成功率）、今日内容产出板、各任务最近 14 次执行心跳、24h/7d 采集遥测与 Top / 滞后来源、基础设施与运行时状态、X / SocialData 与工作流 UTC 额度护栏及近期后台动态；前端空闲 60 秒、有任务运行时 10 秒自适应静默轮询，切到后台标签页暂停，异常项可一键下钻。热点历史页支持按来源 / 关键词 / 日期检索已保存热榜，按标题或热点时间排序、20/50/100 分页、打开原文，`timestamp` 无效时回退显示入库时间；可从页面「手动抓取」一次热榜，与任务中心共用 `hot-data-fetch` 执行锁和 `task_runs` 记录（自动调度停用也可用）。新增只读接口 `GET /api/admin/dashboard`（进程内 15 秒缓存，`refresh=1` 强刷）与 `GET /api/admin/dashboard/ingestion?range=24h|7d`（按 range 30 秒缓存），沿用管理后台只读鉴权、`Cache-Control: no-store` 与密钥脱敏；各数据域用 `Promise.allSettled` 分区降级，Redis 不可达时按内存缓存状态降级。无新增环境变量、集合与索引；工作流 / X 帖子关闭时对应区块不查询也不渲染；npm 包约 1.4 MB。
 - `0.6.0`：自定义简报工作流的**字段提取、单对象输出与试跑体验**升级——`ai.extract` 的字段定义从固定类型升级为可配置对象：每个字段可单独设置 `type`（`string`/`number`/`integer`/`boolean`）、`description`（提取口径与单位，最多 400 字）、`nullable`（材料未提及时允许 `null`，默认必填）与 `enum`（最多 32 项，仅 string/number/integer，校验取值类型并去重），旧的纯字符串写法继续兼容；服务端严格按声明的类型 / 枚举 / 可空约束校验模型输出，不再把字符串强转数字。新增 `output.shape.first` **单对象平铺输出**：`GET /api/feeds/{slug}/v{major}/latest` 直接返回顶层 JSON 对象（如 `{"NasdaqIndex":19850.25}`），不包外层 `items` 数组，单对象 + 非可空字段要求空结果沿用上期；配套新增内置模板「搜索指标提取（单对象 JSON API）」（`search-metric-object`，`api_only` + `retain_previous`）。**时间锚定**：正式执行与快照回放都会把本次基准时间 `asOf` 与统计窗口（`windowStart ~ asOf`，按栏目时区）注入 AI 提取提示词；`web.search` 查询词支持 `{{today}}` / `{{yesterday}}` / `{{year}}` / `{{month}}` / `{{windowStart}}` 日期变量，并新增 `timeRange`（`auto` 跟随窗口 / `day` / `week` / `month` / `year` / `none`，对 Tavily 生效）。管理后台新增：逐字段枚举编辑与「字段未与下游对齐」提醒（一键同步到输出终点或单对象平铺输出）、试跑 24 小时内**用本次快照免重搜重跑**、**字段级来源溯源**（`E1`/`E2` 标签直达原文）、本次与上次的**字段差异对比**，以及新建草稿的**3 步上线引导**。无新增环境变量；npm 包约 1.3 MB。
 - `0.5.1`：优化**简报工作流画布交互与官网白名单配置**——桌面端画布节点库改为纯拖拽添加（窄屏抽屉与列表视图保留「+」按钮），放大端口热区与吸附半径，拖线时高亮可接入节点、支持松手直接连到卡片本体及「追加下游」连接画布已有节点，并补齐节点必填参数的中文校验提示；新增官网白名单策略后台独立管理页（`/admin/#/workflows/official-sources`）与编辑器内抽屉快捷入口（MongoDB `workflow_official_sources` 与 `.env` `WORKFLOWS_OFFICIAL_SOURCES` 合并、15 秒同步、保存即时生效，保持同套防 SSRF 校验）。同时优化 GitHub Actions 工作流触发策略，Docker 多架构镜像改为随 `v*` 正式 Release 构建发布。
 - `0.5.0`：新增**自定义简报工作流**——管理后台用内置模板与可视化画布编排「取数 → 筛选 → AI 提炼 → 投影」，按栏目自己的计划生成结构化简报，并交付公开阅读页 `/feeds` 与版本化只读 API `/api/feeds/{slug}/v{major}/{schema,latest,status}`（`X-Feed-*` 期次头、`Cache-Control: no-store`、CORS 暴露头）。默认关闭，需 `WORKFLOWS_ENABLED=true` + `ADMIN_MODE=read|manage` + MongoDB；新增 `WORKFLOWS_OFFICIAL_SOURCES` 官网白名单、6 个集合与 `workflow-dispatch` 系统任务、栏目日额度账本，曾公开栏目只能下架/归档且 slug 永不复用。同批发布前修复：热榜窗口采样在抓取晚于窗口截止时不再产出空刊（`sampling=window` 按 `asOf` 归一观测时间）；官网抓取适配 Node 24 `autoSelectFamily` 的 `{ all: true }` lookup 回调，修复 `ERR_INVALID_IP_ADDRESS`；管理端排期保存改用 `editRevision` 作为 `baseRevision`（不再必现 409）；「上一档」窗口按计划频率定位真实档期，修复 `expectedFor` 与耗时；新增编译期契约交叉校验（shape ↔ JSON Schema ↔ `ai.extract` ↔ readerView），拒绝同主版不兼容修订。`views/` 新增 3 个阅读页模板；npm 包约 1.2 MiB。

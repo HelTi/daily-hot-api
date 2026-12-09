@@ -790,3 +790,263 @@ export interface AdminWorkflowSchedulePreviewResponse {
   }>;
   runsInNext7Days: number;
 }
+
+/** 管理后台总览页（Dashboard）契约（纯类型，供前后端共用）。 */
+
+export type DashboardSectionStatus = 'ok' | 'degraded';
+
+export type DashboardOverallStatus = 'healthy' | 'warning' | 'blocking';
+
+export interface DashboardAttentionItem {
+  id: string;
+  level: 'blocking' | 'warning';
+  category:
+    'deployment' | 'infra' | 'task' | 'workflow' | 'x-posts' | 'sources';
+  title: string;
+  detail: string;
+  occurredAt?: string;
+  actionLabel: string;
+  /** 站内 hash 路由，如 `/tasks?taskKey=daily-brief`。 */
+  actionRoute: string;
+}
+
+export interface DashboardKpiSummary {
+  hotItems24h: {
+    count: number;
+    previousCount: number;
+    deltaPercent: number | null;
+    totalCount: number;
+    /** 最近 7 天每日入库量（从旧到新，共 7 个 24h 桶），用于 Sparkline。 */
+    sparkline7d: number[];
+  };
+  sourcesHealth: {
+    active24h: number;
+    enabledCount: number;
+    disabledCount: number;
+    staleCount: number;
+    lastFetchAt: string | null;
+    lastFetchDurationMs: number | null;
+  };
+  contentToday: {
+    delivered: number;
+    expected: number;
+    breakdown: string;
+  };
+  taskReliability24h: {
+    successCount: number;
+    totalCount: number;
+    successRate: number | null;
+    runningCount: number;
+    lastFailureAt: string | null;
+  };
+}
+
+export interface DashboardDailyBriefSnapshot {
+  date: string;
+  status: 'success' | 'generating' | 'failed' | 'missing';
+  topicCount: number;
+  summaryPreview: string | null;
+  model: string | null;
+  updatedAt: string | null;
+  error: string | null;
+}
+
+export interface DashboardNewsBriefCategorySnapshot {
+  category: string;
+  label: string;
+  status: 'success' | 'generating' | 'failed' | 'missing';
+  itemCount: number;
+  title: string | null;
+  updatedAt: string | null;
+  error: string | null;
+}
+
+export interface DashboardWorkflowItemSnapshot {
+  id: string;
+  slug: string;
+  name: string;
+  activeMajor: number | null;
+  deliveryMode: WorkflowDeliveryMode | null;
+  attentionLevel: AdminWorkflowAttentionLevel;
+  attentionReason: string | null;
+  latestRunState: string | null;
+  latestIssueAsOf: string | null;
+  latestRunAt: string | null;
+  timezone: string;
+  visible: boolean;
+  scheduleEnabled: boolean;
+}
+
+export interface DashboardXPostsSummarySnapshot {
+  providerConfigured: boolean;
+  monitoredAccounts: number;
+  publicAccounts: number;
+  reviewRequiredAccounts: number;
+  todayReturnedPosts: number;
+  requests: number;
+  requestLimit: number;
+  estimatedUsd: number;
+  resetsAt: string;
+  blockedUntil: string | null;
+  blockCode: string | null;
+  lastSyncAt: string | null;
+}
+
+export interface DashboardTaskPulseRun {
+  id: string;
+  status: AdminTaskRunStatus;
+  trigger: AdminTaskRunTrigger;
+  startedAt: string;
+  durationMs?: number;
+  error?: string;
+  summaryPreview?: string;
+}
+
+export interface DashboardTaskPulseItem {
+  key: AdminTaskKey;
+  label: string;
+  enabled: boolean;
+  scheduleEnabled: boolean;
+  running: boolean;
+  cronExpression: string | null;
+  schedulePlan: TaskSchedulePlan | null;
+  nextRunAt: string | null;
+  /** 最近最多 14 次执行，按时间升序（左旧右新）。 */
+  recentRuns: DashboardTaskPulseRun[];
+}
+
+export interface DashboardSystemHealth {
+  uptimeSeconds: number;
+  nodeVersion: string;
+  serverTimezone: string;
+  memory: {
+    heapUsedBytes: number;
+    heapTotalBytes: number;
+  };
+  mongodb: {
+    connected: boolean;
+    targetPreview: string;
+  };
+  redis: {
+    connected: boolean;
+    mode: 'redis' | 'memory-fallback';
+    defaultCacheTtlSeconds: number | null;
+  };
+  runtimeSettings: {
+    state: 'pending' | 'ready' | 'unavailable' | 'incompatible';
+    revision: number;
+    overrideCount: number;
+    lastSuccessAt: string | null;
+    requiresRestart: boolean;
+  };
+  providers: {
+    aiModel: string;
+    openaiConfigured: boolean;
+    tavilyConfigured: boolean;
+    deepseekSearchConfigured: boolean;
+    socialDataConfigured: boolean;
+  };
+}
+
+export type DashboardIngestionRange = '24h' | '7d';
+
+export interface DashboardIngestionBucket {
+  startAt: string;
+  endAt: string;
+  label: string;
+  count: number;
+}
+
+export interface DashboardIngestionTopSource {
+  source: string;
+  title: string;
+  count: number;
+  lastFetchAt: string | null;
+}
+
+export interface DashboardIngestionStaleSource {
+  source: string;
+  title: string;
+  intervalMinutes: number;
+  lastFetchAt: string | null;
+  count24h: number;
+  reason: 'overdue' | 'empty_24h';
+}
+
+export interface DashboardIngestionResponse {
+  range: DashboardIngestionRange;
+  generatedAt: string;
+  status: DashboardSectionStatus;
+  error?: string;
+  buckets: DashboardIngestionBucket[];
+  topSources: DashboardIngestionTopSource[];
+  staleSources: DashboardIngestionStaleSource[];
+}
+
+export interface DashboardQuotasSnapshot {
+  xPosts?: DashboardXPostsSummarySnapshot;
+  workflows?: {
+    dateUtc: string;
+    resetsAt: string;
+    totals: {
+      searchUsed: number;
+      searchLimit: number;
+      articleReadUsed: number;
+      articleReadLimit: number;
+      modelUsed: number;
+      modelLimit: number;
+    };
+    tightWorkflows: Array<{
+      id: string;
+      name: string;
+      highestKind: 'search' | 'articleRead' | 'model';
+      used: number;
+      limit: number;
+    }>;
+  };
+}
+
+export interface DashboardActivityItem {
+  id: string;
+  kind: 'setting_change' | 'manual_task_run';
+  at: string;
+  actor: string;
+  title: string;
+  detail?: string;
+  status?: AdminTaskRunStatus;
+  route: string;
+}
+
+export interface AdminDashboardResponse {
+  generatedAt: string;
+  serverTimezone: string;
+  overallStatus: DashboardOverallStatus;
+  headline: string;
+  attention: DashboardAttentionItem[];
+  kpi: DashboardKpiSummary;
+  content: {
+    status: DashboardSectionStatus;
+    error?: string;
+    dailyBrief: DashboardDailyBriefSnapshot;
+    newsBrief: {
+      date: string;
+      categories: DashboardNewsBriefCategorySnapshot[];
+    };
+    workflows?: {
+      totalCount: number;
+      publishedCount: number;
+      blockingCount: number;
+      items: DashboardWorkflowItemSnapshot[];
+    };
+    xPosts?: DashboardXPostsSummarySnapshot;
+  };
+  tasks: {
+    status: DashboardSectionStatus;
+    error?: string;
+    items: DashboardTaskPulseItem[];
+  };
+  ingestion: DashboardIngestionResponse;
+  system: DashboardSystemHealth;
+  quotas: DashboardQuotasSnapshot;
+  recentActivity: DashboardActivityItem[];
+}
