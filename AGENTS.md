@@ -22,6 +22,8 @@ Core stack:
 bin/
   daily-hot-api.js        npm bin shim (requires dist/cli/index.js)
 apps/admin-web/           Private React + Vite workspace, bundled into dist/admin-web/
+  src/pages/dashboard/    管理后台总览（Dashboard）
+  src/pages/hot-history/  热点历史查询与手动抓取
   src/pages/workflows/    自定义简报工作流管理页（列表 / 画布 / 详情 / 运行详情）
 views/
   home.hbs                服务首页模板
@@ -42,7 +44,7 @@ src/
   daily-brief/            AI daily brief module
   news-brief/             Generic multi-category news brief module
   workflows/              自定义简报工作流：定义 / 执行 / 调度 / 公开 Feed
-  admin/                  Admin console（含 admin/workflows/ 管理 API）
+  admin/                  Admin console（含 admin/dashboard/ 总览只读 BFF、admin/workflows/ 管理 API）
   cli/                    npm CLI: start/stop/status/restart/logs
   http/                   Shared HTTP client for source fetching
   token/                  Token/signature helpers for selected sources
@@ -92,7 +94,7 @@ DAILY_HOT_API_HOME=/tmp/dha-home node bin/daily-hot-api.js stop
 
 ## CLI（npm 包）
 
-`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。**当前仓库版本与 npm 最新发布版本均为 `0.6.0`**（自定义简报工作流 AI 字段提取、单对象输出与试跑体验）；Agent Skill 的 `CLI_PIN` / `cli-version` 已在 0.6.0 可安装后同步为 `0.6.0`。下次 CLI 发版后仍须先确认新版本可从 npmjs 安装，再更新 pin（见下文「`CLI_PIN` 的升级时机」）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
+`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。**当前仓库版本为 `0.7.0`（发版中），npm 最新发布版本为 `0.6.0`**（管理后台总览 Dashboard 与热点历史页）；Agent Skill 的 `CLI_PIN` / `cli-version` 暂时保持 `0.6.0`，等 `0.7.0` 在 npmjs 上确认可安装后再统一升级。下次 CLI 发版后仍须先确认新版本可从 npmjs 安装，再更新 pin（见下文「`CLI_PIN` 的升级时机」）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
 
 代码结构：
 
@@ -437,7 +439,7 @@ curl -X POST http://localhost:6699/api/news-briefs/generate           # 403 whil
 
 ## Admin Console / Runtime Settings
 
-管理后台（`/admin/`）与运行时配置覆盖。设计稿：`docs/development/admin-console-design.md`；操作文档：`docs/development/admin-console.md`。
+管理后台（`/admin/`）与运行时配置覆盖。设计稿：`docs/development/admin-console-design.md`；总览页设计：`docs/development/admin-dashboard-design.md`；操作文档：`docs/development/admin-console.md`。
 
 代码结构：
 
@@ -462,6 +464,7 @@ src/admin/
                                   POST /api/admin/tasks/:taskKey/run（202 + 进程内异步执行）
   dto/task.dto.ts                 执行记录查询参数与执行计划保存、预览请求体
   deployment-settings/            GET/PATCH /api/admin/deployment-settings、POST .../test；连接测试与重启提示
+  dashboard/                      总览只读 BFF：GET /api/admin/dashboard 与 /dashboard/ingestion（15s/30s 缓存、分区降级）
   workflows/                      自定义简报工作流管理 API（controller + service），见「Workflows Module」
 src/task-runs/
   task.registry.ts                可管理任务的注册表（键、展示名、staleAfterMinutes）；键不可改名
@@ -481,8 +484,9 @@ src/database/schemas/task-run.schema.ts
 src/database/repositories/task-run.repository.ts
                                   insertRunning / finish / list / findLatestByTaskKeys / reclaimStale
 apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router；
-                                  页面：登录 / 运行时配置 / 部署配置 / 变更记录 / 定时任务 /
-                                  简报工作流（工作流列表、画布编辑、运行详情；仅 workflowsEnabled 时挂菜单与路由））
+                                  页面：登录 / 总览（Dashboard）/ 热点历史 / 运行时配置 / 部署配置 /
+                                  变更记录 / 定时任务 / 简报工作流（工作流列表、画布编辑、运行详情；
+                                  仅 workflowsEnabled 时挂菜单与路由））
 ```
 
 三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。`read`/`manage` 依赖 MongoDB（会话、覆盖、执行记录）；没有数据库的 npm 用户应保持 `off`，此时启动日志会提示、前端 503 文案也会说明需要 MongoDB。
@@ -506,6 +510,7 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 - **执行记录没有历史回填**。任务概览从实际 CronJob 读取 `nextRunAt`（停用时为 `null`），记录列表可按 `trigger=cron|manual` 筛选。热榜启动默认开关为 `SCHEDULER_AUTO_START=false`。
 - **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。停用自动调度后仍可手动触发，已经开始的任务继续执行。
 - **任务中心门控**：`workflow-dispatch` 只在工作流 `manageEnabled`（`WORKFLOWS_ENABLED=true && ADMIN_MODE=manage`）时出现在 `GET /api/admin/tasks` 和手动触发白名单里；`AdminTasksService` 用 `@Optional()` 注入 `WorkflowDispatchScheduler`，未启用时该任务既不可见也不可触发。前台前端据此显示第五个任务，不要写死任务数量。
+- **总览 Dashboard 是只读 BFF**：`GET /api/admin/dashboard` 与 `GET /api/admin/dashboard/ingestion` 只聚合既有集合与进程状态、不写库；进程内 15 秒 / 按 range 30 秒缓存，`refresh=1` 绕过；`Promise.allSettled` 分区降级，Redis ping 1.5 秒超时；关闭 `WORKFLOWS_ENABLED` / `X_POSTS_ENABLED` 时不得查询对应集合；响应禁止下发密钥或原始连接串。热点历史页的「手动抓取」复用 `POST /api/admin/tasks/hot-data-fetch/run`，与任务中心共用执行锁和 `task_runs` 记录。详见 `docs/development/admin-console.md` 的 1.11 / 1.12 节。
 
 ### 工作流管理 API（`/api/admin/workflows/*`）鉴权矩阵
 
