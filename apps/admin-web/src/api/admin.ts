@@ -9,6 +9,10 @@ import type {
   AdminErrorCode,
   AdminFieldError,
   AdminHistoryResponse,
+  AdminHotListInterpretRequest,
+  AdminHotListInterpretResponse,
+  AdminHotListResponse,
+  AdminHotListSourcesResponse,
   AdminSessionInfo,
   AdminSettingsResponse,
   AdminTaskKey,
@@ -1017,4 +1021,40 @@ export function confirmWorkflowCorrection(
     `${workflowPath(id)}/runs/${encodeURIComponent(runId)}/confirm-correction`,
     { method: 'POST', body },
   );
+}
+
+/* ==================== 实时热点 ==================== */
+
+export function getAdminHotListSources(): Promise<AdminHotListSourcesResponse> {
+  return request<AdminHotListSourcesResponse>('/hot-lists/sources');
+}
+
+export function getAdminHotList(
+  source: string,
+  params: Record<string, string | boolean | undefined> = {},
+  signal?: AbortSignal,
+): Promise<AdminHotListResponse> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') {
+      query.set(key, String(value));
+    }
+  }
+  const qs = query.toString();
+  return request<AdminHotListResponse>(
+    `/hot-lists/${encodeURIComponent(source)}${qs ? `?${qs}` : ''}`,
+    { signal },
+  );
+}
+
+export function interpretAdminHotListItem(
+  payload: AdminHotListInterpretRequest,
+  signal?: AbortSignal,
+): Promise<AdminHotListInterpretResponse> {
+  return request<AdminHotListInterpretResponse>('/hot-lists/interpret', {
+    method: 'POST',
+    body: payload,
+    signal,
+    timeoutMs: AI_COMPILE_TIMEOUT_MS,
+  });
 }

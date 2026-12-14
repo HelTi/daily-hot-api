@@ -96,6 +96,28 @@ export class HotListsService implements OnModuleInit {
   }
 
   /**
+   * 获取所有热榜源的完整元数据（供管理后台实时热点展示与筛选）
+   */
+  getAllSourcesDetail(): Array<{
+    name: string;
+    title: string;
+    type: string;
+    link?: string;
+    description?: string;
+  }> {
+    return Array.from(this.sources.keys()).map((name) => {
+      const metadata = this.sourceMetadata.get(name);
+      return {
+        name,
+        title: metadata?.title ?? name,
+        type: metadata?.type ?? '热榜',
+        link: metadata?.link,
+        description: metadata?.description,
+      };
+    });
+  }
+
+  /**
    * 获取单个热榜源的中文展示标题（未知来源回退为原始标识）
    */
   getSourceTitle(sourceName: string): string {

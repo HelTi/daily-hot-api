@@ -1050,3 +1050,86 @@ export interface AdminDashboardResponse {
   quotas: DashboardQuotasSnapshot;
   recentActivity: DashboardActivityItem[];
 }
+
+/* ==================== 实时热点 ==================== */
+
+export interface AdminHotListSourceInfo {
+  name: string;
+  title: string;
+  type: string;
+  link?: string;
+  description?: string;
+  refreshBlocked: boolean;
+}
+
+export interface AdminHotListSourcesResponse {
+  sources: AdminHotListSourceInfo[];
+  aiInterpret: {
+    available: boolean;
+    model: string;
+    searchAvailable: boolean;
+  };
+}
+
+export interface AdminHotListItem {
+  id: string | number;
+  title: string;
+  desc?: string;
+  cover?: string;
+  author?: string;
+  hot?: number | string;
+  timestamp?: number;
+  url: string;
+  mobileUrl?: string;
+}
+
+export interface AdminHotListParamGroup {
+  name: string;
+  options: Record<string, string>;
+}
+
+export interface AdminHotListResponse {
+  name: string;
+  title: string;
+  type: string;
+  description?: string;
+  link?: string;
+  total: number;
+  fromCache: boolean;
+  refreshBlocked: boolean;
+  updateTime: string;
+  message?: string;
+  params?: Record<string, AdminHotListParamGroup>;
+  data: AdminHotListItem[];
+}
+
+export interface AdminHotListInterpretRequest {
+  source: string;
+  title: string;
+  desc?: string;
+  url?: string;
+  author?: string;
+  hot?: string;
+  forceRefresh?: boolean;
+}
+
+export interface AdminHotListInterpretReference {
+  title: string;
+  url: string;
+}
+
+export interface AdminHotListInterpretResponse {
+  source: string;
+  sourceTitle: string;
+  title: string;
+  summary: string;
+  background: string;
+  keyPoints: string[];
+  impact: string;
+  tags: string[];
+  references: AdminHotListInterpretReference[];
+  model: string;
+  searchProvider: string | null;
+  fromCache: boolean;
+  generatedAt: string;
+}

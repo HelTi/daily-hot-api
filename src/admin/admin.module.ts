@@ -31,6 +31,8 @@ import { AdminDeploymentSettingsService } from './deployment-settings/admin-depl
 import { DeploymentConnectionTester } from './deployment-settings/deployment-connection.tester';
 import { AdminDashboardController } from './dashboard/admin-dashboard.controller';
 import { AdminDashboardService } from './dashboard/admin-dashboard.service';
+import { AdminHotListsController } from './hot-lists/admin-hot-lists.controller';
+import { AdminHotListsService } from './hot-lists/admin-hot-lists.service';
 
 /**
  * 管理后台。
@@ -55,6 +57,7 @@ import { AdminDashboardService } from './dashboard/admin-dashboard.service';
   controllers: [
     AdminAuthController,
     AdminDashboardController,
+    AdminHotListsController,
     AdminSettingsController,
     AdminTasksController,
     AdminXPostsController,
@@ -65,6 +68,7 @@ import { AdminDashboardService } from './dashboard/admin-dashboard.service';
     AdminCredentialsService,
     AdminSessionService,
     AdminDashboardService,
+    AdminHotListsService,
     AdminSettingsService,
     AdminDeploymentSettingsService,
     DeploymentConnectionTester,

@@ -27,6 +27,7 @@ import {
   ScheduleOutlined,
   SettingOutlined,
   SlidersOutlined,
+  ThunderboltOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import type { AdminTaskKey } from '@contracts';
@@ -75,7 +76,14 @@ const HotHistoryPage = lazy(() =>
   })),
 );
 
+const HotLivePage = lazy(() =>
+  import('./pages/hot-live/HotLivePage').then(({ HotLivePage }) => ({
+    default: HotLivePage,
+  })),
+);
+
 const DASHBOARD_PATH = '/dashboard';
+const HOT_LIVE_PATH = '/hot-live';
 const HOT_HISTORY_PATH = '/hot-history';
 const CONFIG_MENU_KEY = 'config';
 
@@ -106,6 +114,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/deployment': '部署配置',
   '/history': '变更记录',
   '/tasks': '定时任务',
+  [HOT_LIVE_PATH]: '实时热点',
   [HOT_HISTORY_PATH]: '热点历史',
   '/x-posts': 'X 帖子',
   '/x-posts/config': '监控配置',
@@ -127,6 +136,7 @@ const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
   },
   { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
+  { key: HOT_LIVE_PATH, icon: <ThunderboltOutlined />, label: '实时热点' },
   { key: HOT_HISTORY_PATH, icon: <FireOutlined />, label: '热点历史' },
   { key: '/x-posts', icon: <ReadOutlined />, label: 'X 帖子' },
 ];
@@ -142,6 +152,7 @@ function canResumeAfterLogin(path: string) {
   return (
     path === DASHBOARD_PATH ||
     path === '/tasks' ||
+    path === HOT_LIVE_PATH ||
     path === HOT_HISTORY_PATH ||
     isXPostsPath(path) ||
     isWorkflowsPath(path)
@@ -158,7 +169,10 @@ function AppLayout({ children }: { children: ReactNode }) {
   const xPosts = isXPostsPath(path);
   const workflows = isWorkflowsPath(path);
   const compactOnMobile =
-    xPosts || path === HOT_HISTORY_PATH || path === DASHBOARD_PATH;
+    xPosts ||
+    path === HOT_LIVE_PATH ||
+    path === HOT_HISTORY_PATH ||
+    path === DASHBOARD_PATH;
   const [collapsed, setCollapsed] = useState(false);
   const [openKeys, setOpenKeys] = useState<string[]>(() =>
     isConfigPath(path) ? [CONFIG_MENU_KEY] : [],
@@ -486,6 +500,17 @@ export function AdminApp() {
     return (
       <AppLayout>
         <HistoryPage />
+      </AppLayout>
+    );
+  }
+  if (path === HOT_LIVE_PATH) {
+    const initialSource =
+      routeQuery(location).get('source')?.trim() || undefined;
+    return (
+      <AppLayout>
+        <Suspense fallback={<LoadingState text="正在加载实时热点…" />}>
+          <HotLivePage initialSource={initialSource} />
+        </Suspense>
       </AppLayout>
     );
   }

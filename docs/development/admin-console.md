@@ -6,7 +6,7 @@
 
 管理后台允许管理员在浏览器里修改一小部分运行时配置。配置不直接改 `.env`，也不改业务代码：后台把「覆盖项」写进 MongoDB，每个实例维护一份**只读快照**，业务请求从快照取值。实例重启后覆盖仍然生效。
 
-登录后默认落在总览（`/admin/#/dashboard`），侧栏提供热点历史（`/admin/#/hot-history`）、运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口常驻（模块关闭时页面显示启用说明），简报工作流入口在工作流可用（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`）时出现。
+登录后默认落在总览（`/admin/#/dashboard`），侧栏提供实时热点（`/admin/#/hot-live`）、热点历史（`/admin/#/hot-history`）、运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口常驻（模块关闭时页面显示启用说明），简报工作流入口在工作流可用（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`）时出现。
 
 ## 1. 功能与用户可见行为
 
@@ -161,6 +161,23 @@
 
 本期总览没有新增集合、索引或环境变量：数据全部来自既有集合与进程状态，缓存只在进程内。截图见 `docs/public/images/admin/dashboard.png`。
 
+### 1.13 实时热点
+
+页面位于 `apps/admin-web/src/pages/hot-live/`（`HotLivePage.tsx`、`HotLiveInterpretDrawer.tsx`、`hotLiveHelpers.ts`），入口为 `/admin/#/hot-live`，**仅在 `ADMIN_MODE=manage` 且管理员登录后可见**，不对外提供访客视图。
+
+后端实现位于 `src/admin/hot-lists/`（`admin-hot-lists.controller.ts`、`admin-hot-lists.service.ts`、`admin-hot-lists.service.spec.ts`）与 `src/admin/dto/hot-list.dto.ts`，由 `AdminModule` 注册：
+
+| 接口 | 鉴权链 | 说明 |
+| --- | --- | --- |
+| `GET /api/admin/hot-lists/sources` | `AdminModeGuard` → `AdminSessionGuard` | 返回所有已注册热榜平台完整元数据（含 `refreshBlocked` 标记）及 AI 解读可用性（仅模型名与布尔可用状态，不泄露密钥或 `OPENAI_API_BASE_URL`） |
+| `GET /api/admin/hot-lists/:source` | `AdminModeGuard` → `AdminSessionGuard` | 直接调用 `HotListsService.getHotList()` 获取指定平台实时榜单，始终输出 JSON（不受 `RSS_MODE` 影响）；若来源在 `NOT_ALLOWED_REFRESH_SOURCE` 中则忽略 `noCache=true`；过滤空 `params` 分组、保留真实子分类选项 |
+| `POST /api/admin/hot-lists/interpret` | `AdminModeGuard` → `AdminOriginGuard` → `AdminSessionGuard` → `AdminCsrfGuard` | 单条热点 AI 解读（可选通过 `TavilySearchClient` / `DeepseekSearchClient` 补充参考资料，搜索失败静默降级；支持 6 小时缓存与进程内并发去重，`forceRefresh=true` 绕过缓存；严格沿用 `resolveOpenAiBaseUrl` 同源校验与 `fetchOpenAi` 禁止重定向） |
+
+前端交互与约定：
+
+- 平台切换：支持常用/收藏平台快速切换与「全部平台」搜索下拉；收藏平台及详览/精简视图偏好保存在浏览器 `localStorage`，切平台同步更新 `#/hot-live?source=<name>`，并支持一键跳转 `/hot-history?source=<name>`。
+- 榜单筛选与安全：支持来源子分类切换、榜单内关键词搜索与原始排名保留；所有外部链接与缩略图经过 `http(s)` 协议清洗，图片设置 `referrerPolicy="no-referrer"` 且加载失败自动隐藏；AI 解读抽屉的参考资料仅取真实搜索结果。
+
 ## 2. 可以在后台修改的 17 个键
 
 写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 17 个键，分五组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
@@ -228,12 +245,14 @@
 | `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、调度配置、执行记录分页、手动触发与异步执行 |
 | `src/admin/workflows/`（`admin-workflows.controller.ts` / `admin-workflows.service.ts`） | 自定义简报工作流管理 API：栏目草稿、编辑草稿/布局、校验、编译、试跑、版本、上线、排期、运行、重试、撤回与伸缩；只在 `WORKFLOWS_ENABLED && ADMIN_MODE === 'manage'` 时可达 |
 | `src/admin/dashboard/admin-dashboard.controller.ts`、`admin-dashboard.service.ts` | 总览只读 BFF：`GET /api/admin/dashboard` 与 `/dashboard/ingestion`；15 秒 / 30 秒进程内缓存与 in-flight 合并、`Promise.allSettled` 分区降级、Redis ping 1.5 秒超时、模块门控与安全脱敏 |
+| `src/admin/hot-lists/`、`src/admin/dto/hot-list.dto.ts` | 实时热点管理接口：`GET /sources`、`GET /:source`（始终 JSON、尊重禁止刷新列表）与 `POST /interpret`（单条 AI 解读 + 6 小时缓存 + 可选搜索增强） |
 | `src/admin/dashboard/admin-dashboard.service.spec.ts` | 总览 Jest 单测：缓存与 refresh、分区降级、模块门控（不查禁用集合）、密钥不泄露、24h/7d 遥测、工作流额度、近期动态 |
 | `src/database/repositories/hot-item.repository.ts`、`task-run.repository.ts`、`workflow-quota-usage.repository.ts`、`x-post-account.repository.ts` | 总览的只读查询入口：`getRecentIngestionSummary` / `getIngestionTelemetry`、`findRecentByTaskKeys` / `summarizeWindow`、按 UTC 日读额度、账号统计（`removedAt: null`） |
 | `src/deployment-settings/` | 启动层部署配置：注册表/校验/脱敏、`deployment-settings.json` 原子读写（0600、`.bak` 备份）、`bootstrap()` 加载 |
 | `src/admin/deployment-settings/` | `GET/PATCH /api/admin/deployment-settings`、`POST .../test`；连接测试在 `deployment-connection.tester.ts` |
 | `apps/admin-web/` | 私有 React + Vite 工作区，构建产物复制到 `dist/admin-web/` |
 | `apps/admin-web/src/pages/dashboard/` | 总览页：L0–L3 布局、纯 SVG 微可视化组件（`HeartbeatStrip` / `IngestionPulseChart` / `HairlineMeter` / `Sparkline`）、10 秒 / 60 秒自适应轮询与页签可见性暂停、`/hot-history?source=` 与 `/tasks?taskKey=` 下钻 |
+| `apps/admin-web/src/pages/hot-live/` | 实时热点页：平台快速切换与全部平台选择、收藏置顶、刷新、子分类参数、关键词过滤、详览/精简视图、单条热点 AI 解读抽屉 |
 | `apps/admin-web/src/pages/hot-history/`、`apps/admin-web/src/api/hotHistory.ts` | 热点历史检索页：筛选 / 分页 / 排序、`timestamp` 无效回退 `createdAt`、手动抓取 3 秒轮询与 `?source=` 深链；历史查询客户端（`GET /api/history/search`、来源列表、`/hot-lists/all` 中文名） |
 
 ### 3.2 数据流
