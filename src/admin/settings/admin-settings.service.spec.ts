@@ -24,6 +24,7 @@ describe('AdminSettingsService', () => {
     NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
     OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
+    OPENAI_API_KEY: 'baseline-openai-key',
     AI_MODEL: 'baseline-model',
     AI_MAX_RETRIES: 2,
     X_POSTS_ENABLED: true,
@@ -378,5 +379,49 @@ describe('AdminSettingsService', () => {
     expect(runtimeSettings.get('SOCIALDATA_API_KEY')).toBe(
       'runtime-socialdata-key',
     );
+  });
+
+  it('OPENAI_API_KEY 按只写不读处理：数据库存 trim 后原文，响应与审计只展示是否已配置', async () => {
+    repository.insertInitial.mockImplementation(
+      (input: {
+        overrides: Record<string, unknown>;
+        change: Record<string, unknown>;
+      }) =>
+        Promise.resolve({
+          schemaVersion: 1,
+          revision: 1,
+          overrides: input.overrides,
+          changes: [input.change],
+          updatedAt: new Date(),
+        }),
+    );
+
+    const response = await service.commit({
+      baseRevision: 0,
+      set: { OPENAI_API_KEY: '  runtime-openai-key  ' },
+    });
+
+    const [input] = repository.insertInitial.mock.calls[0] as [
+      { overrides: Record<string, unknown>; change: Record<string, unknown> },
+    ];
+    expect(input.overrides).toEqual({
+      OPENAI_API_KEY: 'runtime-openai-key',
+    });
+    expect(input.change).toMatchObject({
+      setKeys: ['OPENAI_API_KEY'],
+    });
+    expect(JSON.stringify(response)).not.toContain('runtime-openai-key');
+    expect(input.change).not.toHaveProperty('values');
+    expect(
+      response.fields.find((field) => field.key === 'OPENAI_API_KEY'),
+    ).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      baselineValue: '',
+      effectiveValue: '',
+      source: 'override',
+    });
+    expect(runtimeSettings.get('OPENAI_API_KEY')).toBe('runtime-openai-key');
   });
 });

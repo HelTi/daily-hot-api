@@ -23,6 +23,7 @@ export interface NewsBriefRuntimeParams {
   maxItemsPerCategory: number;
   aiModel: string;
   openaiBaseUrl: string;
+  openaiApiKey: string;
   aiMaxRetries: number;
 }
 
@@ -51,6 +52,7 @@ export class NewsBriefConfigService {
       ),
       aiModel: this.runtimeSettings.get('AI_MODEL'),
       openaiBaseUrl: this.runtimeSettings.get('OPENAI_API_BASE_URL'),
+      openaiApiKey: this.runtimeSettings.get('OPENAI_API_KEY'),
       aiMaxRetries: this.runtimeSettings.get('AI_MAX_RETRIES'),
     };
   }
@@ -173,7 +175,7 @@ export class NewsBriefConfigService {
   }
 
   get openaiApiKey(): string {
-    return this.configService.getOrThrow<string>('OPENAI_API_KEY');
+    return this.runtimeSettings.get('OPENAI_API_KEY');
   }
 
   resolveOpenAiBaseUrl(value: string): string {

@@ -1339,7 +1339,7 @@ export class AdminWorkflowsService {
       throw new UnprocessableEntityException({
         code: 'workflow_model_unconfigured',
         message:
-          '未配置 OPENAI_API_KEY，无法使用自然语言生成草稿；请配置模型连接后重启服务',
+          '未配置 OPENAI_API_KEY，无法使用自然语言生成草稿；请前往「配置 → 运行时配置 → 共用模型」或环境变量中配置',
       });
     }
     const wf = await this.requireWorkflow(id);

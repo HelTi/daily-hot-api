@@ -178,9 +178,9 @@
 - 平台切换：支持常用/收藏平台快速切换与「全部平台」搜索下拉；收藏平台及详览/精简视图偏好保存在浏览器 `localStorage`，切平台同步更新 `#/hot-live?source=<name>`，并支持一键跳转 `/hot-history?source=<name>`。
 - 榜单筛选与安全：支持来源子分类切换、榜单内关键词搜索与原始排名保留；所有外部链接与缩略图经过 `http(s)` 协议清洗，图片设置 `referrerPolicy="no-referrer"` 且加载失败自动隐藏；AI 解读抽屉的参考资料仅取真实搜索结果。
 
-## 2. 可以在后台修改的 17 个键
+## 2. 可以在后台修改的 18 个键
 
-写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 17 个键，分五组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
+写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 18 个键，分五组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
 
 | 分组 | 键 | 类型与范围 | 生效时机 / 备注 |
 | --- | --- | --- | --- |
@@ -196,6 +196,7 @@
 | 新闻简报 | `NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY` | 整数，3–10，单位条 | 下一次新闻简报，与板块自身的条数上限共同生效（取较小值） |
 | 共用模型 | `AI_MODEL` | 去除首尾空白后 1–128 字符 | 两类简报的下一次生成；请求发往当前的模型接口地址 |
 | 共用模型 | `OPENAI_API_BASE_URL` | 与启动地址同协议、主机和端口的 http/https URL（≤2048 字符，禁止内嵌用户信息） | 可调整接口路径。仅当 SDK 默认地址同源时才允许留空 |
+| 共用模型 | `OPENAI_API_KEY` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次模型请求（每日简报、新闻简报、实时热点 AI 解读与简报工作流）；响应只返回是否已配置 |
 | 共用模型 | `AI_MAX_RETRIES` | 整数，0–5，单位次 | 两类简报的下一次生成；`0` 表示关闭 SDK 的 HTTP 重试，内容解析重试另有规则 |
 | X 帖子 | `X_POSTS_ENABLED` | 布尔值 | 下一次访客请求与下一次同步扫描；关闭后访客页和接口返回 404，自动扫描跳过（扫描计划仍保留） |
 | X 帖子 | `SOCIALDATA_API_KEY` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次 SocialData 请求（资料校验、试查、同步与手动同步）；响应只返回是否已配置 |
@@ -207,8 +208,8 @@
 - 列表型字段的可选值在运行时生成：来源来自来源发现（`HotListsService.getAllSourcesWithMetadata()`），板块来自代码内的 `NEWS_CATEGORY_PROFILES`。提交未知选项会被拒绝。
 - 校验会 trim 字符串、去掉列表项首尾空白，但**不会**去重或排序：重复项是错误，顺序由管理员决定。
 - 启动值**不**按后台表单范围重新校验。旧部署可能配置了超出表单范围的值（例如历史遗留的 `CACHE_TTL`），后台仍能展示并允许「恢复继承」。
-- `OPENAI_API_KEY` 与启动模型地址同源绑定。后台对地址的写入和简报模型调用都会校验协议、主机和端口，模型客户端拒绝自动重定向。升级前保存的异源覆盖会使模型调用失败，可在后台恢复继承或提交同源地址。更换模型来源时，在部署配置中一并设置地址和对应密钥后重启。
-- `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，按**只写不读**处理：`GET/PATCH /api/admin/settings` 只返回 `secret`、`configured`、`baselineConfigured`，`baselineValue` / `effectiveValue` 固定为空串；覆盖项原文只存在 `runtime_settings` 里供业务读取，页面保存后只显示「已配置」，不能回显。恢复继承即回到 `.env` 中的密钥。
+- `OPENAI_API_KEY` 与启动模型地址同源绑定。后台对地址的写入和模型调用都会校验协议、主机和端口，模型客户端拒绝自动重定向。升级前保存的异源覆盖会使模型调用失败，可在后台恢复继承或提交同源地址。更换同源密钥可在「共用模型」在线更新；更换模型服务商主机时，仍在启动配置更新地址和对应密钥后重启。
+- `OPENAI_API_KEY` 与 `SOCIALDATA_API_KEY` 按**只写不读**处理：`GET/PATCH /api/admin/settings` 只返回 `secret`、`configured`、`baselineConfigured`，`baselineValue` / `effectiveValue` 固定为空串；覆盖项原文只存在 `runtime_settings` 里供业务读取，页面保存后只显示「已配置」，不能回显。恢复继承即回到 `.env` 中的密钥。
 - 其余供应商密钥、连接参数、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 和来源 enabled/interval 不在白名单内，见[第 12 节已知限制](#_12-已知限制-首版)。
 
 ## 3. 关键文件与数据流

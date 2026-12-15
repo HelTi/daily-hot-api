@@ -117,7 +117,7 @@ export function HotLiveInterpretDrawer({
               type="warning"
               showIcon
               title="未配置 AI 模型密钥"
-              description="当前服务未配置 OPENAI_API_KEY，暂无法生成热点解读。请在服务端环境变量中配置后重启。"
+              description="当前服务未配置 OPENAI_API_KEY，暂无法生成热点解读。请前往「配置 → 运行时配置 → 共用模型」或服务端环境变量中配置。"
             />
           )}
 

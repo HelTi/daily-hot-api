@@ -73,14 +73,14 @@
 
 ![运行时配置字段](/images/admin/settings.png)
 
-可以在线修改 17 个配置键，覆盖项保存到 MongoDB，按各自的「生效时机」被业务读取（多数是下一次请求，简报类在下次任务）。配置按五组分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子」五个标签页：
+可以在线修改 18 个配置键，覆盖项保存到 MongoDB，按各自的「生效时机」被业务读取（多数是下一次请求，简报类在下次任务）。配置按五组分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子」五个标签页：
 
 | 分组 | 配置键 |
 | --- | --- |
 | 热榜与缓存 | `CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE` |
 | 每日简报 | `BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS` |
 | 新闻简报 | `NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY` |
-| 共用模型 | `AI_MODEL`、`OPENAI_API_BASE_URL`、`AI_MAX_RETRIES` |
+| 共用模型 | `AI_MODEL`、`OPENAI_API_BASE_URL`、`OPENAI_API_KEY`、`AI_MAX_RETRIES` |
 | X 帖子 | `X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT` |
 
 每个字段都会展示：
@@ -98,8 +98,8 @@
 - **重新加载**：右上角「重新加载」会丢弃全部未保存草稿并从服务器重新读取，有草稿时会先二次确认。
 - **版本冲突**：保存基于版本号；如果另一个标签页或另一个实例已经改过配置，会返回冲突并自动拉取最新值，草稿保留、标出服务器值差异，核对后重新保存即可，不会覆盖别人的修改。
 - **X 帖子配置**：开关、SocialData Key、超时与每日请求上限保存后立即生效，不需要重启；关闭模块会让访客页和接口返回 404，但不会删除已存档帖子与监控账号。
-- **密钥只写不读**：`SocialData API Key` 保存后页面只显示「已配置」，不展示原文；需要修改时输入新密钥再保存，选择「继承启动配置」则回到 `.env` 里的值。
-- 在「共用模型」可修改模型接口路径，协议、主机和端口应与启动配置一致。留空使用同源的 SDK 默认地址。更换服务商时，请在启动配置一并设置地址和对应密钥后重启。
+- **密钥只写不读**：`OPENAI_API_KEY` 与 `SocialData API Key` 保存后页面只显示「已配置」，不展示原文；需要修改时输入新密钥再保存，选择「继承启动配置」则回到 `.env` 里的值。
+- 在「共用模型」可修改模型接口路径（协议、主机和端口须与启动配置一致，留空使用同源 SDK 默认地址）和 `OPENAI_API_KEY`。更换服务商主机时，请在启动配置一并设置地址和对应密钥后重启。
 
 ### 部署配置（重启生效）
 

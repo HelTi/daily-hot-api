@@ -19,7 +19,6 @@ describe('NewsBriefConfigService', () => {
     NEWS_BRIEF_SEARCH_QUERY_MAX_CHARS: 2000,
     NEWS_BRIEF_SEARCH_PROVIDERS: 'tavily, deepseek',
     AI_TIMEOUT_MS: 120000,
-    OPENAI_API_KEY: 'sk-test',
   };
   let values: Record<string, unknown>;
 
@@ -59,6 +58,7 @@ describe('NewsBriefConfigService', () => {
       NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
       AI_MODEL: 'deepseek-v4-flash',
       OPENAI_API_BASE_URL: 'https://api.openai.com/v1',
+      OPENAI_API_KEY: 'sk-test',
       AI_MAX_RETRIES: 2,
     };
     getOrThrow.mockClear();
@@ -104,7 +104,6 @@ describe('NewsBriefConfigService', () => {
         'NEWS_BRIEF_SEARCH_QUERY_MAX_CHARS',
         'NEWS_BRIEF_SEARCH_PROVIDERS',
         'AI_TIMEOUT_MS',
-        'OPENAI_API_KEY',
       ]),
     );
     // 可编辑键不能再从启动配置读。
@@ -114,6 +113,7 @@ describe('NewsBriefConfigService', () => {
         'NEWS_BRIEF_TOP_ITEMS_PER_SOURCE',
         'NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY',
         'AI_MODEL',
+        'OPENAI_API_KEY',
         'AI_MAX_RETRIES',
       ]),
     );
@@ -126,12 +126,14 @@ describe('NewsBriefConfigService', () => {
     expect(config.topItemsPerSource).toBe(8);
     expect(config.maxItemsPerCategory).toBe(8);
     expect(config.aiModel).toBe('deepseek-v4-flash');
+    expect(config.openaiApiKey).toBe('sk-test');
     expect(config.aiMaxRetries).toBe(2);
     expect(runtimeGet.mock.calls.map(([key]) => key)).toEqual([
       'NEWS_BRIEF_CATEGORIES',
       'NEWS_BRIEF_TOP_ITEMS_PER_SOURCE',
       'NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY',
       'AI_MODEL',
+      'OPENAI_API_KEY',
       'AI_MAX_RETRIES',
     ]);
   });
@@ -233,11 +235,12 @@ describe('NewsBriefConfigService', () => {
     expect(config.searchEnabled).toBe(true);
   });
 
-  it('captures all six runtime parameters in one call', () => {
+  it('captures all seven runtime parameters in one call', () => {
     runtimeValues.NEWS_BRIEF_CATEGORIES = ['tech', 'sports'];
     runtimeValues.NEWS_BRIEF_TOP_ITEMS_PER_SOURCE = 4;
     runtimeValues.NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY = 6;
     runtimeValues.AI_MODEL = 'snapshot-model';
+    runtimeValues.OPENAI_API_KEY = 'sk-snapshot';
     runtimeValues.AI_MAX_RETRIES = 1;
     const config = buildConfig();
 
@@ -247,10 +250,11 @@ describe('NewsBriefConfigService', () => {
       maxItemsPerCategory: 6,
       aiModel: 'snapshot-model',
       openaiBaseUrl: 'https://api.openai.com/v1',
+      openaiApiKey: 'sk-snapshot',
       aiMaxRetries: 1,
     });
     // 一次拿齐，避免生成过程中多次读快照拿到不同版本。
-    expect(runtimeGet).toHaveBeenCalledTimes(6);
+    expect(runtimeGet).toHaveBeenCalledTimes(7);
   });
 
   it('reports runtime readiness', () => {

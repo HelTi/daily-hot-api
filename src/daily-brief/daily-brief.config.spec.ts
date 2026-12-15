@@ -13,7 +13,6 @@ describe('DailyBriefConfigService', () => {
     BRIEF_SEARCH_CONCURRENCY: 3,
     BRIEF_SEARCH_PROVIDERS: 'tavily, deepseek',
     AI_TIMEOUT_MS: 120000,
-    OPENAI_API_KEY: 'sk-test',
     TAVILY_API_KEY: '',
     TAVILY_MAX_RESULTS: 5,
     TAVILY_TIMEOUT_MS: 10000,
@@ -59,6 +58,7 @@ describe('DailyBriefConfigService', () => {
       BRIEF_MAX_TOPICS: 12,
       AI_MODEL: 'deepseek-v4-flash',
       OPENAI_API_BASE_URL: 'https://api.openai.com/v1',
+      OPENAI_API_KEY: 'sk-test',
       AI_MAX_RETRIES: 0,
     };
     getOrThrow.mockClear();
@@ -92,6 +92,7 @@ describe('DailyBriefConfigService', () => {
         'BRIEF_TOP_ITEMS_PER_SOURCE',
         'BRIEF_MAX_TOPICS',
         'AI_MODEL',
+        'OPENAI_API_KEY',
         'AI_MAX_RETRIES',
       ]),
     );
@@ -104,12 +105,14 @@ describe('DailyBriefConfigService', () => {
     expect(config.topItemsPerSource).toBe(10);
     expect(config.maxTopics).toBe(12);
     expect(config.aiModel).toBe('deepseek-v4-flash');
+    expect(config.openaiApiKey).toBe('sk-test');
     expect(config.aiMaxRetries).toBe(0);
     expect(runtimeGet.mock.calls.map(([key]) => key)).toEqual([
       'BRIEF_SOURCES',
       'BRIEF_TOP_ITEMS_PER_SOURCE',
       'BRIEF_MAX_TOPICS',
       'AI_MODEL',
+      'OPENAI_API_KEY',
       'AI_MAX_RETRIES',
     ]);
   });
@@ -136,11 +139,12 @@ describe('DailyBriefConfigService', () => {
     expect(config.aiMaxRetries).toBe(0);
   });
 
-  it('captures all six runtime parameters in one call', () => {
+  it('captures all seven runtime parameters in one call', () => {
     runtimeValues.BRIEF_SOURCES = ['cls', 'jin10'];
     runtimeValues.BRIEF_TOP_ITEMS_PER_SOURCE = 4;
     runtimeValues.BRIEF_MAX_TOPICS = 6;
     runtimeValues.AI_MODEL = 'snapshot-model';
+    runtimeValues.OPENAI_API_KEY = 'sk-snapshot';
     runtimeValues.AI_MAX_RETRIES = 1;
     const config = buildConfig();
 
@@ -150,10 +154,11 @@ describe('DailyBriefConfigService', () => {
       maxTopics: 6,
       aiModel: 'snapshot-model',
       openaiBaseUrl: 'https://api.openai.com/v1',
+      openaiApiKey: 'sk-snapshot',
       aiMaxRetries: 1,
     });
     // 一次拿齐，避免生成过程中多次读快照拿到不同版本。
-    expect(runtimeGet).toHaveBeenCalledTimes(6);
+    expect(runtimeGet).toHaveBeenCalledTimes(7);
   });
 
   it('reports runtime readiness', () => {

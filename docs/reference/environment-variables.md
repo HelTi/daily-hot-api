@@ -14,7 +14,7 @@
 
 ## 管理后台
 
-管理后台与运行时覆盖默认关闭，相关变量只在需要在线修改配置时使用。三种模式：`off`（默认，完全不启用）、`read`（读取同一套覆盖但不开放页面与接口）、`manage`（开放登录页与后台 API）。开启后可在「运行时配置」中覆盖 17 个业务键（热榜、两类简报、共用模型、X 帖子）；覆盖优先于本表的启动值。详见[管理后台与运行时配置](../development/admin-console.md)。
+管理后台与运行时覆盖默认关闭，相关变量只在需要在线修改配置时使用。三种模式：`off`（默认，完全不启用）、`read`（读取同一套覆盖但不开放页面与接口）、`manage`（开放登录页与后台 API）。开启后可在「运行时配置」中覆盖 18 个业务键（热榜、两类简报、共用模型、X 帖子）；覆盖优先于本表的启动值。详见[管理后台与运行时配置](../development/admin-console.md)。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -120,7 +120,7 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 
 | 变量 | 示例值 | 说明 |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | `skxxx` | OpenAI SDK 兼容服务的密钥 |
+| `OPENAI_API_KEY` | `skxxx` | OpenAI SDK 兼容服务的密钥。后台覆盖时**只写不读**，页面只显示是否已配置 |
 | `OPENAI_API_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 API Base URL。启动值绑定 `OPENAI_API_KEY` 的协议、主机和端口，留空使用 SDK 默认地址。可在「运行时配置 → 共用模型」提交同源覆盖 |
 | `AI_MODEL` | `deepseek-v4-flash` | 简报生成模型名 |
 | `TAVILY_API_KEY` | `tvly-dev-xxx` | Tavily Search API Key |

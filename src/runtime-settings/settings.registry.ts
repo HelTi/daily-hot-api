@@ -39,6 +39,7 @@ export interface EditableSettings {
   NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: number;
   AI_MODEL: string;
   OPENAI_API_BASE_URL: string;
+  OPENAI_API_KEY: string;
   AI_MAX_RETRIES: number;
   X_POSTS_ENABLED: boolean;
   SOCIALDATA_API_KEY: string;
@@ -105,7 +106,7 @@ export const SETTING_GROUPS: readonly AdminSettingGroupInfo[] = [
     group: 'model',
     label: '共用模型',
     description:
-      '每日简报与新闻简报共用的模型标识、接口地址与 SDK 重试次数。在线修改模型地址时，协议、主机和端口须与启动配置一致。',
+      '每日简报、新闻简报、实时热点 AI 解读与简报工作流共用的模型标识、接口地址、API Key 与 SDK 重试次数。在线修改模型地址时，协议、主机和端口须与启动配置一致。',
   },
   {
     group: 'x-posts',
@@ -253,6 +254,20 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
       '用于两类简报的模型请求，鉴权密钥绑定到启动配置指定的协议、主机和端口',
     description:
       '可以修改接口路径。留空使用 SDK 默认地址，且该地址须与启动配置同源；选择「继承启动配置」可恢复启动地址。',
+  },
+  {
+    key: 'OPENAI_API_KEY',
+    group: 'model',
+    label: '模型 API Key',
+    type: 'string',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn:
+      '下一次模型请求（每日简报、新闻简报、实时热点 AI 解读与简报工作流）',
+    description:
+      '只写不读：保存后页面只显示是否已配置，不展示原文。留空不能保存；恢复继承会回到启动配置（.env）中的值。',
   },
   {
     key: 'AI_MAX_RETRIES',
@@ -405,6 +420,7 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
     ),
     AI_MODEL: config.getOrThrow<string>('AI_MODEL'),
     OPENAI_API_BASE_URL: config.getOrThrow<string>('OPENAI_API_BASE_URL'),
+    OPENAI_API_KEY: config.getOrThrow<string>('OPENAI_API_KEY').trim(),
     AI_MAX_RETRIES: config.getOrThrow<number>('AI_MAX_RETRIES'),
     X_POSTS_ENABLED: config.getOrThrow<boolean>('X_POSTS_ENABLED'),
     SOCIALDATA_API_KEY: config.getOrThrow<string>('SOCIALDATA_API_KEY'),

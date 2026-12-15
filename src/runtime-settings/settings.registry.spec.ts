@@ -31,6 +31,7 @@ describe('settings.registry', () => {
     NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
     OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
+    OPENAI_API_KEY: 'baseline-openai-key',
     AI_MODEL: 'deepseek-v4-flash',
     AI_MAX_RETRIES: 2,
     X_POSTS_ENABLED: true,
@@ -302,6 +303,7 @@ describe('settings.registry', () => {
       NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
       AI_MODEL: 'deepseek-v4-flash',
       OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
+      OPENAI_API_KEY: 'baseline-openai-key',
       AI_MAX_RETRIES: 2,
       X_POSTS_ENABLED: true,
       SOCIALDATA_API_KEY: 'baseline-socialdata-key',
@@ -382,7 +384,12 @@ describe('settings.registry', () => {
       groups
         .find((group) => group.group === 'model')
         ?.fields.map((field) => field.key),
-    ).toEqual(['AI_MODEL', 'OPENAI_API_BASE_URL', 'AI_MAX_RETRIES']);
+    ).toEqual([
+      'AI_MODEL',
+      'OPENAI_API_BASE_URL',
+      'OPENAI_API_KEY',
+      'AI_MAX_RETRIES',
+    ]);
     expect(
       groups
         .find((group) => group.group === 'x-posts')
@@ -433,6 +440,35 @@ describe('settings.registry', () => {
       configured: false,
       baselineConfigured: false,
     });
+
+    const openaiBaselineField = fieldOf({}, 'OPENAI_API_KEY');
+    expect(openaiBaselineField).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      baselineValue: '',
+      effectiveValue: '',
+      source: 'baseline',
+    });
+    expect(JSON.stringify(openaiBaselineField)).not.toContain(
+      'baseline-openai-key',
+    );
+
+    const openaiOverridden = fieldOf(
+      { OPENAI_API_KEY: 'override-openai-key' },
+      'OPENAI_API_KEY',
+    );
+    expect(openaiOverridden).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      source: 'override',
+      baselineValue: '',
+      effectiveValue: '',
+    });
+    expect(JSON.stringify(openaiOverridden)).not.toContain(
+      'override-openai-key',
+    );
   });
 
   it('模型接口地址允许留空，只接受无凭据的 http/https URL', () => {
@@ -506,20 +542,23 @@ describe('settings.registry', () => {
   });
 
   it('validateSettingValue 对密钥 trim 后保存，拒绝空值、纯空白与超长值', () => {
-    expect(
-      validateSettingValue('SOCIALDATA_API_KEY', '  key-value  ', context),
-    ).toEqual({ ok: true, value: 'key-value' });
-    expect(
-      validateSettingValue('SOCIALDATA_API_KEY', '   ', context),
-    ).toMatchObject({ ok: false });
-    expect(
-      validateSettingValue('SOCIALDATA_API_KEY', '', context),
-    ).toMatchObject({ ok: false });
-    expect(
-      validateSettingValue('SOCIALDATA_API_KEY', 'x'.repeat(513), context),
-    ).toMatchObject({ ok: false });
-    expect(
-      validateSettingValue('SOCIALDATA_API_KEY', 42, context),
-    ).toMatchObject({ ok: false });
+    for (const key of ['SOCIALDATA_API_KEY', 'OPENAI_API_KEY'] as const) {
+      expect(validateSettingValue(key, '  key-value  ', context)).toEqual({
+        ok: true,
+        value: 'key-value',
+      });
+      expect(validateSettingValue(key, '   ', context)).toMatchObject({
+        ok: false,
+      });
+      expect(validateSettingValue(key, '', context)).toMatchObject({
+        ok: false,
+      });
+      expect(validateSettingValue(key, 'x'.repeat(513), context)).toMatchObject(
+        { ok: false },
+      );
+      expect(validateSettingValue(key, 42, context)).toMatchObject({
+        ok: false,
+      });
+    }
   });
 });
