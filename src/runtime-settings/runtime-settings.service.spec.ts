@@ -31,6 +31,10 @@ describe('RuntimeSettingsService', () => {
     SOCIALDATA_API_KEY: 'baseline-socialdata-key',
     SOCIALDATA_TIMEOUT_MS: 15000,
     X_POSTS_DAILY_REQUEST_LIMIT: 600,
+    EMAIL_SMTP_HOST: '',
+    EMAIL_USER: '',
+    EMAIL_PASS: '',
+    EMAIL_TO: '',
   };
 
   type AdminMode = 'off' | 'read' | 'manage';

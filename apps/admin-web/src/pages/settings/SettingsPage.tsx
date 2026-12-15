@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  Divider,
   Flex,
   Skeleton,
   Space,
@@ -12,12 +13,14 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { MailOutlined, ReloadOutlined } from '@ant-design/icons';
 import type {
+  AdminNotificationTestEmailResponse,
   AdminSettingField,
   AdminSettingGroup,
   AdminSettingGroupView,
 } from '@contracts';
+import { describeAdminError, sendTestEmail } from '../../api/admin';
 import { ErrorState } from '../../components/Feedback';
 import { useLeaveGuard } from '../../hooks/useLeaveGuard';
 import { useSettingsDraft } from '../../hooks/useSettingsDraft';
@@ -58,6 +61,10 @@ export function SettingsPage() {
   const { message, modal } = AntdApp.useApp();
   const location = useRouteLocation();
   const [savingGroup, setSavingGroup] = useState<string | null>(null);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testEmailResult, setTestEmailResult] = useState<
+    AdminNotificationTestEmailResponse | { ok: false; message: string } | null
+  >(null);
 
   // guard 只注册一次，用 ref 读取最新草稿状态，避免每次编辑都重新登记。
   const dirtyCountRef = useRef(draft.dirtyCount);
@@ -117,6 +124,23 @@ export function SettingsPage() {
     [groups, dirtyKeySet],
   );
 
+  const emailConfigured = useMemo(() => {
+    const byKey = new Map(draft.fields.map((field) => [field.key, field]));
+    const host = byKey.get('EMAIL_SMTP_HOST')?.effectiveValue;
+    const user = byKey.get('EMAIL_USER')?.effectiveValue;
+    const passConfigured = byKey.get('EMAIL_PASS')?.configured === true;
+    const to = byKey.get('EMAIL_TO')?.effectiveValue;
+    return (
+      typeof host === 'string' &&
+      host.length > 0 &&
+      typeof user === 'string' &&
+      user.length > 0 &&
+      passConfigured &&
+      typeof to === 'string' &&
+      to.length > 0
+    );
+  }, [draft.fields]);
+
   // 当前标签页记在 hash 查询串里，刷新或从其他页面返回时保持原来的分组。
   const tabParam = routeQuery(location).get('tab');
   const defaultGroup = groups[0]?.group;
@@ -135,6 +159,7 @@ export function SettingsPage() {
 
   const handleReload = () => {
     if (draft.dirtyCount === 0) {
+      setTestEmailResult(null);
       draft.load();
       return;
     }
@@ -144,12 +169,16 @@ export function SettingsPage() {
       okText: '丢弃并重新加载',
       cancelText: '取消',
       okButtonProps: { danger: true },
-      onOk: () => draft.load(),
+      onOk: () => {
+        setTestEmailResult(null);
+        draft.load();
+      },
     });
   };
 
   const handleSaveGroup = async (group: AdminSettingGroupView) => {
     setSavingGroup(group.group);
+    if (group.group === 'notifications') setTestEmailResult(null);
     try {
       await draft.save({
         keys: group.fields.map((field) => field.key),
@@ -157,6 +186,22 @@ export function SettingsPage() {
       });
     } finally {
       setSavingGroup(null);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setTestingEmail(true);
+    setTestEmailResult(null);
+    try {
+      const result = await sendTestEmail();
+      setTestEmailResult(result);
+    } catch (error) {
+      setTestEmailResult({
+        ok: false,
+        message: describeAdminError(error),
+      });
+    } finally {
+      setTestingEmail(false);
     }
   };
 
@@ -296,6 +341,55 @@ export function SettingsPage() {
             const groupErrors = group.fields.filter(
               (field) => draft.validationErrors[field.key],
             ).length;
+            const notificationsExtra =
+              group.group === 'notifications' ? (
+                <>
+                  <Divider className="settings-field-divider" />
+                  <Flex vertical gap={12}>
+                    <Flex justify="space-between" align="center" gap={12} wrap>
+                      <div>
+                        <Typography.Text strong style={{ fontSize: 14 }}>
+                          测试邮件推送
+                        </Typography.Text>
+                        <div>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 13 }}
+                          >
+                            {groupDirty > 0
+                              ? '本页有未保存的修改，请先保存后再发送测试邮件。'
+                              : emailConfigured
+                                ? '使用当前已保存的配置向管理员收件邮箱发送一封测试邮件，验证 SMTP 连通性与授权码是否有效。'
+                                : '请先完整配置并保存 SMTP 服务器地址、发件邮箱账号、邮箱密码 / 授权码与管理员收件邮箱。'}
+                          </Typography.Text>
+                        </div>
+                      </div>
+                      <Button
+                        icon={<MailOutlined />}
+                        loading={testingEmail}
+                        disabled={
+                          disabled ||
+                          savingGroup !== null ||
+                          groupDirty > 0 ||
+                          !emailConfigured
+                        }
+                        onClick={() => void handleSendTestEmail()}
+                      >
+                        发送测试邮件
+                      </Button>
+                    </Flex>
+                    {testEmailResult && (
+                      <Alert
+                        type={testEmailResult.ok ? 'success' : 'error'}
+                        showIcon
+                        closable
+                        onClose={() => setTestEmailResult(null)}
+                        message={testEmailResult.message}
+                      />
+                    )}
+                  </Flex>
+                </>
+              ) : undefined;
             return {
               key: group.group,
               label: (
@@ -325,6 +419,7 @@ export function SettingsPage() {
                   conflict={draft.conflict}
                   disabled={disabled}
                   saving={savingGroup === group.group}
+                  bodyExtra={notificationsExtra}
                   onSave={() => void handleSaveGroup(group)}
                   onDiscard={() =>
                     draft.discard(group.fields.map((field) => field.key))

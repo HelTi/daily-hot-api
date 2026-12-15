@@ -327,6 +327,11 @@ export const configValidationSchema = z.object({
   // 定时任务配置
   SCHEDULER_AUTO_START: envBoolean(false),
   SCHEDULER_CRON_EXPRESSION: z.string().default('0 */12 * * *'),
+  // 消息通知（邮件推送）
+  EMAIL_SMTP_HOST: z.string().trim().default(''),
+  EMAIL_USER: z.string().trim().default(''),
+  EMAIL_PASS: z.string().trim().default(''),
+  EMAIL_TO: z.string().trim().default(''),
   // X 账号采集
   X_POSTS_ENABLED: envBoolean(false),
   SOCIALDATA_API_KEY: z.string().trim().default(''),

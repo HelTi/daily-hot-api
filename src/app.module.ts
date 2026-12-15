@@ -16,6 +16,7 @@ import { RuntimeSettingsModule } from './runtime-settings/runtime-settings.modul
 import { RuntimeSettingsBootstrap } from './runtime-settings/runtime-settings.bootstrap';
 import { XPostsModule } from './x-posts/x-posts.module';
 import { WorkflowsModule } from './workflows/workflows.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { WorkflowsModule } from './workflows/workflows.module';
     RuntimeSettingsModule,
     XPostsModule,
     WorkflowsModule,
+    NotificationsModule,
     AdminModule,
   ],
   controllers: [AppController],

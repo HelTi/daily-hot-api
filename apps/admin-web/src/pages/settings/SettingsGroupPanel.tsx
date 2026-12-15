@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button, Divider, Space, Typography } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import type { AdminSettingField, AdminSettingGroupView } from '@contracts';
@@ -33,6 +34,8 @@ export interface SettingsGroupPanelProps {
   disabled: boolean;
   /** 本分组是否正在保存。 */
   saving: boolean;
+  /** 分组底部额外操作区（如「消息通知」的发送测试邮件）。 */
+  bodyExtra?: ReactNode;
   onSave: () => void;
   onDiscard: () => void;
   onModeChange: (field: AdminSettingField, mode: DraftMode) => void;
@@ -48,6 +51,7 @@ export function SettingsGroupPanel({
   conflict,
   disabled,
   saving,
+  bodyExtra,
   onSave,
   onDiscard,
   onModeChange,
@@ -105,6 +109,7 @@ export function SettingsGroupPanel({
             </div>
           );
         })}
+        {bodyExtra}
       </div>
       <div className="settings-group-footer">
         <Space size={[16, 4]} wrap align="center">

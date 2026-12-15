@@ -33,6 +33,8 @@ import { AdminDashboardController } from './dashboard/admin-dashboard.controller
 import { AdminDashboardService } from './dashboard/admin-dashboard.service';
 import { AdminHotListsController } from './hot-lists/admin-hot-lists.controller';
 import { AdminHotListsService } from './hot-lists/admin-hot-lists.service';
+import { AdminNotificationsController } from './notifications/admin-notifications.controller';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 /**
  * 管理后台。
@@ -53,6 +55,7 @@ import { AdminHotListsService } from './hot-lists/admin-hot-lists.service';
     NewsBriefModule,
     XPostsModule,
     WorkflowsModule,
+    NotificationsModule,
   ],
   controllers: [
     AdminAuthController,
@@ -63,6 +66,7 @@ import { AdminHotListsService } from './hot-lists/admin-hot-lists.service';
     AdminXPostsController,
     AdminWorkflowsController,
     AdminDeploymentSettingsController,
+    AdminNotificationsController,
   ],
   providers: [
     AdminCredentialsService,

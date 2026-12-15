@@ -123,6 +123,118 @@ function validateUrlDraft(value: string): string | null {
   return null;
 }
 
+const HOSTNAME_PATTERN =
+  /^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_OR_WHITESPACE_PATTERN = /[\s\x00-\x1f\x7f]/u;
+
+const EMAIL_PATTERN =
+  /^[^\s@<>(),;:"\\[\]]+@[^\s@<>(),;:"\\[\]]+\.[^\s@<>(),;:"\\[\]]+$/;
+
+function isValidPortDraft(raw: string): boolean {
+  if (!/^\d{1,5}$/.test(raw)) return false;
+  const port = Number(raw);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+function isValidIpv4Draft(host: string): boolean {
+  const parts = host.split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((part) => {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return false;
+    return Number(part) <= 255;
+  });
+}
+
+function validateSmtpHostDraft(value: string): string | null {
+  const error =
+    '必须是合法的 SMTP 主机名或 主机:端口（例如 smtp.qq.com 或 smtp.gmail.com:587）';
+  if (
+    !value ||
+    value.length > 255 ||
+    CONTROL_OR_WHITESPACE_PATTERN.test(value) ||
+    value.includes('://') ||
+    value.includes('/') ||
+    value.includes('@') ||
+    value.includes('?') ||
+    value.includes('#')
+  ) {
+    return error;
+  }
+
+  if (value.startsWith('[')) {
+    const closeIndex = value.indexOf(']');
+    if (closeIndex <= 1) return error;
+    const ipv6 = value.slice(1, closeIndex);
+    if (!ipv6.includes(':') || !/^[0-9a-fA-F:]+$/.test(ipv6)) return error;
+    const rest = value.slice(closeIndex + 1);
+    if (rest.length > 0) {
+      if (!rest.startsWith(':') || !isValidPortDraft(rest.slice(1))) {
+        return error;
+      }
+    }
+    return null;
+  }
+
+  const colonIndex = value.indexOf(':');
+  let hostPart = value;
+  if (colonIndex !== -1) {
+    if (value.indexOf(':', colonIndex + 1) !== -1) return error;
+    hostPart = value.slice(0, colonIndex);
+    if (!isValidPortDraft(value.slice(colonIndex + 1))) return error;
+  }
+  if (!hostPart) return error;
+  if (/^\d+(?:\.\d+)*$/.test(hostPart)) {
+    return isValidIpv4Draft(hostPart) ? null : error;
+  }
+  return HOSTNAME_PATTERN.test(hostPart) ? null : error;
+}
+
+function validateEmailDraft(value: string): string | null {
+  if (
+    !value ||
+    value.length > 254 ||
+    CONTROL_OR_WHITESPACE_PATTERN.test(value) ||
+    !EMAIL_PATTERN.test(value)
+  ) {
+    return '必须是合法的邮箱地址';
+  }
+  const domain = value.slice(value.lastIndexOf('@') + 1);
+  if (domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
+    return '必须是合法的邮箱地址';
+  }
+  return null;
+}
+
+const MAX_EMAIL_RECIPIENTS = 20;
+
+function validateEmailListDraft(value: string): string | null {
+  if (CONTROL_OR_WHITESPACE_PATTERN.test(value.replace(/[ ]/g, ''))) {
+    return '收件邮箱不能包含换行或控制字符';
+  }
+  const parts = value.split(',');
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const email = part.trim();
+    if (!email) {
+      return '收件邮箱列表不能包含空项或多余逗号';
+    }
+    if (validateEmailDraft(email) !== null) {
+      return `存在无效的邮箱地址：${email}`;
+    }
+    const lower = email.toLowerCase();
+    if (seen.has(lower)) {
+      return `存在重复的收件邮箱：${email}`;
+    }
+    seen.add(lower);
+  }
+  if (seen.size > MAX_EMAIL_RECIPIENTS) {
+    return `最多支持 ${MAX_EMAIL_RECIPIENTS} 个收件邮箱`;
+  }
+  return null;
+}
+
 export function parseDraftRaw(
   field: AdminSettingField,
   raw: DraftRaw,
@@ -159,7 +271,7 @@ export function parseDraftRaw(
         if (field.allowEmpty && !field.secret) return { ok: true, value: '' };
         return {
           ok: false,
-          message: field.secret ? '请输入新的 API Key' : '不能为空',
+          message: field.secret ? `请输入新的${field.label}` : '不能为空',
         };
       }
       if (field.maxLength !== undefined && value.length > field.maxLength) {
@@ -170,6 +282,15 @@ export function parseDraftRaw(
       }
       if (field.format === 'url') {
         const error = validateUrlDraft(value);
+        if (error) return { ok: false, message: error };
+      } else if (field.format === 'smtp-host') {
+        const error = validateSmtpHostDraft(value);
+        if (error) return { ok: false, message: error };
+      } else if (field.format === 'email') {
+        const error = validateEmailDraft(value);
+        if (error) return { ok: false, message: error };
+      } else if (field.format === 'email-list') {
+        const error = validateEmailListDraft(value);
         if (error) return { ok: false, message: error };
       }
       return { ok: true, value };

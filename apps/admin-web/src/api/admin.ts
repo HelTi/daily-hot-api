@@ -13,6 +13,7 @@ import type {
   AdminHotListInterpretResponse,
   AdminHotListResponse,
   AdminHotListSourcesResponse,
+  AdminNotificationTestEmailResponse,
   AdminSessionInfo,
   AdminSettingsResponse,
   AdminTaskKey,
@@ -433,6 +434,16 @@ export function updateSettings(
 export function getHistory(limit = 20): Promise<AdminHistoryResponse> {
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
   return request<AdminHistoryResponse>(`/settings/history?limit=${safeLimit}`);
+}
+
+export function sendTestEmail(): Promise<AdminNotificationTestEmailResponse> {
+  return request<AdminNotificationTestEmailResponse>(
+    '/notifications/test-email',
+    {
+      method: 'POST',
+      timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
+    },
+  );
 }
 
 /**

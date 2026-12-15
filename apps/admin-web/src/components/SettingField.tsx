@@ -235,7 +235,7 @@ function OverrideControl({
               placeholder={
                 field.configured
                   ? '已配置，输入新密钥以替换'
-                  : '输入 SocialData API Key'
+                  : `输入 ${field.label}`
               }
               onChange={(event) => onChange(event.target.value)}
             />
@@ -252,13 +252,25 @@ function OverrideControl({
             maxLength={field.maxLength}
             disabled={disabled}
             aria-label={field.label}
-            inputMode={field.format === 'url' ? 'url' : undefined}
+            inputMode={
+              field.format === 'url'
+                ? 'url'
+                : field.format === 'email' || field.format === 'email-list'
+                  ? 'email'
+                  : undefined
+            }
             placeholder={
               field.format === 'url'
                 ? 'https://api.openai.com/v1（留空使用 SDK 默认地址）'
-                : field.allowEmpty
-                  ? '留空表示使用默认值'
-                  : undefined
+                : field.format === 'smtp-host'
+                  ? '例如 smtp.qq.com 或 smtp.gmail.com:587（留空关闭邮件推送）'
+                  : field.format === 'email'
+                    ? '例如 sender@example.com（留空关闭邮件推送）'
+                    : field.format === 'email-list'
+                      ? '例如 admin@example.com（多个邮箱用英文逗号分隔，留空关闭邮件推送）'
+                      : field.allowEmpty
+                        ? '留空表示使用默认值'
+                        : undefined
             }
             onChange={(event) => onChange(event.target.value)}
           />

@@ -39,7 +39,7 @@
 - 恢复继承后取的是**当前进程的启动值**，不是覆盖前的历史值。例如 `.env` 里 `CACHE_TTL` 从 1800 改成 1200 并重启，恢复继承后生效值就是 1200。
 - 修改 `.env` 后必须重启才会更新启动值；已覆盖的键继续使用后台值。
 
-设置页按 `SETTING_GROUPS` 分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子」五个标签页，每个标签页独立保存：保存只提交本页字段的 `set/reset`，成功后只清理本页草稿，其他标签页未保存的草稿保留。标签页徽标和页面顶部标签展示未保存数量；当前标签页记录在 hash 查询串 `#/settings?tab=<group>`，刷新或从其他页面返回时保持原分组。右上角「重新加载」会丢弃全部草稿并重新读取服务器值，有草稿时先二次确认。
+设置页按 `SETTING_GROUPS` 分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子 / 消息通知」六个标签页，每个标签页独立保存：保存只提交本页字段的 `set/reset`，成功后只清理本页草稿，其他标签页未保存的草稿保留。标签页徽标和页面顶部标签展示未保存数量；当前标签页记录在 hash 查询串 `#/settings?tab=<group>`，刷新或从其他页面返回时保持原分组。右上角「重新加载」会丢弃全部草稿并重新读取服务器值，有草稿时先二次确认。
 
 ### 1.3 生效时机
 
@@ -50,6 +50,7 @@
 - **热榜默认值**（`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`）：下一次热榜请求生效；请求里显式指定 `rss` 的仍以请求为准。
 - **两类简报**（来源、条数、板块、模型、接口地址、重试）：下一次生成任务生效。每次生成在**入口捕获一次只读参数快照**并显式传递，因此生成中途保存不会改变正在跑的这次；本次写库记录的模型名与实际请求一致。
 - **X 帖子**（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）在下一次访客请求、SocialData 调用或同步扫描生效。扫描每轮读取模块开关和密钥，扫描时间和启停由「定时任务」管理。关闭模块后保留已存帖子与监控账号。
+- **消息通知**（`EMAIL_SMTP_HOST`、`EMAIL_USER`、`EMAIL_PASS`、`EMAIL_TO`）在下一次定时任务（`cron`）执行失败告警或管理后台点击「发送测试邮件」时生效。四项同时配置后自动启用，留空静默跳过；`EMAIL_USER` 仅作发件与认证，`EMAIL_TO` 指定管理员收件邮箱（可多个逗号分隔）；`EMAIL_PASS` 只写不读，错误响应与日志均做脱敏。详情见[消息通知模块](./notifications.md)。
 - 首次读取主库成功之前，依赖快照的业务入口返回 `503`（不会在「未知配置」下开始抓取或生成），Cron 任务跳过本次执行；`/health` 仍保持进程存活探测，发布验收看 `/ready`。
 
 ### 1.4 版本冲突
@@ -178,9 +179,9 @@
 - 平台切换：支持常用/收藏平台快速切换与「全部平台」搜索下拉；收藏平台及详览/精简视图偏好保存在浏览器 `localStorage`，切平台同步更新 `#/hot-live?source=<name>`，并支持一键跳转 `/hot-history?source=<name>`。
 - 榜单筛选与安全：支持来源子分类切换、榜单内关键词搜索与原始排名保留；所有外部链接与缩略图经过 `http(s)` 协议清洗，图片设置 `referrerPolicy="no-referrer"` 且加载失败自动隐藏；AI 解读抽屉的参考资料仅取真实搜索结果。
 
-## 2. 可以在后台修改的 18 个键
+## 2. 可以在后台修改的 22 个键
 
-写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 18 个键，分五组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
+写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 22 个键，分六组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
 
 | 分组 | 键 | 类型与范围 | 生效时机 / 备注 |
 | --- | --- | --- | --- |
@@ -202,6 +203,10 @@
 | X 帖子 | `SOCIALDATA_API_KEY` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次 SocialData 请求（资料校验、试查、同步与手动同步）；响应只返回是否已配置 |
 | X 帖子 | `SOCIALDATA_TIMEOUT_MS` | 整数，1000–30000，单位毫秒 | 下一次 SocialData 请求；与本批同步剩余时间取较小值 |
 | X 帖子 | `X_POSTS_DAILY_REQUEST_LIMIT` | 整数，1–100000，单位次 | 下一次付费请求的额度判断；按上海时区自然日零点重置 |
+| 消息通知 | `EMAIL_SMTP_HOST` | SMTP 主机名或 `主机:端口`（≤255 字符，可留空） | 下一次定时任务失败告警或测试邮件；默认 465 端口 SSL/TLS，非 465 走 STARTTLS |
+| 消息通知 | `EMAIL_USER` | 合法邮箱地址（≤254 字符，可留空） | 下一次定时任务失败告警或测试邮件；仅用于 SMTP 登录认证与发件人 |
+| 消息通知 | `EMAIL_PASS` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次定时任务失败告警或测试邮件；响应只返回是否已配置 |
+| 消息通知 | `EMAIL_TO` | 单个或逗号分隔的合法邮箱地址（≤512 字符、最多 20 个，可留空） | 下一次定时任务失败告警或测试邮件；指定接收邮件的管理员邮箱 |
 
 几点约定：
 
@@ -209,7 +214,7 @@
 - 校验会 trim 字符串、去掉列表项首尾空白，但**不会**去重或排序：重复项是错误，顺序由管理员决定。
 - 启动值**不**按后台表单范围重新校验。旧部署可能配置了超出表单范围的值（例如历史遗留的 `CACHE_TTL`），后台仍能展示并允许「恢复继承」。
 - `OPENAI_API_KEY` 与启动模型地址同源绑定。后台对地址的写入和模型调用都会校验协议、主机和端口，模型客户端拒绝自动重定向。升级前保存的异源覆盖会使模型调用失败，可在后台恢复继承或提交同源地址。更换同源密钥可在「共用模型」在线更新；更换模型服务商主机时，仍在启动配置更新地址和对应密钥后重启。
-- `OPENAI_API_KEY` 与 `SOCIALDATA_API_KEY` 按**只写不读**处理：`GET/PATCH /api/admin/settings` 只返回 `secret`、`configured`、`baselineConfigured`，`baselineValue` / `effectiveValue` 固定为空串；覆盖项原文只存在 `runtime_settings` 里供业务读取，页面保存后只显示「已配置」，不能回显。恢复继承即回到 `.env` 中的密钥。
+- `OPENAI_API_KEY`、`SOCIALDATA_API_KEY` 与 `EMAIL_PASS` 按**只写不读**处理：`GET/PATCH /api/admin/settings` 只返回 `secret`、`configured`、`baselineConfigured`，`baselineValue` / `effectiveValue` 固定为空串；覆盖项原文只存在 `runtime_settings` 里供业务读取，页面保存后只显示「已配置」，不能回显。恢复继承即回到 `.env` 中的密钥。
 - 其余供应商密钥、连接参数、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 和来源 enabled/interval 不在白名单内，见[第 12 节已知限制](#_12-已知限制-首版)。
 
 ## 3. 关键文件与数据流
@@ -400,6 +405,7 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`） |
 | `GET /api/admin/dashboard?refresh=1` | Cookie | `200`，总览快照 `{ generatedAt, serverTimezone, overallStatus, headline, attention, kpi, content, tasks, ingestion, system, quotas, recentActivity }`；进程内缓存 15 秒，`refresh=1`（或 `true`）绕过读缓存 |
 | `GET /api/admin/dashboard/ingestion?range=24h\|7d` | Cookie | `200`，`{ range, generatedAt, status, buckets, topSources, staleSources }`；24h 24 桶 / 7d 7 桶，按 range 缓存 30 秒；非法 `range` 返回 `400 invalid_request` |
+| `POST /api/admin/notifications/test-email` | Cookie + Origin + CSRF | `200`，`{ ok, recipient, message }`；使用当前已保存配置向 `EMAIL_TO` 发送测试邮件，未完整配置或格式无效返回 `400 invalid_request` |
 
 错误体统一为 `{ code, message, fieldErrors?, currentRevision?, retryAfterSeconds? }`：
 

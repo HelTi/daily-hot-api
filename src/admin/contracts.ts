@@ -87,7 +87,7 @@ export type AdminMode = 'off' | 'read' | 'manage';
 
 /** 设置分组，决定设置页的标签页。 */
 export type AdminSettingGroup =
-  'hot' | 'daily-brief' | 'news-brief' | 'model' | 'x-posts';
+  'hot' | 'daily-brief' | 'news-brief' | 'model' | 'x-posts' | 'notifications';
 
 /** 设置控件类型。 */
 export type AdminSettingType = 'integer' | 'boolean' | 'string' | 'list';
@@ -121,8 +121,8 @@ export interface AdminSettingField {
   ordered: boolean;
   /** true 表示允许空列表；字符串字段为空时表示「使用默认值」。 */
   allowEmpty: boolean;
-  /** 字符串字段的格式约束：url 只接受 http/https 且不含用户名密码。 */
-  format?: 'url';
+  /** 字符串字段的格式约束：url / email / email-list / smtp-host。 */
+  format?: 'url' | 'email' | 'email-list' | 'smtp-host';
   /** 多选项与列表的可选值；整数字段没有。 */
   options?: AdminSettingOption[];
   /** 进程启动时由环境变量 / 配置文件解析出的值。 */
@@ -162,6 +162,13 @@ export interface AdminSettingsResponse {
   revision: number;
   fields: AdminSettingField[];
   groups: AdminSettingGroupView[];
+}
+
+/** `POST /api/admin/notifications/test-email` 的响应体。 */
+export interface AdminNotificationTestEmailResponse {
+  ok: boolean;
+  recipient: string;
+  message: string;
 }
 
 /** 登录成功、会话恢复返回的信息。 */

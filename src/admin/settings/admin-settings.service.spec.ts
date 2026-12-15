@@ -31,6 +31,10 @@ describe('AdminSettingsService', () => {
     SOCIALDATA_API_KEY: 'baseline-socialdata-key',
     SOCIALDATA_TIMEOUT_MS: 15000,
     X_POSTS_DAILY_REQUEST_LIMIT: 600,
+    EMAIL_SMTP_HOST: 'smtp.example.com',
+    EMAIL_USER: 'sender@example.com',
+    EMAIL_PASS: 'baseline-email-pass',
+    EMAIL_TO: 'baseline-admin@example.com',
   };
 
   const configService = {
@@ -423,5 +427,58 @@ describe('AdminSettingsService', () => {
       source: 'override',
     });
     expect(runtimeSettings.get('OPENAI_API_KEY')).toBe('runtime-openai-key');
+  });
+
+  it('EMAIL_* 支持在线修改与恢复继承，且 EMAIL_PASS 只写不读', async () => {
+    repository.insertInitial.mockImplementation(
+      (input: {
+        overrides: Record<string, unknown>;
+        change: Record<string, unknown>;
+      }) =>
+        Promise.resolve({
+          schemaVersion: 1,
+          revision: 1,
+          overrides: input.overrides,
+          changes: [input.change],
+          updatedAt: new Date(),
+        }),
+    );
+
+    const response = await service.commit({
+      baseRevision: 0,
+      set: {
+        EMAIL_SMTP_HOST: '  smtp.qq.com:465  ',
+        EMAIL_USER: '  sender@qq.com  ',
+        EMAIL_PASS: '  smtp-auth-code  ',
+        EMAIL_TO: '  admin1@example.com, admin2@example.com  ',
+      },
+    });
+
+    const [input] = repository.insertInitial.mock.calls[0] as [
+      { overrides: Record<string, unknown>; change: Record<string, unknown> },
+    ];
+    expect(input.overrides).toEqual({
+      EMAIL_SMTP_HOST: 'smtp.qq.com:465',
+      EMAIL_USER: 'sender@qq.com',
+      EMAIL_PASS: 'smtp-auth-code',
+      EMAIL_TO: 'admin1@example.com, admin2@example.com',
+    });
+    expect(JSON.stringify(response)).not.toContain('smtp-auth-code');
+    expect(
+      response.fields.find((field) => field.key === 'EMAIL_PASS'),
+    ).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      baselineValue: '',
+      effectiveValue: '',
+      source: 'override',
+    });
+    expect(runtimeSettings.get('EMAIL_SMTP_HOST')).toBe('smtp.qq.com:465');
+    expect(runtimeSettings.get('EMAIL_USER')).toBe('sender@qq.com');
+    expect(runtimeSettings.get('EMAIL_PASS')).toBe('smtp-auth-code');
+    expect(runtimeSettings.get('EMAIL_TO')).toBe(
+      'admin1@example.com, admin2@example.com',
+    );
   });
 });
