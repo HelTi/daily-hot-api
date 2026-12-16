@@ -338,10 +338,17 @@ function toAdminTaskRun(run: TaskRunRecord): AdminTaskRun {
     run.summary.workflowName.trim() !== ''
       ? run.summary.workflowName
       : undefined;
+  const customTaskLabel =
+    run.taskKey.startsWith('custom-task/') &&
+    typeof run.summary?.customTaskName === 'string' &&
+    run.summary.customTaskName.trim() !== ''
+      ? run.summary.customTaskName
+      : undefined;
   return {
     id: run.id,
     taskKey: run.taskKey as AdminTaskRun['taskKey'],
-    taskLabel: definition?.label ?? workflowLabel ?? run.taskKey,
+    taskLabel:
+      definition?.label ?? workflowLabel ?? customTaskLabel ?? run.taskKey,
     trigger: run.trigger,
     status: run.status,
     startedAt: run.startedAt.toISOString(),

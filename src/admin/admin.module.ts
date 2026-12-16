@@ -35,6 +35,9 @@ import { AdminHotListsController } from './hot-lists/admin-hot-lists.controller'
 import { AdminHotListsService } from './hot-lists/admin-hot-lists.service';
 import { AdminNotificationsController } from './notifications/admin-notifications.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { CustomTasksModule } from '../custom-tasks/custom-tasks.module';
+import { AdminCustomTasksController } from './custom-tasks/admin-custom-tasks.controller';
+import { AdminCustomTasksService } from './custom-tasks/admin-custom-tasks.service';
 
 /**
  * 管理后台。
@@ -56,6 +59,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     XPostsModule,
     WorkflowsModule,
     NotificationsModule,
+    CustomTasksModule,
   ],
   controllers: [
     AdminAuthController,
@@ -67,6 +71,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     AdminWorkflowsController,
     AdminDeploymentSettingsController,
     AdminNotificationsController,
+    AdminCustomTasksController,
   ],
   providers: [
     AdminCredentialsService,
@@ -78,6 +83,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     DeploymentConnectionTester,
     AdminTasksService,
     AdminWorkflowsService,
+    AdminCustomTasksService,
     AdminModeGuard,
     AdminOriginGuard,
     AdminSessionGuard,

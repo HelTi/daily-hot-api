@@ -1,0 +1,262 @@
+import { CustomTasksAiClient } from './custom-tasks.ai.client';
+
+type OpenAiCreateMock = (
+  body: unknown,
+  opts: unknown,
+  options: unknown,
+) => Promise<unknown>;
+
+class TestableCustomTasksAiClient extends CustomTasksAiClient {
+  constructor(
+    runtimeSettings: unknown,
+    dailyBriefConfig: unknown,
+    private readonly createMock: OpenAiCreateMock,
+  ) {
+    super(runtimeSettings as never, dailyBriefConfig as never);
+  }
+
+  protected override createOpenAiClient(options: {
+    apiKey: string;
+    baseURL: string;
+    timeout: number;
+    maxRetries: number;
+  }) {
+    return {
+      chat: {
+        completions: {
+          create: (body: unknown, opts: unknown) =>
+            this.createMock(body, opts, options),
+        },
+      },
+    } as never;
+  }
+}
+
+describe('CustomTasksAiClient', () => {
+  const buildClient = (createMock: OpenAiCreateMock) => {
+    const runtimeSettings = {
+      isReady: () => true,
+      adminMode: 'manage',
+      requireSnapshot: () => ({
+        values: {
+          OPENAI_API_KEY: 'sk-test',
+          OPENAI_API_BASE_URL: 'https://api.deepseek.com',
+          AI_MODEL: 'deepseek-v4-flash',
+          AI_MAX_RETRIES: 2,
+        },
+      }),
+      get: (key: string) =>
+        key === 'OPENAI_API_KEY' ? 'sk-test' : 'deepseek-v4-flash',
+      getBaseline: () => ({
+        OPENAI_API_KEY: 'sk-test',
+        OPENAI_API_BASE_URL: 'https://api.deepseek.com',
+        AI_MODEL: 'deepseek-v4-flash',
+        AI_MAX_RETRIES: 2,
+      }),
+    };
+    const dailyBriefConfig = {
+      resolveOpenAiBaseUrl: (url: string) => url,
+      aiTimeoutMs: 30_000,
+    };
+    return new TestableCustomTasksAiClient(
+      runtimeSettings,
+      dailyBriefConfig,
+      createMock,
+    );
+  };
+
+  it('plans search queries from context and recent excluded titles', async () => {
+    const createMock = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              queries: [
+                '贵州茅台 600519 最新公告 2026-12-16',
+                '英伟达 NVDA AI 芯片 2026-12-16',
+                '重复测试',
+                '重复测试',
+              ],
+            }),
+          },
+        },
+      ],
+      usage: { prompt_tokens: 100, completion_tokens: 40 },
+    });
+
+    const client = buildClient(createMock);
+    const result = await client.planSearchQueries({
+      taskName: '每日持股复盘',
+      prompt: '分析我的持仓',
+      privateContext: '贵州茅台 30%，英伟达 20%',
+      hintQueries: ['fallback'],
+      recentExcludedTitles: ['昨日旧闻'],
+      maxQueries: 2,
+      today: '2026-12-16',
+    });
+
+    expect(result.queries).toEqual([
+      '贵州茅台 600519 最新公告 2026-12-16',
+      '英伟达 NVDA AI 芯片 2026-12-16',
+    ]);
+    expect(result.modelCalls).toBe(1);
+    const [requestBody] = createMock.mock.calls[0] as [
+      { messages: Array<{ content: string }> },
+    ];
+    expect(requestBody.messages[1].content).toContain(
+      '贵州茅台 30%，英伟达 20%',
+    );
+    expect(requestBody.messages[1].content).toContain('昨日旧闻');
+  });
+
+  it('injects recent excluded titles into generateReport prompt and parses fenced JSON', async () => {
+    const createMock = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content:
+              '```json\n' +
+              JSON.stringify({
+                title: 'AI 芯片新架构发布',
+                topics: ['AI 芯片新架构发布'],
+                markdown: '## 摘要\n新突破发生于今日。',
+              }) +
+              '\n```',
+          },
+        },
+      ],
+      usage: { prompt_tokens: 200, completion_tokens: 120 },
+    });
+
+    const client = buildClient(createMock);
+    const result = await client.generateReport({
+      taskName: '每日科技精读',
+      prompt: '选一篇科技新闻',
+      privateContext: '',
+      hotItems: [
+        {
+          source: '36kr',
+          sourceTitle: '36氪',
+          title: '新芯片发布',
+          url: 'https://36kr.com/p/1',
+        },
+      ],
+      searchResults: [],
+      recentExcludedTitles: ['前天推过的老新闻A', '昨天推过的老新闻B'],
+      recentHistoryDays: 3,
+      today: '2026-12-16',
+      timezone: 'Asia/Shanghai',
+    });
+
+    expect(result.title).toBe('AI 芯片新架构发布');
+    expect(result.topics).toEqual(['AI 芯片新架构发布']);
+    expect(result.markdown).toContain('## 摘要');
+
+    const [requestBody] = createMock.mock.calls[0] as [
+      { messages: Array<{ content: string }> },
+    ];
+    expect(requestBody.messages[1].content).toContain(
+      '近 3 天已推送过的标题/主题',
+    );
+    expect(requestBody.messages[1].content).toContain('前天推过的老新闻A');
+  });
+
+  it('falls back to raw markdown if model ignores JSON instruction', async () => {
+    const createMock = jest.fn().mockResolvedValue({
+      choices: [{ message: { content: '## 纯文本报告\n正文内容' } }],
+      usage: { prompt_tokens: 50, completion_tokens: 30 },
+    });
+    const client = buildClient(createMock);
+    const result = await client.generateReport({
+      taskName: '主题追踪',
+      prompt: '整理动态',
+      privateContext: '',
+      hotItems: [],
+      searchResults: [
+        {
+          query: 'AI',
+          provider: 'tavily',
+          title: 'News',
+          snippet: 'Details',
+        },
+      ],
+      recentExcludedTitles: [],
+      recentHistoryDays: 3,
+      today: '2026-12-16',
+      timezone: 'Asia/Shanghai',
+    });
+
+    expect(result.title).toBe('主题追踪');
+    expect(result.markdown).toBe('## 纯文本报告\n正文内容');
+    expect(result.modelCalls).toBe(2);
+  });
+
+  it('injects portfolio summary into planSearchQueries and portfolio markdown into generateReport', async () => {
+    const createMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                queries: ['贵州茅台 600519 最新公告 2026-12-16'],
+              }),
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: '持仓盘后复盘',
+                topics: ['贵州茅台'],
+                markdown: '## 市场与持仓归因\n茅台今日稳健上涨。',
+              }),
+            },
+          },
+        ],
+      });
+
+    const client = buildClient(createMock);
+    const planned = await client.planSearchQueries({
+      taskName: '每日持股仓位复盘',
+      prompt: '复盘持仓',
+      privateContext: '',
+      portfolioSymbolsSummary:
+        '- 贵州茅台 (SH600519)：最新价 1520，今日涨跌 +1.50%',
+      hintQueries: [],
+      recentExcludedTitles: [],
+      maxQueries: 3,
+      today: '2026-12-16',
+    });
+    expect(planned.queries).toEqual(['贵州茅台 600519 最新公告 2026-12-16']);
+
+    await client.generateReport({
+      taskName: '每日持股仓位复盘',
+      prompt: '复盘持仓',
+      privateContext: '',
+      portfolioMarkdown:
+        '| 标的 | 最新价 |\n| --- | --- |\n| 贵州茅台 | 1520 |',
+      hotItems: [],
+      searchResults: [],
+      recentExcludedTitles: [],
+      recentHistoryDays: 3,
+      today: '2026-12-16',
+      timezone: 'Asia/Shanghai',
+    });
+
+    const [planReq] = createMock.mock.calls[0] as [
+      { messages: Array<{ content: string }> },
+    ];
+    const [reportReq] = createMock.mock.calls[1] as [
+      { messages: Array<{ content: string }> },
+    ];
+    expect(planReq.messages[1].content).toContain('贵州茅台 (SH600519)');
+    expect(reportReq.messages[1].content).toContain(
+      '系统实时采集的 A 股持仓行情与盈亏表',
+    );
+    expect(reportReq.messages[1].content).toContain('| 贵州茅台 | 1520 |');
+  });
+});

@@ -53,6 +53,7 @@ import {
 } from '../utils/format';
 import { TaskScheduleEditor } from './tasks/TaskScheduleEditor';
 import { describeSchedulePlan } from './tasks/TaskSchedulePicker';
+import { CustomTasksPanel } from './tasks/CustomTasksPanel';
 
 /**
  * 定时任务中心。
@@ -290,9 +291,12 @@ export function TasksPage({
   const location = useRouteLocation();
   const tab = routeQuery(location).get('tab');
   const activeTab =
-    tab === 'runs' || (tab !== 'overview' && initialTaskKey)
-      ? 'runs'
-      : 'overview';
+    tab === 'custom'
+      ? 'custom'
+      : tab === 'runs' || (tab !== 'overview' && initialTaskKey)
+        ? 'runs'
+        : 'overview';
+  const [customRefreshSignal, setCustomRefreshSignal] = useState(0);
 
   const [tasks, setTasks] = useState<AdminTaskSummary[]>([]);
   const [serverTimezone, setServerTimezone] = useState<string>();
@@ -379,6 +383,7 @@ export function TasksPage({
 
   const handleRefresh = () => {
     if (activeTab === 'overview') void loadTasks();
+    else if (activeTab === 'custom') setCustomRefreshSignal((n) => n + 1);
     else void loadRuns(query);
   };
 
@@ -751,7 +756,12 @@ export function TasksPage({
           </Button>
         }
         items={[
-          { key: 'overview', label: '任务概览', children: overview },
+          { key: 'overview', label: '系统任务', children: overview },
+          {
+            key: 'custom',
+            label: '自定义任务',
+            children: <CustomTasksPanel refreshSignal={customRefreshSignal} />,
+          },
           { key: 'runs', label: '执行记录', children: history },
         ]}
       />

@@ -1,0 +1,237 @@
+import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import type {
+  CustomTaskDeliveryResult,
+  CustomTaskEvidenceBrief,
+  CustomTaskPortfolioSnapshot,
+  CustomTaskRunTrigger,
+  CustomTaskRunUsage,
+} from '../../custom-tasks/custom-tasks.types';
+import { isMongoDuplicate } from '../mongo-error';
+import {
+  CustomTaskRun,
+  CustomTaskRunDocument,
+} from '../schemas/custom-task-run.schema';
+
+export class CustomTaskRunConflictError extends Error {
+  constructor() {
+    super('该自定义任务正在执行中，请等待本次完成后再试');
+    this.name = 'CustomTaskRunConflictError';
+  }
+}
+
+export interface InsertCustomTaskRunInput {
+  id: string;
+  taskId: string;
+  taskName: string;
+  trigger: CustomTaskRunTrigger;
+  sendDelivery: boolean;
+  startedAt: Date;
+}
+
+export interface FinishCustomTaskRunInput {
+  status: 'success' | 'failed';
+  finishedAt: Date;
+  durationMs: number;
+  plannedQueries: string[];
+  recentExcludedTitles: string[];
+  evidenceCount: number;
+  evidenceBriefs: CustomTaskEvidenceBrief[];
+  reportTitle?: string;
+  reportTopics?: string[];
+  reportMarkdown?: string;
+  portfolioSnapshot?: CustomTaskPortfolioSnapshot;
+  deliveryResults: CustomTaskDeliveryResult[];
+  usage: CustomTaskRunUsage;
+  error?: string;
+}
+
+@Injectable()
+export class CustomTaskRunRepository {
+  constructor(
+    @InjectModel(CustomTaskRun.name)
+    private readonly model: Model<CustomTaskRunDocument>,
+  ) {}
+
+  async ensureIndexes(): Promise<void> {
+    await this.model.createIndexes();
+  }
+
+  async reclaimStale(
+    taskId: string,
+    staleBefore: Date,
+    finishedAt: Date,
+  ): Promise<number> {
+    const result = await this.model
+      .updateMany(
+        { taskId, status: 'running', startedAt: { $lt: staleBefore } },
+        {
+          $set: {
+            status: 'failed',
+            finishedAt,
+            error: '任务执行超时或进程中断，已自动标记为失败',
+          },
+        },
+      )
+      .exec();
+    return result.modifiedCount ?? 0;
+  }
+
+  async insertRunning(input: InsertCustomTaskRunInput): Promise<CustomTaskRun> {
+    try {
+      const doc = await this.model.create({
+        _id: input.id,
+        taskId: input.taskId,
+        taskName: input.taskName,
+        trigger: input.trigger,
+        status: 'running',
+        sendDelivery: input.sendDelivery,
+        plannedQueries: [],
+        recentExcludedTitles: [],
+        evidenceCount: 0,
+        evidenceBriefs: [],
+        reportTopics: [],
+        deliveryResults: [],
+        usage: { searchCalls: 0, modelCalls: 0 },
+        startedAt: input.startedAt,
+      });
+      return doc.toObject<CustomTaskRun>();
+    } catch (error) {
+      if (isMongoDuplicate(error)) {
+        throw new CustomTaskRunConflictError();
+      }
+      throw error;
+    }
+  }
+
+  async finish(
+    runId: string,
+    input: FinishCustomTaskRunInput,
+  ): Promise<CustomTaskRun | null> {
+    const setPatch: Record<string, unknown> = {
+      status: input.status,
+      finishedAt: input.finishedAt,
+      durationMs: input.durationMs,
+      plannedQueries: input.plannedQueries,
+      recentExcludedTitles: input.recentExcludedTitles,
+      evidenceCount: input.evidenceCount,
+      evidenceBriefs: input.evidenceBriefs,
+      reportTopics: input.reportTopics ?? [],
+      deliveryResults: input.deliveryResults,
+      usage: input.usage,
+    };
+    if (input.reportTitle !== undefined) {
+      setPatch.reportTitle = input.reportTitle;
+    }
+    if (input.reportMarkdown !== undefined) {
+      setPatch.reportMarkdown = input.reportMarkdown;
+    }
+    if (input.portfolioSnapshot !== undefined) {
+      setPatch.portfolioSnapshot = input.portfolioSnapshot;
+    }
+    if (input.error !== undefined) {
+      setPatch.error = input.error;
+    }
+
+    return this.model
+      .findOneAndUpdate(
+        { _id: runId, status: 'running' },
+        {
+          $set: setPatch,
+          ...(input.error === undefined ? { $unset: { error: '' } } : {}),
+        },
+        { new: true },
+      )
+      .lean()
+      .exec();
+  }
+
+  findById(taskId: string, runId: string): Promise<CustomTaskRun | null> {
+    return this.model.findOne({ _id: runId, taskId }).lean().exec();
+  }
+
+  async listByTask(
+    taskId: string,
+    page: number,
+    limit: number,
+  ): Promise<{ items: CustomTaskRun[]; total: number }> {
+    const skip = Math.max(0, (page - 1) * limit);
+    const [items, total] = await Promise.all([
+      this.model
+        .find(
+          { taskId },
+          { reportMarkdown: 0, evidenceBriefs: 0, portfolioSnapshot: 0 },
+        )
+        .sort({ startedAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec(),
+      this.model.countDocuments({ taskId }).exec(),
+    ]);
+    return { items, total };
+  }
+
+  async findRunningTaskIds(taskIds: readonly string[]): Promise<Set<string>> {
+    if (taskIds.length === 0) return new Set();
+    const docs = await this.model
+      .find({ taskId: { $in: [...taskIds] }, status: 'running' }, { taskId: 1 })
+      .lean()
+      .exec();
+    return new Set(docs.map((doc) => doc.taskId));
+  }
+
+  /**
+   * 查询近 N 天内正式推送成功（仅 `cron` / `manual`，不含 `preview`）的报告标题与主题，
+   * 供 AI 去重，避免连续几天推荐相同新闻。
+   */
+  async findRecentDeliveredTopics(
+    taskId: string,
+    since: Date,
+    limit = 20,
+  ): Promise<string[]> {
+    const docs = await this.model
+      .find(
+        {
+          taskId,
+          status: 'success',
+          trigger: { $in: ['cron', 'manual'] },
+          startedAt: { $gte: since },
+        },
+        { reportTitle: 1, reportTopics: 1 },
+      )
+      .sort({ startedAt: -1 })
+      .limit(20)
+      .lean()
+      .exec();
+
+    const titles: string[] = [];
+    const seen = new Set<string>();
+    const add = (raw?: string) => {
+      const cleaned = raw?.trim();
+      if (!cleaned) return;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      titles.push(cleaned);
+    };
+
+    for (const doc of docs) {
+      if (Array.isArray(doc.reportTopics)) {
+        for (const topic of doc.reportTopics) {
+          add(topic);
+          if (titles.length >= limit) return titles;
+        }
+      }
+      add(doc.reportTitle);
+      if (titles.length >= limit) return titles;
+    }
+
+    return titles;
+  }
+
+  async deleteByTaskId(taskId: string): Promise<void> {
+    await this.model.deleteMany({ taskId }).exec();
+  }
+}

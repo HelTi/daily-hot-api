@@ -71,7 +71,7 @@
 
 ### 1.7 定时任务中心
 
-左侧菜单「定时任务」（`/admin/#/tasks`）展示任务的实时状态和最近一次执行。可从任务行的齿轮按钮设置执行频率、日期、时间和自动执行开关，也可查看执行记录和手动触发。细节见[定时任务中心](#_7-定时任务中心)。
+左侧菜单「定时任务」（`/admin/#/tasks`）分为 **系统任务 / 自定义任务 / 执行记录** 三个标签页，既可调整系统内建任务的执行频率、日期、时间和自动执行开关、手动触发并查看执行记录，也可在「自定义任务」（`/admin/#/tasks?tab=custom`）创建和调度带私有上下文、站内热榜、联网搜索与近几天去重记忆的私人 AI 邮件报告任务。细节见[定时任务中心](#_7-定时任务中心)与[自定义定时任务模块](./custom-tasks.md)。
 
 ### 1.8 自定义简报工作流
 
@@ -403,6 +403,12 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | `200`，保存自动执行开关和执行计划，返回新版本 |
 | `GET /api/admin/tasks/runs?page=1&limit=20&taskKey=&status=` | Cookie | `200`，分页 `{ items, total, page, limit }`；`limit` 1–100 |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`） |
+| `GET /api/admin/custom-tasks/capabilities` | Cookie | `200`，自定义任务内置模板、热榜源选项、AI/搜索/邮件配置状态、服务器时区与数量上限 |
+| `GET /api/admin/custom-tasks` / `GET .../:id` | Cookie | `200`，查询自定义任务列表或详情（含 `running` 状态与 `revision`） |
+| `POST /api/admin/custom-tasks` / `PATCH .../:id` / `DELETE .../:id` | Cookie + Origin + CSRF | 创建（`201`）、乐观锁更新（`200`，冲突 `409 revision_conflict`）或删除任务及其运行记录（`204`） |
+| `POST /api/admin/custom-tasks/:id/run` / `.../preview` | Cookie + Origin + CSRF | `202`，手动正式执行（发送邮件并记入执行记录）或试运行预览（不发邮件）；已有运行返回 `409 task_running` |
+| `POST /api/admin/custom-tasks/quotes/preview` | Cookie + Origin + CSRF | `200`，根据提交的 A 股持仓列表实时试拉行情（东方财富主 + 腾讯备）并计算盈亏摘要 |
+| `GET /api/admin/custom-tasks/:id/runs` / `.../runs/:runId` | Cookie | `200`，分页查询自定义任务运行历史或单次详情（规划搜索词、去重标题、证据、Markdown 与投递状态） |
 | `GET /api/admin/dashboard?refresh=1` | Cookie | `200`，总览快照 `{ generatedAt, serverTimezone, overallStatus, headline, attention, kpi, content, tasks, ingestion, system, quotas, recentActivity }`；进程内缓存 15 秒，`refresh=1`（或 `true`）绕过读缓存 |
 | `GET /api/admin/dashboard/ingestion?range=24h\|7d` | Cookie | `200`，`{ range, generatedAt, status, buckets, topSources, staleSources }`；24h 24 桶 / 7d 7 桶，按 range 缓存 30 秒；非法 `range` 返回 `400 invalid_request` |
 | `POST /api/admin/notifications/test-email` | Cookie + Origin + CSRF | `200`，`{ ok, recipient, message }`；使用当前已保存配置向 `EMAIL_TO` 发送测试邮件，未完整配置或格式无效返回 `400 invalid_request` |
@@ -424,13 +430,14 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 
 ## 7. 定时任务中心
 
-左侧菜单「定时任务」对应 `/admin/#/tasks`。管理员可调整自动执行计划、查看执行记录或手动触发任务。
+左侧菜单「定时任务」对应 `/admin/#/tasks`，包含 **系统任务**、**自定义任务**（`?tab=custom`）与 **执行记录**（`?tab=runs`）三个标签页。管理员可调整系统自动执行计划、创建/试跑私人 AI 自定义定时任务、查看执行记录或手动触发任务。
 
 ### 7.1 页面与用户可见行为
 
-- **任务概览**是默认标签页。表格每行显示一个任务的实时启用状态、执行计划、下次自动执行时间和最近执行状态。停用任务的下次执行时间显示为「—」。
+- **系统任务**是默认标签页。表格每行显示一个内建任务的实时启用状态、执行计划、下次自动执行时间和最近执行状态。停用任务的下次执行时间显示为「—」。
+- **自定义任务**位于独立标签页（`/admin/#/tasks?tab=custom`），支持基于内置模板（科技每日精选、持仓盘后复盘、主题联网追踪）或空白创建私人任务，配置触发周期（小时/日/周/月，禁用分钟级）、个人私有上下文、站内热榜与联网搜索（固定词或 AI 动态规划），并支持「自动把近 3 天已推过标题喂给 AI 避免重复」、试运行预览（不发邮件）、手动触发推送以及查看近 30 天运行详情。详细架构见[自定义定时任务模块](./custom-tasks.md)。
 - **执行计划**在任务行的齿轮按钮中。按分钟或小时选择间隔，或按日、周、月选择日期与时间。每周可选择多个执行日，每月选 29–31 日时跳过没有该日的月份。表单会显示按服务器时间计算的下次执行。关闭「自动执行」后，已开始的任务继续完成，手动触发仍可用。
-- **执行记录**位于独立标签页（`/admin/#/tasks?tab=runs`），可按任务、状态和触发方式筛选。记录按开始时间倒序，默认每页 20 条，可切换为 10 或 50 条。点击「详情」可查看开始与结束时间、执行摘要和错误。切换标签保留当前筛选和页码。X 帖子页面的执行记录入口会直接打开该标签并筛选 X 帖子同步。
+- **执行记录**位于独立标签页（`/admin/#/tasks?tab=runs`），可按任务、状态和触发方式筛选（也会展示自定义任务以 `custom-task/<id>` 写入的终态审计行）。记录按开始时间倒序，默认每页 20 条，可切换为 10 或 50 条。点击「详情」可查看开始与结束时间、执行摘要和错误。切换标签保留当前筛选和页码。X 帖子页面的执行记录入口会直接打开该标签并筛选 X 帖子同步。
 - **手动触发**位于任务行，确认后提交 `POST /api/admin/tasks/:taskKey/run`。拿到 `202` 后页面显示执行中，并在有任务执行或正在提交时每 5 秒轮询概览和执行记录，全部结束后自动停止。已有执行中时，`409` 显示「任务正在执行中，请等待本次结束」。
 
 「自动调度」区分启用、停用和未就绪。「执行中」来自 MongoDB 的 `running` 记录。`nextRunAt` 取自正在运行的 Cron 计划，页面按服务器时区显示对应时刻与执行记录。

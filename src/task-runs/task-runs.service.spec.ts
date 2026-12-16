@@ -385,6 +385,58 @@ describe('TaskRunsService', () => {
     });
   });
 
+  describe('recordCustomTaskTerminalAudit', () => {
+    it('notifies when a cron custom task audit fails and skips manual/success', async () => {
+      const result = await service.recordCustomTaskTerminalAudit(
+        {
+          id: 'ct-run-1',
+          taskKey: 'custom-task/ct-1',
+          trigger: 'cron',
+          status: 'failed',
+          startedAt: new Date('2026-11-29T09:59:00.000Z'),
+          finishedAt: now,
+          durationMs: 60_000,
+          actor: 'scheduler',
+          attemptSeq: 1,
+          summary: { customTaskName: '每日科技精读' },
+          error: 'AI timeout',
+        },
+        now,
+      );
+
+      expect(result).toBe('written');
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          taskKey: 'custom-task/ct-1',
+          taskLabel: '每日科技精读',
+          runId: 'ct-run-1',
+          trigger: 'cron',
+          error: 'AI timeout',
+        }),
+      );
+
+      notifications.notifyTaskFailure.mockClear();
+
+      await service.recordCustomTaskTerminalAudit(
+        {
+          id: 'ct-run-2',
+          taskKey: 'custom-task/ct-1',
+          trigger: 'manual',
+          status: 'failed',
+          startedAt: new Date('2026-11-29T09:59:00.000Z'),
+          finishedAt: now,
+          durationMs: 60_000,
+          actor: 'admin',
+          attemptSeq: 1,
+          summary: { customTaskName: '每日科技精读' },
+          error: 'manual fail',
+        },
+        now,
+      );
+      expect(notifications.notifyTaskFailure).not.toHaveBeenCalled();
+    });
+  });
+
   it('delegates list and latest-record queries to the repository', async () => {
     const run = buildRun();
     repository.list.mockResolvedValue({ items: [run], total: 1 });

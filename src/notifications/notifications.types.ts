@@ -1,5 +1,5 @@
 /** 通知事件类型；后续新增推送事件在此扩展。 */
-export type NotificationEvent = 'task_failed' | 'test';
+export type NotificationEvent = 'task_failed' | 'test' | 'custom_task_report';
 
 /** 统一的通知消息体，由各个推送渠道各自渲染或投递。 */
 export interface NotificationMessage {
@@ -7,6 +7,8 @@ export interface NotificationMessage {
   subject: string;
   text: string;
   html?: string;
+  /** 可选覆盖收件人（仅邮件渠道使用；留空时使用全局 EMAIL_TO）。 */
+  emailTo?: string;
   metadata?: Record<string, unknown>;
 }
 

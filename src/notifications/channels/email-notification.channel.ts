@@ -63,7 +63,7 @@ export class EmailNotificationChannel implements NotificationChannel {
       transportFactory ?? ((options) => nodemailer.createTransport(options));
   }
 
-  inspectConfig(): EmailSmtpConfigCheck {
+  inspectConfig(overrideTo?: string): EmailSmtpConfigCheck {
     let host: string;
     let user: string;
     let pass: string;
@@ -88,15 +88,16 @@ export class EmailNotificationChannel implements NotificationChannel {
       };
     }
 
-    return resolveEmailSmtpConfig({ host, user, pass, to });
+    const effectiveTo = overrideTo?.trim() ? overrideTo.trim() : to;
+    return resolveEmailSmtpConfig({ host, user, pass, to: effectiveTo });
   }
 
-  isConfigured(): boolean {
-    return this.inspectConfig().ok;
+  isConfigured(overrideTo?: string): boolean {
+    return this.inspectConfig(overrideTo).ok;
   }
 
   async send(message: NotificationMessage): Promise<void> {
-    const inspected = this.inspectConfig();
+    const inspected = this.inspectConfig(message.emailTo);
     if (!inspected.ok) {
       throw new Error(inspected.message);
     }

@@ -181,4 +181,41 @@ describe('NotificationsService', () => {
       expect(failed.message).not.toContain('secret-pass');
     });
   });
+
+  describe('sendCustomReportEmail', () => {
+    it('sends custom report using optional emailTo override and redacts errors', async () => {
+      const send = jest
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('SMTP rejected secret-pass'));
+      const channel = buildChannel({ send });
+      const service = new NotificationsService(channel as never);
+
+      await expect(
+        service.sendCustomReportEmail({
+          subject: '【科技精读】2026-12-16',
+          text: '# Report',
+          html: '<h1>Report</h1>',
+          emailTo: 'custom@example.com',
+        }),
+      ).resolves.toEqual({
+        channelId: 'email',
+        ok: true,
+        recipient: 'admin@example.com',
+      });
+      expect(channel.inspectConfig).toHaveBeenCalledWith('custom@example.com');
+
+      const failed = await service.sendCustomReportEmail({
+        subject: '【科技精读】',
+        text: 'body',
+        html: '<p>body</p>',
+      });
+      expect(failed).toEqual({
+        channelId: 'email',
+        ok: false,
+        recipient: 'admin@example.com',
+        error: 'SMTP rejected ***',
+      });
+    });
+  });
 });

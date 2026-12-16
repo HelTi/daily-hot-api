@@ -1,0 +1,92 @@
+import type { AShareExchange } from '../custom-tasks.types';
+
+export interface NormalizedAShareSymbol {
+  exchange: AShareExchange;
+  code: string;
+  symbol: string;
+}
+
+/**
+ * 根据 6 位 A 股代码规则推断交易所（支持股票与场内 ETF/LOF）。
+ *
+ * - 北交所：`92xxxx`、`8xxxxx`、`4xxxxx` -> `BJ`
+ * - 上交所：`6xxxxx`、`5xxxxx`（沪市基金/ETF）、`9xxxxx`（B股） -> `SH`
+ * - 深交所：`0xxxxx`、`3xxxxx`、`1xxxxx`（深市基金/ETF/LOF）、`2xxxxx`（B股） -> `SZ`
+ */
+export function inferAShareExchange(code: string): AShareExchange | null {
+  if (!/^\d{6}$/.test(code)) return null;
+  if (code.startsWith('92') || code.startsWith('8') || code.startsWith('4')) {
+    return 'BJ';
+  }
+  if (code.startsWith('6') || code.startsWith('5') || code.startsWith('9')) {
+    return 'SH';
+  }
+  if (
+    code.startsWith('0') ||
+    code.startsWith('3') ||
+    code.startsWith('1') ||
+    code.startsWith('2')
+  ) {
+    return 'SZ';
+  }
+  return null;
+}
+
+/**
+ * 规范化 A 股标的代码。
+ *
+ * 支持 `600519`、`SH600519`、`sh600519`、`600519.SH`、`1.600519`、`0.000858`、`BJ832566` 等写法。
+ * 显式传入的 `explicitExchange` 或代码内自带交易所前缀/后缀优先于号段推断，
+ * 以便同时区分 `SH000001`（上证指数）与 `SZ000001`（平安银行）。
+ */
+export function parseAShareSymbol(
+  rawCode: string,
+  explicitExchange?: AShareExchange,
+): NormalizedAShareSymbol | null {
+  const cleaned = rawCode.trim().toUpperCase();
+  if (!cleaned) return null;
+
+  let code: string | null = null;
+  let embeddedExchange: AShareExchange | undefined;
+
+  const prefixMatch = cleaned.match(/^(SH|SZ|BJ)[._-]?(\d{6})$/);
+  const suffixMatch = cleaned.match(/^(\d{6})[._-]?(SH|SZ|BJ)$/);
+  const secidMatch = cleaned.match(/^([01])\.(\d{6})$/);
+  const bareMatch = cleaned.match(/^(\d{6})$/);
+
+  if (prefixMatch) {
+    embeddedExchange = prefixMatch[1] as AShareExchange;
+    code = prefixMatch[2];
+  } else if (suffixMatch) {
+    code = suffixMatch[1];
+    embeddedExchange = suffixMatch[2] as AShareExchange;
+  } else if (secidMatch) {
+    code = secidMatch[2];
+    if (secidMatch[1] === '1') {
+      embeddedExchange = 'SH';
+    }
+  } else if (bareMatch) {
+    code = bareMatch[1];
+  }
+
+  if (!code) return null;
+
+  const exchange =
+    explicitExchange ?? embeddedExchange ?? inferAShareExchange(code);
+  if (!exchange) return null;
+
+  return {
+    exchange,
+    code,
+    symbol: `${exchange}${code}`,
+  };
+}
+
+export function toEastmoneySecid(symbol: NormalizedAShareSymbol): string {
+  const marketId = symbol.exchange === 'SH' ? 1 : 0;
+  return `${marketId}.${symbol.code}`;
+}
+
+export function toTencentCode(symbol: NormalizedAShareSymbol): string {
+  return `${symbol.exchange.toLowerCase()}${symbol.code}`;
+}

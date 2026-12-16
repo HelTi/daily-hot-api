@@ -44,7 +44,8 @@ src/
   daily-brief/            AI daily brief module
   news-brief/             Generic multi-category news brief module
   workflows/              自定义简报工作流：定义 / 执行 / 调度 / 公开 Feed
-  admin/                  Admin console（含 admin/dashboard/ 总览只读 BFF、admin/workflows/ 管理 API）
+  custom-tasks/           自定义定时任务（私人 AI 每日报告、近几天防重复与邮件推送）
+  admin/                  Admin console（含 admin/dashboard/ 总览只读 BFF、admin/workflows/、admin/custom-tasks/ 管理 API）
   cli/                    npm CLI: start/stop/status/restart/logs
   http/                   Shared HTTP client for source fetching
   token/                  Token/signature helpers for selected sources
@@ -486,8 +487,8 @@ src/database/repositories/task-run.repository.ts
                                   insertRunning / finish / list / findLatestByTaskKeys / reclaimStale
 apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router；
                                   页面：登录 / 总览（Dashboard）/ 热点历史 / 运行时配置 / 部署配置 /
-                                  变更记录 / 定时任务 / 简报工作流（工作流列表、画布编辑、运行详情；
-                                  仅 workflowsEnabled 时挂菜单与路由））
+                                  变更记录 / 定时任务（系统任务 / 自定义任务 / 执行记录）/
+                                  简报工作流（工作流列表、画布编辑、运行详情；仅 workflowsEnabled 时挂菜单与路由））
 ```
 
 三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。`read`/`manage` 依赖 MongoDB（会话、覆盖、执行记录）；没有数据库的 npm 用户应保持 `off`，此时启动日志会提示、前端 503 文案也会说明需要 MongoDB。
@@ -507,6 +508,7 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 - 写请求（含登录、退出）Origin 必须与 `ADMIN_ORIGIN` 完全一致，带请求体时必须是 JSON；登录后额外校验 `X-CSRF-Token`。登录限流 10 次/15 分钟/IP。
 - CORS 按路径分派：公开 API 用 `ALLOWED_DOMAIN`，`/api/admin` 不下发任何 CORS 头（仅同源）。`/admin` 静态资源只在 `manage` 模式挂载。
 - **定时任务执行记录与并发锁**：各调度器的 Cron 与后台手动触发都走 `TaskRunsService.startRun()` → 执行 → `finishRun()`，记录写进 `task_runs`。`taskKey + status='running'` 的唯一部分索引提供全集群锁。抢不到时 Cron 记 warn 跳过本轮，手动触发返回 `409`（`code: "task_running"`）。读取任务概览或下次触发前按注册表的 `staleAfterMinutes` 回收遗留的 running 记录，热榜为 15 分钟，两类简报各 30 分钟，X 帖子为 5 分钟。`finishRun` 只更新仍为 running 的记录。Mongo 不可用时 Cron 跳过本轮。执行记录按 `startedAt` 保留 30 天。
+- **自定义定时任务（`src/custom-tasks/` + `src/admin/custom-tasks/`）**：在「定时任务」页以「系统任务 / 自定义任务（`?tab=custom`）/ 执行记录」三标签页落地，使用 `custom_tasks` 与 `custom_task_runs`（均为 `autoCreate: false, autoIndex: false`，运行记录带 `startedAt` 30 天 TTL 与 `{ taskId: 1 }` 唯一 running 部分索引）。`CustomTasksDispatcherService` 在 `ADMIN_MODE=read|manage` 下通过内部 60s 定时器扫描到期任务（`ADMIN_MODE=off` 完全空转）；正式（`cron`/`manual`，排除 `preview`）运行自动把近 N 天（默认 3 天）已送达标题注入 AI 提示词避免重复，并将终态通过 `recordCustomTaskTerminalAudit()` 补写为 `custom-task/<id>` 审计行（`cron` 失败自动发告警邮件）。详情见 `docs/development/custom-tasks.md`。
 - **调度配置**由任务中心保存到 `task_schedules`，通用运行时配置的白名单独立维护。版本 0 继承启动配置。任务中心通过时间选择器提交结构化计划，由服务端生成 Cron 并按进程时区执行。只切换开关时继承已有的 Cron 和时区。本实例立即重建或停用 CronJob。`read` / `manage` 实例启动加载后每 15 秒同步，首次加载失败时暂停自动调度。`off` 只应用启动值。旧运维启停接口作用于当前进程，下一次后台保存或重启会应用持久化计划。**单个任务的坏配置必须与其它任务隔离**：已保存计划不兼容时保留该任务上一份已生效的计划（首次加载退回启动默认值），启动默认值不可用只影响该任务；CronJob 创建失败标记重试，下一轮同步继续尝试；读取失败/任务错误日志按原因去重，避免 15 秒轮询刷屏。
 - **执行记录没有历史回填**。任务概览从实际 CronJob 读取 `nextRunAt`（停用时为 `null`），记录列表可按 `trigger=cron|manual` 筛选。热榜启动默认开关为 `SCHEDULER_AUTO_START=false`。
 - **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。停用自动调度后仍可手动触发，已经开始的任务继续执行。

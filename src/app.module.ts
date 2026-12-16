@@ -17,6 +17,7 @@ import { RuntimeSettingsBootstrap } from './runtime-settings/runtime-settings.bo
 import { XPostsModule } from './x-posts/x-posts.module';
 import { WorkflowsModule } from './workflows/workflows.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { CustomTasksModule } from './custom-tasks/custom-tasks.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     XPostsModule,
     WorkflowsModule,
     NotificationsModule,
+    CustomTasksModule,
     AdminModule,
   ],
   controllers: [AppController],

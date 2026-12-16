@@ -237,4 +237,44 @@ export class TaskRunsService {
     }
     return written ? 'written' : 'stale_skipped';
   }
+
+  /**
+   * 幂等写入自定义定时任务的终态审计记录（`custom-task/<id>`）。
+   * 当为 `cron` 自动调度失败且首次写入时，复用统一告警通道通知管理员。
+   */
+  async recordCustomTaskTerminalAudit(
+    input: UpsertTerminalAuditInput,
+    now: Date = new Date(),
+  ): Promise<'written' | 'stale_skipped' | 'expired'> {
+    if (now.getTime() - input.startedAt.getTime() >= TASK_RUN_RETENTION_MS) {
+      return 'expired';
+    }
+    const written = await this.repository.upsertTerminalAudit(input);
+    if (
+      written &&
+      input.trigger === 'cron' &&
+      input.status === 'failed' &&
+      this.notifications
+    ) {
+      const taskLabel =
+        typeof input.summary?.customTaskName === 'string' &&
+        input.summary.customTaskName.trim() !== ''
+          ? input.summary.customTaskName.trim()
+          : input.taskKey;
+      void this.notifications
+        .notifyTaskFailure({
+          taskKey: input.taskKey,
+          taskLabel,
+          runId: input.id,
+          trigger: input.trigger,
+          startedAt: input.startedAt,
+          finishedAt: input.finishedAt,
+          durationMs: input.durationMs,
+          error: input.error,
+          summary: input.summary,
+        })
+        .catch(() => undefined);
+    }
+    return written ? 'written' : 'stale_skipped';
+  }
 }

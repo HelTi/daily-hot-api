@@ -182,6 +182,56 @@ export class NotificationsService {
     }
   }
 
+  /** 发送自定义定时任务分析报告邮件（支持覆盖单任务收件人）。 */
+  async sendCustomReportEmail(input: {
+    subject: string;
+    text: string;
+    html: string;
+    emailTo?: string;
+  }): Promise<{
+    channelId: 'email';
+    ok: boolean;
+    recipient?: string;
+    error?: string;
+  }> {
+    const inspected = this.emailChannel.inspectConfig(input.emailTo);
+    if (!inspected.ok) {
+      return {
+        channelId: 'email',
+        ok: false,
+        error: inspected.message,
+      };
+    }
+
+    const { config } = inspected;
+    try {
+      await this.emailChannel.send({
+        event: 'custom_task_report',
+        subject: input.subject,
+        text: input.text,
+        html: input.html,
+        emailTo: input.emailTo,
+      });
+      this.logger.log(`自定义任务报告邮件发送成功：${config.recipient}`);
+      return {
+        channelId: 'email',
+        ok: true,
+        recipient: config.recipient,
+      };
+    } catch (error) {
+      const safeError = redactSecret(error, [config.pass]);
+      this.logger.warn(
+        `自定义任务报告邮件发送失败（${config.recipient}）：${safeError}`,
+      );
+      return {
+        channelId: 'email',
+        ok: false,
+        recipient: config.recipient,
+        error: safeError,
+      };
+    }
+  }
+
   private recordCooldown(key: string, now: number): void {
     if (this.recentFailures.size >= MAX_COOLDOWN_ENTRIES) {
       for (const [entryKey, timestamp] of this.recentFailures) {

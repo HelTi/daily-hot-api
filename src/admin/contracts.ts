@@ -81,6 +81,42 @@ export type {
   WorkflowWindowBasis,
   WorkflowWindowSpec,
 } from '../workflows/workflow.types';
+export type {
+  AShareExchange,
+  AShareQuote,
+  AShareQuoteProviderName,
+  AdminCustomTaskQuotePreviewResponse,
+  AdminCustomTaskRunsResponse,
+  AdminCustomTasksCapabilitiesResponse,
+  AdminCustomTasksListResponse,
+  AdminCustomTaskTriggerResponse,
+  CustomTaskAiConfig,
+  CustomTaskDelivery,
+  CustomTaskDeliveryResult,
+  CustomTaskDetail,
+  CustomTaskEvidenceBrief,
+  CustomTaskFrequency,
+  CustomTaskHotSourceOption,
+  CustomTaskHotSourcesInput,
+  CustomTaskInputs,
+  CustomTaskPayload,
+  CustomTaskPortfolioHolding,
+  CustomTaskPortfolioHoldingSnapshot,
+  CustomTaskPortfolioInput,
+  CustomTaskPortfolioSnapshot,
+  CustomTaskRunDetail,
+  CustomTaskRunItem,
+  CustomTaskRunStatus,
+  CustomTaskRunTrigger,
+  CustomTaskRunUsage,
+  CustomTaskSchedule,
+  CustomTaskSchedulePlan,
+  CustomTaskSearchProvider,
+  CustomTaskSearchTimeRange,
+  CustomTaskSummary,
+  CustomTaskTemplate,
+  CustomTaskWebSearchInput,
+} from '../custom-tasks/custom-tasks.types';
 
 /** 管理模式。与 `ADMIN_MODE` 的取值一一对应。 */
 export type AdminMode = 'off' | 'read' | 'manage';
@@ -223,7 +259,8 @@ export type AdminErrorCode =
   | 'unavailable'
   | 'internal_error'
   | `x_${string}`
-  | `workflow_${string}`;
+  | `workflow_${string}`
+  | `custom_task_${string}`;
 
 /** 字段级错误，客户端据此定位表单行。 */
 export interface AdminFieldError {
@@ -258,8 +295,9 @@ export type AdminTaskRunStatus = 'running' | 'success' | 'failed';
 /** 触发方式：Cron 自动调度，或管理员手动触发。 */
 export type AdminTaskRunTrigger = 'cron' | 'manual';
 
-/** 任务执行记录中的任务键（系统定时任务或单栏目工作流审计键）。 */
-export type AdminTaskRunKey = AdminTaskKey | `workflow/${string}`;
+/** 任务执行记录中的任务键（系统定时任务、单栏目工作流或自定义任务审计键）。 */
+export type AdminTaskRunKey =
+  AdminTaskKey | `workflow/${string}` | `custom-task/${string}`;
 
 /** 一次任务执行记录。 */
 export interface AdminTaskRun {

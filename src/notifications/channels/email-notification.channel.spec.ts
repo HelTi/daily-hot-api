@@ -127,4 +127,42 @@ describe('EmailNotificationChannel', () => {
     expect(thrown?.message).not.toContain('super-secret-auth');
     expect(close).toHaveBeenCalledTimes(1);
   });
+
+  it('supports per-message emailTo override instead of global EMAIL_TO', async () => {
+    const sendMail = jest.fn().mockResolvedValue({ messageId: '<2@test>' });
+    const factory: EmailTransportFactory = jest.fn(() => ({
+      sendMail,
+      close: jest.fn(),
+    }));
+    const channel = new EmailNotificationChannel(
+      buildRuntimeSettings({
+        values: { EMAIL_TO: 'global@example.com' },
+      }) as never,
+      factory,
+    );
+
+    expect(
+      channel.inspectConfig('custom1@example.com, custom2@example.com'),
+    ).toMatchObject({
+      ok: true,
+      config: {
+        user: 'sender@qq.com',
+        recipient: 'custom1@example.com, custom2@example.com',
+      },
+    });
+
+    await channel.send({
+      event: 'custom_task_report',
+      subject: 'Report',
+      text: 'body',
+      emailTo: 'vip@example.com',
+    });
+
+    expect(sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: 'Daily Hot API <sender@qq.com>',
+        to: 'vip@example.com',
+      }),
+    );
+  });
 });

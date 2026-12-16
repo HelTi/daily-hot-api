@@ -1,5 +1,10 @@
 import type {
   AdminCommitRequest,
+  AdminCustomTaskQuotePreviewResponse,
+  AdminCustomTaskRunsResponse,
+  AdminCustomTasksCapabilitiesResponse,
+  AdminCustomTasksListResponse,
+  AdminCustomTaskTriggerResponse,
   AdminDashboardResponse,
   AdminDeploymentCommitRequest,
   AdminDeploymentSettingsResponse,
@@ -49,6 +54,10 @@ import type {
   AdminWorkflowSummary,
   AdminWorkflowValidateResponse,
   AdminWorkflowVersionItem,
+  CustomTaskDetail,
+  CustomTaskPayload,
+  CustomTaskPortfolioHolding,
+  CustomTaskRunDetail,
   WorkflowDeliveryMode,
   WorkflowEditorDraft,
   WorkflowEditorLayout,
@@ -530,6 +539,93 @@ export function getTaskRuns(
   const search = params.toString();
   return request<AdminTaskRunsResponse>(
     `/tasks/runs${search ? `?${search}` : ''}`,
+  );
+}
+
+/** 自定义定时任务（AI 定时助手）。 */
+export function getCustomTasksCapabilities(): Promise<AdminCustomTasksCapabilitiesResponse> {
+  return request<AdminCustomTasksCapabilitiesResponse>(
+    '/custom-tasks/capabilities',
+  );
+}
+
+export function listCustomTasks(): Promise<AdminCustomTasksListResponse> {
+  return request<AdminCustomTasksListResponse>('/custom-tasks');
+}
+
+export function getCustomTask(id: string): Promise<CustomTaskDetail> {
+  return request<CustomTaskDetail>(`/custom-tasks/${encodeURIComponent(id)}`);
+}
+
+export function createCustomTask(
+  payload: CustomTaskPayload,
+): Promise<CustomTaskDetail> {
+  return request<CustomTaskDetail>('/custom-tasks', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateCustomTask(
+  id: string,
+  payload: CustomTaskPayload & { baseRevision: number },
+): Promise<CustomTaskDetail> {
+  return request<CustomTaskDetail>(`/custom-tasks/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function deleteCustomTask(id: string): Promise<void> {
+  return request<void>(`/custom-tasks/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function runCustomTask(
+  id: string,
+): Promise<AdminCustomTaskTriggerResponse> {
+  return request<AdminCustomTaskTriggerResponse>(
+    `/custom-tasks/${encodeURIComponent(id)}/run`,
+    { method: 'POST', body: {} },
+  );
+}
+
+export function previewCustomTask(
+  id: string,
+): Promise<AdminCustomTaskTriggerResponse> {
+  return request<AdminCustomTaskTriggerResponse>(
+    `/custom-tasks/${encodeURIComponent(id)}/preview`,
+    { method: 'POST', body: {} },
+  );
+}
+
+export function listCustomTaskRuns(
+  id: string,
+  page = 1,
+  limit = 20,
+): Promise<AdminCustomTaskRunsResponse> {
+  return request<AdminCustomTaskRunsResponse>(
+    `/custom-tasks/${encodeURIComponent(id)}/runs?page=${page}&limit=${limit}`,
+  );
+}
+
+export function getCustomTaskRunDetail(
+  id: string,
+  runId: string,
+): Promise<CustomTaskRunDetail> {
+  return request<CustomTaskRunDetail>(
+    `/custom-tasks/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`,
+  );
+}
+
+export function previewCustomTaskQuotes(body: {
+  holdings: CustomTaskPortfolioHolding[];
+  cashBalance?: number;
+}): Promise<AdminCustomTaskQuotePreviewResponse> {
+  return request<AdminCustomTaskQuotePreviewResponse>(
+    '/custom-tasks/quotes/preview',
+    { method: 'POST', body },
   );
 }
 
