@@ -5,13 +5,20 @@ import {
   Logger,
   Optional,
 } from '@nestjs/common';
+import { DingTalkNotificationChannel } from './channels/dingtalk-notification.channel';
 import { EmailNotificationChannel } from './channels/email-notification.channel';
 import { redactSecret } from './channels/email-smtp.config';
+import { FeishuNotificationChannel } from './channels/feishu-notification.channel';
+import { TelegramNotificationChannel } from './channels/telegram-notification.channel';
+import { WebhookNotificationChannel } from './channels/webhook-notification.channel';
 import {
   NotificationChannel,
+  NotificationChannelCheck,
+  NotificationChannelId,
   NotificationDispatchResult,
   NotificationMessage,
   TaskFailureNotification,
+  TestChannelResult,
   TestEmailResult,
 } from './notifications.types';
 
@@ -25,6 +32,7 @@ const MAX_SUMMARY_CHARS = 2000;
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
   private readonly channels: NotificationChannel[];
+  private readonly channelMap: Map<NotificationChannelId, NotificationChannel>;
   private readonly recentFailures = new Map<string, number>();
 
   constructor(
@@ -32,8 +40,18 @@ export class NotificationsService {
     @Optional()
     @Inject(TASK_FAILURE_COOLDOWN_MS)
     private readonly failureCooldownMs: number = DEFAULT_FAILURE_COOLDOWN_MS,
+    @Optional() private readonly feishuChannel?: FeishuNotificationChannel,
+    @Optional() private readonly dingtalkChannel?: DingTalkNotificationChannel,
+    @Optional() private readonly telegramChannel?: TelegramNotificationChannel,
+    @Optional() private readonly webhookChannel?: WebhookNotificationChannel,
   ) {
-    this.channels = [this.emailChannel];
+    const registered: NotificationChannel[] = [this.emailChannel];
+    if (this.feishuChannel) registered.push(this.feishuChannel);
+    if (this.dingtalkChannel) registered.push(this.dingtalkChannel);
+    if (this.telegramChannel) registered.push(this.telegramChannel);
+    if (this.webhookChannel) registered.push(this.webhookChannel);
+    this.channels = registered;
+    this.channelMap = new Map(registered.map((ch) => [ch.id, ch]));
   }
 
   /** 向所有已配置的渠道发送通知。 */
@@ -230,6 +248,238 @@ export class NotificationsService {
         error: safeError,
       };
     }
+  }
+
+  /** 查询各个通知渠道的当前已配置就绪状态。 */
+  getChannelStatuses(): Record<NotificationChannelId, boolean> {
+    return {
+      email: this.emailChannel.isConfigured(),
+      feishu: this.feishuChannel?.isConfigured() ?? false,
+      dingtalk: this.dingtalkChannel?.isConfigured() ?? false,
+      telegram: this.telegramChannel?.isConfigured() ?? false,
+      webhook: this.webhookChannel?.isConfigured() ?? false,
+    };
+  }
+
+  /** 检验指定渠道配置与脱敏目标展示。 */
+  inspectChannel(
+    channelId: NotificationChannelId,
+    emailTo?: string,
+  ): NotificationChannelCheck {
+    switch (channelId) {
+      case 'email': {
+        const res = this.emailChannel.inspectConfig(emailTo);
+        if (!res.ok) {
+          return {
+            ok: false,
+            reason: res.reason === 'unconfigured' ? 'unconfigured' : 'invalid',
+            message: res.message,
+          };
+        }
+        return {
+          ok: true,
+          target: res.config.recipient,
+          config: res.config as unknown as Record<string, unknown>,
+        };
+      }
+      case 'feishu': {
+        if (!this.feishuChannel) {
+          return {
+            ok: false,
+            reason: 'unconfigured',
+            message: '飞书推送渠道未注册',
+          };
+        }
+        const res = this.feishuChannel.inspectConfig();
+        return res.ok
+          ? { ok: true, target: res.target, config: { target: res.target } }
+          : res;
+      }
+      case 'dingtalk': {
+        if (!this.dingtalkChannel) {
+          return {
+            ok: false,
+            reason: 'unconfigured',
+            message: '钉钉推送渠道未注册',
+          };
+        }
+        const res = this.dingtalkChannel.inspectConfig();
+        return res.ok
+          ? { ok: true, target: res.target, config: { target: res.target } }
+          : res;
+      }
+      case 'telegram': {
+        if (!this.telegramChannel) {
+          return {
+            ok: false,
+            reason: 'unconfigured',
+            message: 'Telegram 推送渠道未注册',
+          };
+        }
+        const res = this.telegramChannel.inspectConfig();
+        return res.ok
+          ? { ok: true, target: res.target, config: { target: res.target } }
+          : res;
+      }
+      case 'webhook': {
+        if (!this.webhookChannel) {
+          return {
+            ok: false,
+            reason: 'unconfigured',
+            message: '自定义 Webhook 渠道未注册',
+          };
+        }
+        const res = this.webhookChannel.inspectConfig();
+        return res.ok
+          ? { ok: true, target: res.target, config: { target: res.target } }
+          : res;
+      }
+      default:
+        return {
+          ok: false,
+          reason: 'invalid',
+          message: `不支持的通知渠道：${String(channelId)}`,
+        };
+    }
+  }
+
+  /** 管理后台测试指定推送渠道。 */
+  async sendTestChannel(
+    channelId: NotificationChannelId,
+  ): Promise<TestChannelResult> {
+    if (channelId === 'email') {
+      const emailRes = await this.sendTestEmail();
+      return {
+        channelId: 'email',
+        ok: emailRes.ok,
+        target: emailRes.recipient,
+        message: emailRes.message,
+      };
+    }
+
+    const inspected = this.inspectChannel(channelId);
+    if (!inspected.ok) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: inspected.message,
+      });
+    }
+
+    const channel = this.channelMap.get(channelId);
+    if (!channel) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: `通知渠道 ${channelId} 不可用`,
+      });
+    }
+
+    const sentAt = formatDateTime(new Date());
+    const message: NotificationMessage = {
+      event: 'test',
+      subject: '[Daily Hot API] 推送渠道测试',
+      text: [
+        `这是一条来自 Daily Hot API 管理后台的 ${channel.name} 测试消息。`,
+        '',
+        `目标标识：${inspected.target}`,
+        `发送时间：${sentAt}`,
+        '',
+        '收到此消息说明该推送渠道配置可用，定时任务失败告警及自定义定时任务报告均可正常投递。',
+      ].join('\n'),
+    };
+
+    try {
+      await channel.send(message);
+      this.logger.log(`${channel.name}测试消息发送成功：${inspected.target}`);
+      return {
+        channelId,
+        ok: true,
+        target: inspected.target,
+        message: `测试消息已发送至 ${inspected.target}`,
+      };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `${channel.name}测试消息发送失败（${inspected.target}）：${msg}`,
+      );
+      return {
+        channelId,
+        ok: false,
+        target: inspected.target,
+        message: `发送失败：${msg}`,
+      };
+    }
+  }
+
+  /** 并行向多个选定渠道发送自定义定时任务报告。 */
+  async sendCustomReportToChannels(input: {
+    channels: readonly NotificationChannelId[];
+    subject: string;
+    text: string;
+    html: string;
+    emailTo?: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<NotificationDispatchResult[]> {
+    const uniqueChannels = [...new Set(input.channels)];
+    return Promise.all(
+      uniqueChannels.map(
+        async (channelId): Promise<NotificationDispatchResult> => {
+          if (channelId === 'email') {
+            return this.sendCustomReportEmail({
+              subject: input.subject,
+              text: input.text,
+              html: input.html,
+              emailTo: input.emailTo,
+            });
+          }
+
+          const inspected = this.inspectChannel(channelId);
+          if (!inspected.ok) {
+            return {
+              channelId,
+              ok: false,
+              error: inspected.message,
+            };
+          }
+
+          const channel = this.channelMap.get(channelId);
+          if (!channel) {
+            return {
+              channelId,
+              ok: false,
+              error: `通知渠道 ${channelId} 不可用`,
+            };
+          }
+
+          try {
+            await channel.send({
+              event: 'custom_task_report',
+              subject: input.subject,
+              text: input.text,
+              metadata: input.metadata,
+            });
+            this.logger.log(
+              `自定义任务报告已通过 ${channel.name} 发送：${inspected.target}`,
+            );
+            return {
+              channelId,
+              ok: true,
+              recipient: inspected.target,
+            };
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            this.logger.warn(
+              `自定义任务报告通过 ${channel.name} 发送失败（${inspected.target}）：${msg}`,
+            );
+            return {
+              channelId,
+              ok: false,
+              recipient: inspected.target,
+              error: msg,
+            };
+          }
+        },
+      ),
+    );
   }
 
   private recordCooldown(key: string, now: number): void {

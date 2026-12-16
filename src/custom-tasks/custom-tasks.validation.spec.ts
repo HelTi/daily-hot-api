@@ -147,4 +147,40 @@ describe('custom-tasks.validation', () => {
       ]),
     });
   });
+
+  it('supports multi-channel delivery & includePreviousSummary flag and rejects duplicates', () => {
+    const base = structuredClone(CUSTOM_TASK_TEMPLATES[0].payload);
+    base.ai.includePreviousSummary = true;
+    base.delivery.channels = [
+      'email',
+      'feishu',
+      'dingtalk',
+      'telegram',
+      'webhook',
+    ];
+
+    const ok = validateCustomTaskPayload(base, knownSources, now);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.value.payload.ai.includePreviousSummary).toBe(true);
+      expect(ok.value.payload.delivery.channels).toEqual([
+        'email',
+        'feishu',
+        'dingtalk',
+        'telegram',
+        'webhook',
+      ]);
+    }
+
+    const dupChannels = structuredClone(base);
+    dupChannels.delivery.channels = ['feishu', 'feishu'];
+    expect(
+      validateCustomTaskPayload(dupChannels, knownSources, now),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: expect.arrayContaining([
+        expect.objectContaining({ field: 'delivery.channels' }),
+      ]),
+    });
+  });
 });

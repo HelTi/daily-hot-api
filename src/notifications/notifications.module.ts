@@ -1,6 +1,10 @@
 import { Module } from '@nestjs/common';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
+import { DingTalkNotificationChannel } from './channels/dingtalk-notification.channel';
 import { EmailNotificationChannel } from './channels/email-notification.channel';
+import { FeishuNotificationChannel } from './channels/feishu-notification.channel';
+import { TelegramNotificationChannel } from './channels/telegram-notification.channel';
+import { WebhookNotificationChannel } from './channels/webhook-notification.channel';
 import { NotificationsService } from './notifications.service';
 
 /**
@@ -11,7 +15,21 @@ import { NotificationsService } from './notifications.service';
  */
 @Module({
   imports: [RuntimeSettingsModule],
-  providers: [EmailNotificationChannel, NotificationsService],
-  exports: [EmailNotificationChannel, NotificationsService],
+  providers: [
+    EmailNotificationChannel,
+    FeishuNotificationChannel,
+    DingTalkNotificationChannel,
+    TelegramNotificationChannel,
+    WebhookNotificationChannel,
+    NotificationsService,
+  ],
+  exports: [
+    EmailNotificationChannel,
+    FeishuNotificationChannel,
+    DingTalkNotificationChannel,
+    TelegramNotificationChannel,
+    WebhookNotificationChannel,
+    NotificationsService,
+  ],
 })
 export class NotificationsModule {}

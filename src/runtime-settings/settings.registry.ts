@@ -54,6 +54,14 @@ export interface EditableSettings {
   EMAIL_USER: string;
   EMAIL_PASS: string;
   EMAIL_TO: string;
+  FEISHU_WEBHOOK_URL: string;
+  FEISHU_WEBHOOK_SECRET: string;
+  DINGTALK_WEBHOOK_URL: string;
+  DINGTALK_WEBHOOK_SECRET: string;
+  TELEGRAM_BOT_TOKEN: string;
+  TELEGRAM_CHAT_ID: string;
+  WEBHOOK_URL: string;
+  WEBHOOK_SECRET: string;
 }
 
 export type EditableSettingKey = keyof EditableSettings;
@@ -127,7 +135,7 @@ export const SETTING_GROUPS: readonly AdminSettingGroupInfo[] = [
     group: 'notifications',
     label: '消息通知',
     description:
-      '定时任务失败告警的推送渠道配置。第一版支持邮箱（SMTP）推送：四项同时配置后生效，任一项留空则静默跳过邮件发送。',
+      '定时任务失败告警与自定义报告的多渠道推送配置：支持邮箱（SMTP）、飞书、钉钉、Telegram 与自定义 Webhook。',
   },
 ];
 
@@ -397,6 +405,112 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     description:
       '指定接收告警与测试邮件的管理员邮箱；支持单个邮箱或英文逗号分隔的多个邮箱（最多 20 个）；留空则关闭邮件推送。',
   },
+  {
+    key: 'FEISHU_WEBHOOK_URL',
+    group: 'notifications',
+    label: '飞书机器人 Webhook 地址',
+    type: 'string',
+    format: 'url',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      '飞书自定义机器人 Webhook 地址（仅允许 https://，只写不读；恢复继承可清回启动配置）。',
+  },
+  {
+    key: 'FEISHU_WEBHOOK_SECRET',
+    group: 'notifications',
+    label: '飞书签名密钥（可选）',
+    type: 'string',
+    maxLength: 256,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次飞书机器人推送',
+    description:
+      '如飞书机器人开启了「签名校验」，填写对应密钥；未开启则保持未配置。',
+  },
+  {
+    key: 'DINGTALK_WEBHOOK_URL',
+    group: 'notifications',
+    label: '钉钉机器人 Webhook 地址',
+    type: 'string',
+    format: 'url',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      '钉钉自定义机器人 Webhook 地址（仅允许 https://，只写不读；恢复继承可清回启动配置）。',
+  },
+  {
+    key: 'DINGTALK_WEBHOOK_SECRET',
+    group: 'notifications',
+    label: '钉钉加签密钥（可选）',
+    type: 'string',
+    maxLength: 256,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次钉钉机器人推送',
+    description:
+      '如钉钉机器人开启了「加签（SEC...）」，填写对应密钥；未开启则保持未配置。',
+  },
+  {
+    key: 'TELEGRAM_BOT_TOKEN',
+    group: 'notifications',
+    label: 'Telegram Bot Token',
+    type: 'string',
+    maxLength: 256,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      'Telegram BotFather 生成的 Bot Token（格式 <数字>:<密钥>，只写不读）。',
+  },
+  {
+    key: 'TELEGRAM_CHAT_ID',
+    group: 'notifications',
+    label: 'Telegram Chat ID',
+    type: 'string',
+    maxLength: 128,
+    ordered: false,
+    allowEmpty: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      '接收消息的个人/群组数字 ID 或公开频道名（如 -1001234567890 或 @channel）；留空关闭 Telegram 推送。',
+  },
+  {
+    key: 'WEBHOOK_URL',
+    group: 'notifications',
+    label: '自定义 Webhook 地址',
+    type: 'string',
+    format: 'url',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      '接收统一 JSON 推送的 HTTPS 接口地址（禁止内网/回环 IP，只写不读）。',
+  },
+  {
+    key: 'WEBHOOK_SECRET',
+    group: 'notifications',
+    label: '自定义 Webhook 签名密钥（可选）',
+    type: 'string',
+    maxLength: 256,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次自定义 Webhook 推送',
+    description:
+      '配置后请求头将附带 X-Webhook-Timestamp 与 X-Webhook-Signature（HMAC-SHA256）。',
+  },
 ];
 
 const DEFINITIONS_BY_KEY = new Map<EditableSettingKey, SettingDefinition>(
@@ -498,6 +612,20 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
     EMAIL_USER: config.getOrThrow<string>('EMAIL_USER').trim(),
     EMAIL_PASS: config.getOrThrow<string>('EMAIL_PASS').trim(),
     EMAIL_TO: config.getOrThrow<string>('EMAIL_TO').trim(),
+    FEISHU_WEBHOOK_URL: config.getOrThrow<string>('FEISHU_WEBHOOK_URL').trim(),
+    FEISHU_WEBHOOK_SECRET: config
+      .getOrThrow<string>('FEISHU_WEBHOOK_SECRET')
+      .trim(),
+    DINGTALK_WEBHOOK_URL: config
+      .getOrThrow<string>('DINGTALK_WEBHOOK_URL')
+      .trim(),
+    DINGTALK_WEBHOOK_SECRET: config
+      .getOrThrow<string>('DINGTALK_WEBHOOK_SECRET')
+      .trim(),
+    TELEGRAM_BOT_TOKEN: config.getOrThrow<string>('TELEGRAM_BOT_TOKEN').trim(),
+    TELEGRAM_CHAT_ID: config.getOrThrow<string>('TELEGRAM_CHAT_ID').trim(),
+    WEBHOOK_URL: config.getOrThrow<string>('WEBHOOK_URL').trim(),
+    WEBHOOK_SECRET: config.getOrThrow<string>('WEBHOOK_SECRET').trim(),
   };
 }
 

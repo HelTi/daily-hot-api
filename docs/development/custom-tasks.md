@@ -10,7 +10,7 @@
 | 编排形态 | 四段式配置表单：触发排期 → 输入上下文 → AI 指令与去重记忆 → 邮件推送 | 节点画布（来源/筛选/合并/搜索/AI/输出）与草稿/上线/期次版本模型 |
 | 入口位置 | 管理后台「定时任务 → 自定义任务」标签页（`/admin/#/tasks?tab=custom`） | 独立左侧菜单「简报工作流」（需 `WORKFLOWS_ENABLED=true`） |
 | 启用条件 | `ADMIN_MODE=read\|manage` 自动启用调度器（后台管理需 `manage`）；`ADMIN_MODE=off` 完全跳过 | 需额外开启 `WORKFLOWS_ENABLED=true` |
-| 历史与去重 | 自动提取近 `N` 天（默认 3 天）已投递报告的标题与核心主题喂给 AI 避免重复推荐 | 期次归档与结构化校验，不作跨期私人记忆提示词注入 |
+| 历史与去重 | 自动提取近 `N` 天（默认 3 天）已投递报告标题去重，并可选注入上期报告摘要实现连续跟踪 | 期次归档与结构化校验，不作跨期私人记忆提示词注入 |
 
 ## 2. 核心设计：四段式任务模型与去重记忆
 
@@ -28,14 +28,17 @@
      - `static`（固定关键词）：最多 `6` 条关键词，支持时间占位符 `{{today}}`、`{{yesterday}}`、`{{year}}`、`{{month}}`（按任务时区解析）。
      - `ai_planned`（AI 动态规划）：运行前先调用一次模型，结合任务指令、私有上下文、候选提示词与近几天已推送标题，动态规划 `maxQueries` 条当日搜索词后再并发检索。
    - 同查询同一供应商的结果会缓存到 Redis `30` 分钟（`custom-tasks:search:v1:*`），同一查询跨轮重试不重复扣费。
-3. **AI 分析指令与近几天防重复记忆（`ai`）**
+3. **AI 分析指令、近几天去重与上期连续记忆（`ai`）**
    - 支持自定义分析与排版指令（`prompt`，最多 `4000` 字）以及可选模型覆盖（`model`，留空时使用运行时配置 `AI_MODEL`）。
    - 开启 `avoidRecentDuplicates`（默认开启，回溯窗口 `recentHistoryDays` 为 `1–7` 天，默认 `3` 天）时：
      - 执行前从 `custom_task_runs` 查询该任务近 `N` 天内**已实际送达**（`trigger` 为 `cron` 或 `manual`，排除 `preview`；`status === 'success'`；非 skip）记录的 `reportTitle` 与 `reportTopics`，去重后最多取 `20` 条作为 `recentExcludedTitles`。
      - 该清单同时注入「AI 动态搜索词规划」与「AI 报告生成」系统提示词，引导模型避开近期已推荐过的重复主题（除非出现实质性重大新进展），并将本次剔除列表持久化在 `custom_task_runs.recentExcludedTitles` 以便后台运行详情回溯。
-4. **邮件投递与空内容策略（`delivery`）**
-   - 渠道固定支持 `email`，可配置邮件主题模板（支持 `{{today}}`、`{{yesterday}}`、`{{year}}`、`{{month}}`、`{{title}}`、`{{taskName}}`）及可选独立收件人 `emailTo`（留空则回退全局 `EMAIL_TO`）。
-   - 空输入策略 `onEmpty`：`skip` 时在完全没有私有上下文、热榜条目与搜索结果的情况下直接记为 `success` 并标记推送 `skipped: true`，不调用生成模型也不发空邮件；`send` 时照常生成。
+   - 开启 `includePreviousSummary`（默认仅在「持仓盘后复盘」与「每日追踪」模板中启用）时：
+     - 每次成功生成报告会同步沉淀一段 120–260 字的 `reportSummary` 存档；下一次执行前通过 `findLatestDeliveredSummary()` 读取最近一次正式投递成功（非 `preview`、非空跳过）的摘要作为 `previousRunSummary`，同时注入搜索规划与报告生成提示词，帮助 AI 对比相较上期的新增变化、进展兑现或风险演变。
+4. **多渠道投递与空内容策略（`delivery`）**
+   - 支持按任务多选投递渠道：`email`（邮箱）、`feishu`（飞书）、`dingtalk`（钉钉）、`telegram`（Telegram）与 `webhook`（自定义 Webhook），支持模板占位符 `{{today}}`、`{{yesterday}}`、`{{year}}`、`{{month}}`、`{{title}}`、`{{taskName}}`。当包含 `email` 时支持填写可选独立收件人 `emailTo`（留空回退全局 `EMAIL_TO`）。
+   - 推送时通过 `NotificationsService.sendCustomReportToChannels()` 并行分发至所有选中渠道并记录逐渠道投递状态；若任一已选渠道发送失败则标记本次运行为 `failed` 并在后台详情展示具体错误。
+   - 空输入策略 `onEmpty`：`skip` 时在完全没有私有上下文、持仓快照、热榜条目与搜索结果的情况下直接记为 `success` 并为各选中渠道标记 `skipped: true`，不调用生成模型也不发空消息；`send` 时照常生成。
    - 邮件渲染由 `custom-tasks.markdown.ts` 执行：先做 HTML 实体转义再渲染标题、列表、引用、表格、代码块和链接，仅允许 `http://` / `https://` 链接，防止上游网页内容注入 XSS。
 
 ## 3. 调度、并发锁与执行审计

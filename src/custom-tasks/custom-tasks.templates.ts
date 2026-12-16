@@ -48,6 +48,7 @@ export const CUSTOM_TASK_TEMPLATES: readonly CustomTaskTemplate[] = [
         model: '',
         avoidRecentDuplicates: true,
         recentHistoryDays: 3,
+        includePreviousSummary: false,
       },
       delivery: {
         channels: ['email'],
@@ -136,6 +137,7 @@ export const CUSTOM_TASK_TEMPLATES: readonly CustomTaskTemplate[] = [
         model: '',
         avoidRecentDuplicates: false,
         recentHistoryDays: 3,
+        includePreviousSummary: true,
       },
       delivery: {
         channels: ['email'],
@@ -187,6 +189,7 @@ export const CUSTOM_TASK_TEMPLATES: readonly CustomTaskTemplate[] = [
         model: '',
         avoidRecentDuplicates: true,
         recentHistoryDays: 3,
+        includePreviousSummary: true,
       },
       delivery: {
         channels: ['email'],

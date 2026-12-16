@@ -5,7 +5,6 @@ import {
   Badge,
   Button,
   Card,
-  Divider,
   Flex,
   Skeleton,
   Space,
@@ -13,19 +12,25 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { MailOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined } from '@ant-design/icons';
 import type {
-  AdminNotificationTestEmailResponse,
+  AdminNotificationChannelId,
+  AdminNotificationTestChannelResponse,
   AdminSettingField,
   AdminSettingGroup,
   AdminSettingGroupView,
 } from '@contracts';
-import { describeAdminError, sendTestEmail } from '../../api/admin';
+import {
+  describeAdminError,
+  sendTestNotificationChannel,
+} from '../../api/admin';
 import { ErrorState } from '../../components/Feedback';
 import { useLeaveGuard } from '../../hooks/useLeaveGuard';
 import { useSettingsDraft } from '../../hooks/useSettingsDraft';
 import { navigate, routeQuery, useRouteLocation } from '../../router';
+import { NotificationsSettingsPanel } from './NotificationsSettingsPanel';
 import { SettingsGroupPanel } from './SettingsGroupPanel';
+import type { NotificationPlatformId } from './notificationPlatforms';
 
 /** 服务端没给 groups 时的兜底：按 groupLabel 首次出现顺序切分字段。 */
 function fallbackGroups(fields: AdminSettingField[]): AdminSettingGroupView[] {
@@ -61,9 +66,12 @@ export function SettingsPage() {
   const { message, modal } = AntdApp.useApp();
   const location = useRouteLocation();
   const [savingGroup, setSavingGroup] = useState<string | null>(null);
-  const [testingEmail, setTestingEmail] = useState(false);
-  const [testEmailResult, setTestEmailResult] = useState<
-    AdminNotificationTestEmailResponse | { ok: false; message: string } | null
+  const [testingChannel, setTestingChannel] =
+    useState<AdminNotificationChannelId | null>(null);
+  const [testChannelResult, setTestChannelResult] = useState<
+    | AdminNotificationTestChannelResponse
+    | { channelId: AdminNotificationChannelId; ok: false; message: string }
+    | null
   >(null);
 
   // guard 只注册一次，用 ref 读取最新草稿状态，避免每次编辑都重新登记。
@@ -124,25 +132,10 @@ export function SettingsPage() {
     [groups, dirtyKeySet],
   );
 
-  const emailConfigured = useMemo(() => {
-    const byKey = new Map(draft.fields.map((field) => [field.key, field]));
-    const host = byKey.get('EMAIL_SMTP_HOST')?.effectiveValue;
-    const user = byKey.get('EMAIL_USER')?.effectiveValue;
-    const passConfigured = byKey.get('EMAIL_PASS')?.configured === true;
-    const to = byKey.get('EMAIL_TO')?.effectiveValue;
-    return (
-      typeof host === 'string' &&
-      host.length > 0 &&
-      typeof user === 'string' &&
-      user.length > 0 &&
-      passConfigured &&
-      typeof to === 'string' &&
-      to.length > 0
-    );
-  }, [draft.fields]);
-
-  // 当前标签页记在 hash 查询串里，刷新或从其他页面返回时保持原来的分组。
-  const tabParam = routeQuery(location).get('tab');
+  // 当前标签页与通知子平台记在 hash 查询串里，刷新或从其他页面返回时保持原来的分组。
+  const queryParams = routeQuery(location);
+  const tabParam = queryParams.get('tab');
+  const channelParam = queryParams.get('channel');
   const defaultGroup = groups[0]?.group;
   const activeGroup = groups.some((group) => group.group === tabParam)
     ? (tabParam as string)
@@ -152,6 +145,20 @@ export function SettingsPage() {
     const params = routeQuery(location);
     if (key === defaultGroup) params.delete('tab');
     else params.set('tab', key);
+    if (key !== 'notifications') params.delete('channel');
+    const base = location.split('?', 1)[0] || '/settings';
+    const query = params.toString();
+    navigate(query ? `${base}?${query}` : base);
+  };
+
+  const handleNotificationPlatformChange = (
+    platformId: NotificationPlatformId,
+  ) => {
+    const params = routeQuery(location);
+    if ('notifications' === defaultGroup) params.delete('tab');
+    else params.set('tab', 'notifications');
+    if (platformId === 'email') params.delete('channel');
+    else params.set('channel', platformId);
     const base = location.split('?', 1)[0] || '/settings';
     const query = params.toString();
     navigate(query ? `${base}?${query}` : base);
@@ -159,7 +166,7 @@ export function SettingsPage() {
 
   const handleReload = () => {
     if (draft.dirtyCount === 0) {
-      setTestEmailResult(null);
+      setTestChannelResult(null);
       draft.load();
       return;
     }
@@ -170,7 +177,7 @@ export function SettingsPage() {
       cancelText: '取消',
       okButtonProps: { danger: true },
       onOk: () => {
-        setTestEmailResult(null);
+        setTestChannelResult(null);
         draft.load();
       },
     });
@@ -178,7 +185,7 @@ export function SettingsPage() {
 
   const handleSaveGroup = async (group: AdminSettingGroupView) => {
     setSavingGroup(group.group);
-    if (group.group === 'notifications') setTestEmailResult(null);
+    if (group.group === 'notifications') setTestChannelResult(null);
     try {
       await draft.save({
         keys: group.fields.map((field) => field.key),
@@ -189,19 +196,20 @@ export function SettingsPage() {
     }
   };
 
-  const handleSendTestEmail = async () => {
-    setTestingEmail(true);
-    setTestEmailResult(null);
+  const handleTestChannel = async (channelId: AdminNotificationChannelId) => {
+    setTestingChannel(channelId);
+    setTestChannelResult(null);
     try {
-      const result = await sendTestEmail();
-      setTestEmailResult(result);
+      const result = await sendTestNotificationChannel(channelId);
+      setTestChannelResult(result);
     } catch (error) {
-      setTestEmailResult({
+      setTestChannelResult({
+        channelId,
         ok: false,
         message: describeAdminError(error),
       });
     } finally {
-      setTestingEmail(false);
+      setTestingChannel(null);
     }
   };
 
@@ -341,55 +349,6 @@ export function SettingsPage() {
             const groupErrors = group.fields.filter(
               (field) => draft.validationErrors[field.key],
             ).length;
-            const notificationsExtra =
-              group.group === 'notifications' ? (
-                <>
-                  <Divider className="settings-field-divider" />
-                  <Flex vertical gap={12}>
-                    <Flex justify="space-between" align="center" gap={12} wrap>
-                      <div>
-                        <Typography.Text strong style={{ fontSize: 14 }}>
-                          测试邮件推送
-                        </Typography.Text>
-                        <div>
-                          <Typography.Text
-                            type="secondary"
-                            style={{ fontSize: 13 }}
-                          >
-                            {groupDirty > 0
-                              ? '本页有未保存的修改，请先保存后再发送测试邮件。'
-                              : emailConfigured
-                                ? '使用当前已保存的配置向管理员收件邮箱发送一封测试邮件，验证 SMTP 连通性与授权码是否有效。'
-                                : '请先完整配置并保存 SMTP 服务器地址、发件邮箱账号、邮箱密码 / 授权码与管理员收件邮箱。'}
-                          </Typography.Text>
-                        </div>
-                      </div>
-                      <Button
-                        icon={<MailOutlined />}
-                        loading={testingEmail}
-                        disabled={
-                          disabled ||
-                          savingGroup !== null ||
-                          groupDirty > 0 ||
-                          !emailConfigured
-                        }
-                        onClick={() => void handleSendTestEmail()}
-                      >
-                        发送测试邮件
-                      </Button>
-                    </Flex>
-                    {testEmailResult && (
-                      <Alert
-                        type={testEmailResult.ok ? 'success' : 'error'}
-                        showIcon
-                        closable
-                        onClose={() => setTestEmailResult(null)}
-                        message={testEmailResult.message}
-                      />
-                    )}
-                  </Flex>
-                </>
-              ) : undefined;
             return {
               key: group.group,
               label: (
@@ -409,25 +368,48 @@ export function SettingsPage() {
                   )}
                 </span>
               ),
-              children: (
-                <SettingsGroupPanel
-                  group={group}
-                  entries={draft.entries}
-                  dirtyKeys={dirtyKeySet}
-                  validationErrors={draft.validationErrors}
-                  fieldErrors={draft.fieldErrors}
-                  conflict={draft.conflict}
-                  disabled={disabled}
-                  saving={savingGroup === group.group}
-                  bodyExtra={notificationsExtra}
-                  onSave={() => void handleSaveGroup(group)}
-                  onDiscard={() =>
-                    draft.discard(group.fields.map((field) => field.key))
-                  }
-                  onModeChange={draft.setMode}
-                  onValueChange={draft.setRaw}
-                />
-              ),
+              children:
+                group.group === 'notifications' ? (
+                  <NotificationsSettingsPanel
+                    group={group}
+                    entries={draft.entries}
+                    dirtyKeys={dirtyKeySet}
+                    validationErrors={draft.validationErrors}
+                    fieldErrors={draft.fieldErrors}
+                    conflict={draft.conflict}
+                    disabled={disabled}
+                    saving={savingGroup === group.group}
+                    activePlatformId={channelParam}
+                    onPlatformChange={handleNotificationPlatformChange}
+                    testingChannel={testingChannel}
+                    testChannelResult={testChannelResult}
+                    onTestChannel={(id) => void handleTestChannel(id)}
+                    onClearTestResult={() => setTestChannelResult(null)}
+                    onSave={() => void handleSaveGroup(group)}
+                    onDiscard={() =>
+                      draft.discard(group.fields.map((field) => field.key))
+                    }
+                    onModeChange={draft.setMode}
+                    onValueChange={draft.setRaw}
+                  />
+                ) : (
+                  <SettingsGroupPanel
+                    group={group}
+                    entries={draft.entries}
+                    dirtyKeys={dirtyKeySet}
+                    validationErrors={draft.validationErrors}
+                    fieldErrors={draft.fieldErrors}
+                    conflict={draft.conflict}
+                    disabled={disabled}
+                    saving={savingGroup === group.group}
+                    onSave={() => void handleSaveGroup(group)}
+                    onDiscard={() =>
+                      draft.discard(group.fields.map((field) => field.key))
+                    }
+                    onModeChange={draft.setMode}
+                    onValueChange={draft.setRaw}
+                  />
+                ),
             };
           })}
         />

@@ -5,6 +5,7 @@ import type {
   CustomTaskDeliveryResult,
   CustomTaskEvidenceBrief,
   CustomTaskPortfolioSnapshot,
+  CustomTaskPreviousSummaryRef,
   CustomTaskRunTrigger,
   CustomTaskRunUsage,
 } from '../../custom-tasks/custom-tasks.types';
@@ -40,6 +41,9 @@ export interface FinishCustomTaskRunInput {
   evidenceBriefs: CustomTaskEvidenceBrief[];
   reportTitle?: string;
   reportTopics?: string[];
+  reportSummary?: string;
+  previousSummaryUsed?: boolean;
+  previousRunSummary?: CustomTaskPreviousSummaryRef;
   reportMarkdown?: string;
   portfolioSnapshot?: CustomTaskPortfolioSnapshot;
   deliveryResults: CustomTaskDeliveryResult[];
@@ -124,6 +128,15 @@ export class CustomTaskRunRepository {
     if (input.reportTitle !== undefined) {
       setPatch.reportTitle = input.reportTitle;
     }
+    if (input.reportSummary !== undefined) {
+      setPatch.reportSummary = input.reportSummary;
+    }
+    if (input.previousSummaryUsed !== undefined) {
+      setPatch.previousSummaryUsed = input.previousSummaryUsed;
+    }
+    if (input.previousRunSummary !== undefined) {
+      setPatch.previousRunSummary = input.previousRunSummary;
+    }
     if (input.reportMarkdown !== undefined) {
       setPatch.reportMarkdown = input.reportMarkdown;
     }
@@ -161,7 +174,12 @@ export class CustomTaskRunRepository {
       this.model
         .find(
           { taskId },
-          { reportMarkdown: 0, evidenceBriefs: 0, portfolioSnapshot: 0 },
+          {
+            reportMarkdown: 0,
+            evidenceBriefs: 0,
+            portfolioSnapshot: 0,
+            previousRunSummary: 0,
+          },
         )
         .sort({ startedAt: -1 })
         .skip(skip)
@@ -229,6 +247,61 @@ export class CustomTaskRunRepository {
     }
 
     return titles;
+  }
+
+  /**
+   * 查询最近一次正式送达（`cron` / `manual`，排除 `preview` 与跳过推送的空轮）
+   * 报告摘要，供下期实现连续追踪记忆。
+   */
+  async findLatestDeliveredSummary(
+    taskId: string,
+  ): Promise<CustomTaskPreviousSummaryRef | null> {
+    const docs = await this.model
+      .find(
+        {
+          taskId,
+          status: 'success',
+          trigger: { $in: ['cron', 'manual'] },
+        },
+        {
+          _id: 1,
+          startedAt: 1,
+          reportTitle: 1,
+          reportSummary: 1,
+          reportMarkdown: 1,
+          deliveryResults: 1,
+        },
+      )
+      .sort({ startedAt: -1 })
+      .limit(5)
+      .lean()
+      .exec();
+
+    for (const doc of docs) {
+      if (doc.deliveryResults?.some((res) => res.skipped)) {
+        continue;
+      }
+      const explicitSummary = doc.reportSummary?.trim();
+      const fallbackText = doc.reportMarkdown
+        ? doc.reportMarkdown
+            .replace(/^#+\s*/gm, '')
+            .replace(/[*_`>|[\]]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 260)
+        : '';
+      const summary = explicitSummary || fallbackText;
+      if (!summary) continue;
+
+      return {
+        runId: doc._id,
+        date: doc.startedAt.toISOString().slice(0, 10),
+        ...(doc.reportTitle ? { title: doc.reportTitle } : {}),
+        summary,
+      };
+    }
+
+    return null;
   }
 
   async deleteByTaskId(taskId: string): Promise<void> {

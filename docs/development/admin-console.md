@@ -50,7 +50,7 @@
 - **热榜默认值**（`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`）：下一次热榜请求生效；请求里显式指定 `rss` 的仍以请求为准。
 - **两类简报**（来源、条数、板块、模型、接口地址、重试）：下一次生成任务生效。每次生成在**入口捕获一次只读参数快照**并显式传递，因此生成中途保存不会改变正在跑的这次；本次写库记录的模型名与实际请求一致。
 - **X 帖子**（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）在下一次访客请求、SocialData 调用或同步扫描生效。扫描每轮读取模块开关和密钥，扫描时间和启停由「定时任务」管理。关闭模块后保留已存帖子与监控账号。
-- **消息通知**（`EMAIL_SMTP_HOST`、`EMAIL_USER`、`EMAIL_PASS`、`EMAIL_TO`）在下一次定时任务（`cron`）执行失败告警或管理后台点击「发送测试邮件」时生效。四项同时配置后自动启用，留空静默跳过；`EMAIL_USER` 仅作发件与认证，`EMAIL_TO` 指定管理员收件邮箱（可多个逗号分隔）；`EMAIL_PASS` 只写不读，错误响应与日志均做脱敏。详情见[消息通知模块](./notifications.md)。
+- **消息通知**（邮箱 / 飞书 / 钉钉 / Telegram / 自定义 Webhook 共 12 项配置）在下一次定时任务（`cron`）执行失败告警、自定义定时任务推送或管理后台点击对应测试按钮时生效。所有密钥与 Webhook 地址均支持在线覆盖且**只写不读**，错误响应与日志均做脱敏并内置 SSRF 防护。详情见[消息通知模块](./notifications.md)。
 - 首次读取主库成功之前，依赖快照的业务入口返回 `503`（不会在「未知配置」下开始抓取或生成），Cron 任务跳过本次执行；`/health` 仍保持进程存活探测，发布验收看 `/ready`。
 
 ### 1.4 版本冲突
@@ -207,6 +207,10 @@
 | 消息通知 | `EMAIL_USER` | 合法邮箱地址（≤254 字符，可留空） | 下一次定时任务失败告警或测试邮件；仅用于 SMTP 登录认证与发件人 |
 | 消息通知 | `EMAIL_PASS` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次定时任务失败告警或测试邮件；响应只返回是否已配置 |
 | 消息通知 | `EMAIL_TO` | 单个或逗号分隔的合法邮箱地址（≤512 字符、最多 20 个，可留空） | 下一次定时任务失败告警或测试邮件；指定接收邮件的管理员邮箱 |
+| 消息通知 | `FEISHU_WEBHOOK_URL` / `FEISHU_WEBHOOK_SECRET` | 飞书 HTTPS Webhook（**只写不读**）与可选签名密钥（**只写不读**） | 下一次定时任务失败告警或自定义任务飞书推送 |
+| 消息通知 | `DINGTALK_WEBHOOK_URL` / `DINGTALK_WEBHOOK_SECRET` | 钉钉 HTTPS Webhook（**只写不读**）与可选加签密钥（**只写不读**） | 下一次定时任务失败告警或自定义任务钉钉推送 |
+| 消息通知 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Bot Token（**只写不读**）与接收数字 ID / `@频道名` | 下一次定时任务失败告警或自定义任务 Telegram 推送 |
+| 消息通知 | `WEBHOOK_URL` / `WEBHOOK_SECRET` | 通用 HTTPS Webhook（**只写不读**）与可选签名密钥（**只写不读**） | 下一次定时任务失败告警或自定义任务 Webhook 推送 |
 
 几点约定：
 
@@ -411,7 +415,8 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `GET /api/admin/custom-tasks/:id/runs` / `.../runs/:runId` | Cookie | `200`，分页查询自定义任务运行历史或单次详情（规划搜索词、去重标题、证据、Markdown 与投递状态） |
 | `GET /api/admin/dashboard?refresh=1` | Cookie | `200`，总览快照 `{ generatedAt, serverTimezone, overallStatus, headline, attention, kpi, content, tasks, ingestion, system, quotas, recentActivity }`；进程内缓存 15 秒，`refresh=1`（或 `true`）绕过读缓存 |
 | `GET /api/admin/dashboard/ingestion?range=24h\|7d` | Cookie | `200`，`{ range, generatedAt, status, buckets, topSources, staleSources }`；24h 24 桶 / 7d 7 桶，按 range 缓存 30 秒；非法 `range` 返回 `400 invalid_request` |
-| `POST /api/admin/notifications/test-email` | Cookie + Origin + CSRF | `200`，`{ ok, recipient, message }`；使用当前已保存配置向 `EMAIL_TO` 发送测试邮件，未完整配置或格式无效返回 `400 invalid_request` |
+| `POST /api/admin/notifications/test-email` | Cookie + Origin + CSRF | `200`，`{ ok, recipient, message }`；向 `EMAIL_TO` 发送测试邮件（兼容旧入口） |
+| `POST /api/admin/notifications/test` | Cookie + Origin + CSRF | `200`，`{ channelId, ok, target, message }`；测试 `email` / `feishu` / `dingtalk` / `telegram` / `webhook` 任意渠道连通性 |
 
 错误体统一为 `{ code, message, fieldErrors?, currentRevision?, retryAfterSeconds? }`：
 

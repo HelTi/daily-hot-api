@@ -42,6 +42,14 @@ describe('settings.registry', () => {
     EMAIL_USER: 'sender@example.com',
     EMAIL_PASS: 'baseline-email-pass',
     EMAIL_TO: 'admin@example.com',
+    FEISHU_WEBHOOK_URL: '',
+    FEISHU_WEBHOOK_SECRET: '',
+    DINGTALK_WEBHOOK_URL: '',
+    DINGTALK_WEBHOOK_SECRET: '',
+    TELEGRAM_BOT_TOKEN: '',
+    TELEGRAM_CHAT_ID: '',
+    WEBHOOK_URL: '',
+    WEBHOOK_SECRET: '',
   };
 
   const getOrThrow = jest.fn((key: string) => {
@@ -317,6 +325,14 @@ describe('settings.registry', () => {
       EMAIL_USER: 'sender@example.com',
       EMAIL_PASS: 'baseline-email-pass',
       EMAIL_TO: 'admin@example.com',
+      FEISHU_WEBHOOK_URL: '',
+      FEISHU_WEBHOOK_SECRET: '',
+      DINGTALK_WEBHOOK_URL: '',
+      DINGTALK_WEBHOOK_SECRET: '',
+      TELEGRAM_BOT_TOKEN: '',
+      TELEGRAM_CHAT_ID: '',
+      WEBHOOK_URL: '',
+      WEBHOOK_SECRET: '',
     });
   });
 
@@ -412,7 +428,20 @@ describe('settings.registry', () => {
       groups
         .find((group) => group.group === 'notifications')
         ?.fields.map((field) => field.key),
-    ).toEqual(['EMAIL_SMTP_HOST', 'EMAIL_USER', 'EMAIL_PASS', 'EMAIL_TO']);
+    ).toEqual([
+      'EMAIL_SMTP_HOST',
+      'EMAIL_USER',
+      'EMAIL_PASS',
+      'EMAIL_TO',
+      'FEISHU_WEBHOOK_URL',
+      'FEISHU_WEBHOOK_SECRET',
+      'DINGTALK_WEBHOOK_URL',
+      'DINGTALK_WEBHOOK_SECRET',
+      'TELEGRAM_BOT_TOKEN',
+      'TELEGRAM_CHAT_ID',
+      'WEBHOOK_URL',
+      'WEBHOOK_SECRET',
+    ]);
   });
 
   it('密钥字段只下发「是否已配置」，真实值不出现在响应里', () => {

@@ -125,18 +125,29 @@ export interface CustomTaskInputs {
   portfolio?: CustomTaskPortfolioInput;
 }
 
+export type CustomTaskDeliveryChannel =
+  'email' | 'feishu' | 'dingtalk' | 'telegram' | 'webhook';
+
 export interface CustomTaskAiConfig {
   prompt: string;
   model: string;
   avoidRecentDuplicates: boolean;
   recentHistoryDays: number;
+  includePreviousSummary?: boolean;
 }
 
 export interface CustomTaskDelivery {
-  channels: Array<'email'>;
+  channels: CustomTaskDeliveryChannel[];
   emailSubject: string;
   emailTo: string;
   onEmpty: 'send' | 'skip';
+}
+
+export interface CustomTaskPreviousSummaryRef {
+  runId: string;
+  date: string;
+  title?: string;
+  summary: string;
 }
 
 export interface CustomTaskPayload {
@@ -212,6 +223,8 @@ export interface CustomTaskRunItem {
   evidenceCount: number;
   reportTitle?: string;
   reportTopics: string[];
+  reportSummary?: string;
+  previousSummaryUsed?: boolean;
   deliveryResults: CustomTaskDeliveryResult[];
   usage: CustomTaskRunUsage;
   error?: string;
@@ -224,6 +237,7 @@ export interface CustomTaskRunDetail extends CustomTaskRunItem {
   evidenceBriefs: CustomTaskEvidenceBrief[];
   reportMarkdown?: string;
   portfolioSnapshot?: CustomTaskPortfolioSnapshot;
+  previousRunSummary?: CustomTaskPreviousSummaryRef;
 }
 
 export interface CustomTaskTemplate {
@@ -247,6 +261,7 @@ export interface AdminCustomTasksCapabilitiesResponse {
     tavilyConfigured: boolean;
     deepseekSearchConfigured: boolean;
     emailConfigured: boolean;
+    channels: Record<CustomTaskDeliveryChannel, boolean>;
     defaultModel: string;
   };
   serverTimezone: string;

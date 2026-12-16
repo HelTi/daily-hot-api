@@ -118,14 +118,23 @@ describe('CustomTasksRunnerService', () => {
       findRecentDeliveredTopics: jest
         .fn()
         .mockResolvedValue(['昨天推过的旧新闻']),
+      findLatestDeliveredSummary: jest.fn().mockResolvedValue({
+        runId: 'run-prev',
+        date: '2026-12-15',
+        title: '昨日科技综述',
+        summary: '重点提及 AI 芯片算力竞争升级。',
+      }),
       finish: jest.fn(),
     };
     const notifications = {
-      sendCustomReportEmail: jest.fn().mockResolvedValue({
-        channelId: 'email',
-        ok: true,
-        recipient: 'vip@example.com',
-      }),
+      sendCustomReportToChannels: jest.fn().mockResolvedValue([
+        { channelId: 'email', ok: true, recipient: 'vip@example.com' },
+        {
+          channelId: 'feishu',
+          ok: true,
+          recipient: 'https://open.feishu.cn/…',
+        },
+      ]),
     };
     const taskRuns = {
       recordCustomTaskTerminalAudit: jest.fn(),
@@ -143,7 +152,22 @@ describe('CustomTasksRunnerService', () => {
       taskRuns as never,
     );
 
-    await runner.executeRun(buildTask(), buildRun('cron'), {
+    const task = buildTask({
+      ai: {
+        prompt: '挑一篇最重要的科技新闻',
+        model: '',
+        avoidRecentDuplicates: true,
+        recentHistoryDays: 3,
+        includePreviousSummary: true,
+      },
+      delivery: {
+        channels: ['email', 'feishu'],
+        emailSubject: '【科技精读】{{today}} - {{title}}',
+        emailTo: 'vip@example.com',
+        onEmpty: 'skip',
+      },
+    });
+    await runner.executeRun(task, buildRun('cron'), {
       sendDelivery: true,
     });
 
@@ -152,14 +176,22 @@ describe('CustomTasksRunnerService', () => {
       expect.any(Date),
       20,
     );
+    expect(customTaskRunRepo.findLatestDeliveredSummary).toHaveBeenCalledWith(
+      'task-1',
+    );
     expect(aiClient.generateReport).toHaveBeenCalledWith(
       expect.objectContaining({
         recentExcludedTitles: ['昨天推过的旧新闻'],
         recentHistoryDays: 3,
+        previousSummary: expect.objectContaining({
+          runId: 'run-prev',
+          summary: '重点提及 AI 芯片算力竞争升级。',
+        }),
       }),
     );
-    expect(notifications.sendCustomReportEmail).toHaveBeenCalledWith(
+    expect(notifications.sendCustomReportToChannels).toHaveBeenCalledWith(
       expect.objectContaining({
+        channels: ['email', 'feishu'],
         subject: expect.stringContaining('AI 新突破深度解读'),
         emailTo: 'vip@example.com',
         text: '## 解读\n内容',
@@ -171,6 +203,7 @@ describe('CustomTasksRunnerService', () => {
         status: 'success',
         reportTitle: 'AI 新突破深度解读',
         recentExcludedTitles: ['昨天推过的旧新闻'],
+        previousSummaryUsed: true,
         plannedQueries: ['新突破 深度细节'],
       }),
     );
@@ -199,14 +232,17 @@ describe('CustomTasksRunnerService', () => {
     const customTaskRepo = { updateLastRun: jest.fn() };
     const customTaskRunRepo = {
       findRecentDeliveredTopics: jest.fn().mockResolvedValue([]),
+      findLatestDeliveredSummary: jest.fn().mockResolvedValue(null),
       finish: jest.fn(),
     };
     const notifications = {
-      sendCustomReportEmail: jest.fn().mockResolvedValue({
-        channelId: 'email',
-        ok: false,
-        error: 'SMTP auth failed',
-      }),
+      sendCustomReportToChannels: jest.fn().mockResolvedValue([
+        {
+          channelId: 'email',
+          ok: false,
+          error: 'SMTP auth failed',
+        },
+      ]),
     };
     const taskRuns = { recordCustomTaskTerminalAudit: jest.fn() };
 
@@ -244,7 +280,7 @@ describe('CustomTasksRunnerService', () => {
     });
 
     await runner.executeRun(task, buildRun('preview'), { sendDelivery: false });
-    expect(notifications.sendCustomReportEmail).not.toHaveBeenCalled();
+    expect(notifications.sendCustomReportToChannels).not.toHaveBeenCalled();
     expect(customTaskRepo.updateLastRun).not.toHaveBeenCalled();
     expect(taskRuns.recordCustomTaskTerminalAudit).not.toHaveBeenCalled();
 
@@ -253,14 +289,14 @@ describe('CustomTasksRunnerService', () => {
       'run-1',
       expect.objectContaining({
         status: 'failed',
-        error: 'SMTP auth failed',
+        error: 'email: SMTP auth failed',
         reportMarkdown: '正文',
       }),
     );
     expect(taskRuns.recordCustomTaskTerminalAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         status: 'failed',
-        error: 'SMTP auth failed',
+        error: 'email: SMTP auth failed',
       }),
     );
   });

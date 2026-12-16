@@ -259,4 +259,78 @@ describe('CustomTasksAiClient', () => {
     );
     expect(reportReq.messages[1].content).toContain('| 贵州茅台 | 1520 |');
   });
+
+  it('injects previous run summary into query planning & report generation and returns summary', async () => {
+    const createMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                queries: ['茅台 批价 最新跟踪 2026-12-16'],
+              }),
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: '持仓跟踪第 2 期',
+                topics: ['茅台批价回升'],
+                summary: '茅台批价延续温和回升，下期继续观察双节备货兑现情况。',
+                markdown: '## 变化对比\n相较上期批价企稳。',
+              }),
+            },
+          },
+        ],
+      });
+
+    const client = buildClient(createMock);
+    const previousSummary = {
+      runId: 'run-prev',
+      date: '2026-12-15',
+      title: '持仓跟踪第 1 期',
+      summary: '上期关注年底茅台批价走势与经销商备货节奏。',
+    };
+
+    await client.planSearchQueries({
+      taskName: '每日持股仓位复盘',
+      prompt: '复盘持仓',
+      privateContext: '',
+      previousSummary,
+      hintQueries: [],
+      recentExcludedTitles: [],
+      maxQueries: 2,
+      today: '2026-12-16',
+    });
+
+    const report = await client.generateReport({
+      taskName: '每日持股仓位复盘',
+      prompt: '复盘持仓',
+      privateContext: '',
+      previousSummary,
+      hotItems: [],
+      searchResults: [],
+      recentExcludedTitles: [],
+      recentHistoryDays: 3,
+      today: '2026-12-16',
+      timezone: 'Asia/Shanghai',
+    });
+
+    expect(report.summary).toBe(
+      '茅台批价延续温和回升，下期继续观察双节备货兑现情况。',
+    );
+    const [planReq] = createMock.mock.calls[0] as [
+      { messages: Array<{ content: string }> },
+    ];
+    const [reportReq] = createMock.mock.calls[1] as [
+      { messages: Array<{ content: string }> },
+    ];
+    expect(planReq.messages[1].content).toContain('上期报告摘要（2026-12-15');
+    expect(reportReq.messages[1].content).toContain('上期报告记忆摘要');
+  });
 });

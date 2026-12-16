@@ -92,6 +92,7 @@ export type {
   AdminCustomTaskTriggerResponse,
   CustomTaskAiConfig,
   CustomTaskDelivery,
+  CustomTaskDeliveryChannel,
   CustomTaskDeliveryResult,
   CustomTaskDetail,
   CustomTaskEvidenceBrief,
@@ -104,6 +105,7 @@ export type {
   CustomTaskPortfolioHoldingSnapshot,
   CustomTaskPortfolioInput,
   CustomTaskPortfolioSnapshot,
+  CustomTaskPreviousSummaryRef,
   CustomTaskRunDetail,
   CustomTaskRunItem,
   CustomTaskRunStatus,
@@ -200,10 +202,22 @@ export interface AdminSettingsResponse {
   groups: AdminSettingGroupView[];
 }
 
+/** 通知推送渠道 ID。 */
+export type AdminNotificationChannelId =
+  'email' | 'feishu' | 'dingtalk' | 'telegram' | 'webhook';
+
 /** `POST /api/admin/notifications/test-email` 的响应体。 */
 export interface AdminNotificationTestEmailResponse {
   ok: boolean;
   recipient: string;
+  message: string;
+}
+
+/** `POST /api/admin/notifications/test` 的响应体。 */
+export interface AdminNotificationTestChannelResponse {
+  channelId: AdminNotificationChannelId;
+  ok: boolean;
+  target: string;
   message: string;
 }
 

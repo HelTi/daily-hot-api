@@ -4,6 +4,7 @@ import type {
   CustomTaskDeliveryResult,
   CustomTaskEvidenceBrief,
   CustomTaskPortfolioSnapshot,
+  CustomTaskPreviousSummaryRef,
   CustomTaskRunStatus,
   CustomTaskRunTrigger,
   CustomTaskRunUsage,
@@ -63,6 +64,15 @@ export class CustomTaskRun {
 
   @Prop({ type: [String], default: [] })
   reportTopics: string[];
+
+  @Prop({ type: String })
+  reportSummary?: string;
+
+  @Prop({ type: Boolean, default: false })
+  previousSummaryUsed?: boolean;
+
+  @Prop({ type: SchemaTypes.Mixed })
+  previousRunSummary?: CustomTaskPreviousSummaryRef;
 
   @Prop({ type: String })
   reportMarkdown?: string;

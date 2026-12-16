@@ -272,19 +272,24 @@ const customTaskPayloadSchema = z
         model: z.string().trim().max(128, '模型标识最多 128 字').default(''),
         avoidRecentDuplicates: z.boolean().default(true),
         recentHistoryDays: z.number().int().min(1).max(7).default(3),
+        includePreviousSummary: z.boolean().default(false),
       })
       .strict(),
     delivery: z
       .object({
         channels: z
-          .array(z.literal('email'))
+          .array(z.enum(['email', 'feishu', 'dingtalk', 'telegram', 'webhook']))
           .min(1, '请至少选择一种推送渠道')
-          .max(1),
+          .max(5)
+          .refine(
+            (items) => new Set(items).size === items.length,
+            '推送渠道不能重复',
+          ),
         emailSubject: z
           .string()
           .trim()
-          .min(1, '请填写邮件标题模板')
-          .max(200, '邮件标题模板最多 200 字'),
+          .min(1, '请填写推送标题模板')
+          .max(200, '推送标题模板最多 200 字'),
         emailTo: z
           .string()
           .trim()

@@ -1,4 +1,7 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { AdminNotificationsController } from './admin-notifications.controller';
 
 describe('AdminNotificationsController', () => {
@@ -46,5 +49,39 @@ describe('AdminNotificationsController', () => {
       ServiceUnavailableException,
     );
     expect(notifications.sendTestEmail).not.toHaveBeenCalled();
+  });
+
+  it('validates channelId and delegates sendTestChannel for POST test', async () => {
+    const runtimeSettings = {
+      refresh: jest.fn().mockResolvedValue(undefined),
+      assertWritable: jest.fn(),
+      isReady: jest.fn(() => true),
+    };
+    const notifications = {
+      sendTestChannel: jest.fn().mockResolvedValue({
+        channelId: 'feishu',
+        ok: true,
+        target: 'https://open.feishu.cn/…',
+        message: '已发送',
+      }),
+    };
+    const controller = new AdminNotificationsController(
+      runtimeSettings as never,
+      notifications as never,
+    );
+
+    await expect(
+      controller.sendTestChannel({ channelId: 'sms' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      controller.sendTestChannel({ channelId: 'feishu' }),
+    ).resolves.toEqual({
+      channelId: 'feishu',
+      ok: true,
+      target: 'https://open.feishu.cn/…',
+      message: '已发送',
+    });
+    expect(notifications.sendTestChannel).toHaveBeenCalledWith('feishu');
   });
 });

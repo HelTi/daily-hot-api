@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { fetchOpenAi } from '../daily-brief/clients/openai-fetch';
 import { DailyBriefConfigService } from '../daily-brief/daily-brief.config';
 import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
+import type { CustomTaskPreviousSummaryRef } from './custom-tasks.types';
 
 export interface CustomTaskHotCandidate {
   source: string;
@@ -26,6 +27,7 @@ export interface PlanQueriesInput {
   prompt: string;
   privateContext: string;
   portfolioSymbolsSummary?: string;
+  previousSummary?: CustomTaskPreviousSummaryRef;
   hintQueries: string[];
   recentExcludedTitles: string[];
   maxQueries: number;
@@ -46,6 +48,7 @@ export interface GenerateReportInput {
   prompt: string;
   privateContext: string;
   portfolioMarkdown?: string;
+  previousSummary?: CustomTaskPreviousSummaryRef;
   hotItems: CustomTaskHotCandidate[];
   searchResults: CustomTaskSearchCandidate[];
   recentExcludedTitles: string[];
@@ -59,6 +62,7 @@ export interface GenerateReportInput {
 export interface GenerateReportOutput {
   title: string;
   topics: string[];
+  summary: string;
   markdown: string;
   usedModel: string;
   modelCalls: number;
@@ -76,6 +80,7 @@ const generatedReportSchema = z
   .object({
     title: z.string().catch(''),
     topics: z.array(z.string()).catch([]),
+    summary: z.string().catch(''),
     markdown: z.string().catch(''),
   })
   .strip();
@@ -217,6 +222,13 @@ export class CustomTasksAiClient {
         `当前持仓 A 股标的（请优先覆盖当日明显异动或核心持仓的公告与新闻检索）：\n${input.portfolioSymbolsSummary}`,
       );
     }
+    if (input.previousSummary) {
+      userSections.push(
+        `上期报告摘要（${input.previousSummary.date}${
+          input.previousSummary.title ? ` · ${input.previousSummary.title}` : ''
+        }，请优先延续待跟踪事项并检索最新变化）：\n${input.previousSummary.summary}`,
+      );
+    }
     if (input.hintQueries.length > 0) {
       userSections.push(
         `参考关键词：\n${input.hintQueries.map((q) => `- ${q}`).join('\n')}`,
@@ -288,8 +300,9 @@ export class CustomTasksAiClient {
       '1. 事实忠实：不得编造新闻、公告、事件或精确实时股价/涨跌幅数字；若材料中某项信息缺失或无相关新动态，必须如实说明。',
       '2. 仅引用材料中真实存在的链接，不要捏造 URL。',
       '3. 若提供了「近 N 天已推送过的标题/主题」，请优先挑选新事件或新进展，避免重复推荐相同旧闻（除非有重大新反转或用户明确要求追踪每日持仓）。',
-      '4. 必须输出严格合法的 JSON 对象，结构如下：',
-      '   {"title": "简短精准的报告标题（不含日期前缀，不超过40字）", "topics": ["本期涵盖的1-5个核心事件/标题"], "markdown": "完整 Markdown 正文（不包含原始 HTML 标签）"}',
+      '4. 若提供了「上期报告记忆摘要」，请重点对比相较上期的新增变化、进展兑现或风险演变，避免原样复述上期结论。',
+      '5. 必须输出严格合法的 JSON 对象，结构如下：',
+      '   {"title": "简短精准的报告标题（不含日期前缀，不超过40字）", "topics": ["本期涵盖的1-5个核心事件/标题"], "summary": "120-260字的本期核心结论与下期需持续跟踪的要点摘要", "markdown": "完整 Markdown 正文（不包含原始 HTML 标签）"}',
     ].join('\n');
 
     const sections: string[] = [
@@ -313,6 +326,14 @@ export class CustomTasksAiClient {
       sections.push(
         `【近 ${input.recentHistoryDays} 天已推送过的标题/主题（请避免重复推荐相同内容）】：\n` +
           input.recentExcludedTitles.map((t) => `- ${t}`).join('\n'),
+      );
+    }
+
+    if (input.previousSummary) {
+      sections.push(
+        `【上期报告记忆摘要（${input.previousSummary.date}${
+          input.previousSummary.title ? ` · ${input.previousSummary.title}` : ''
+        }）】：\n${input.previousSummary.summary}`,
       );
     }
 
@@ -390,10 +411,15 @@ export class CustomTasksAiClient {
         if (parsed.success && parsed.data.markdown.trim()) {
           const title = parsed.data.title.trim() || input.taskName;
           const topics = dedupeQueries(parsed.data.topics, 8);
+          const cleanMarkdown = parsed.data.markdown.trim();
+          const summary =
+            parsed.data.summary.trim().slice(0, 320) ||
+            extractFallbackSummary(cleanMarkdown);
           return {
             title,
             topics: topics.length > 0 ? topics : [title],
-            markdown: parsed.data.markdown.trim(),
+            summary,
+            markdown: cleanMarkdown,
             usedModel: model,
             modelCalls,
             promptTokens,
@@ -410,6 +436,7 @@ export class CustomTasksAiClient {
       return {
         title: input.taskName,
         topics: [input.taskName],
+        summary: extractFallbackSummary(fallbackText),
         markdown: fallbackText,
         usedModel: model,
         modelCalls,
@@ -420,6 +447,15 @@ export class CustomTasksAiClient {
 
     throw new Error(lastError);
   }
+}
+
+function extractFallbackSummary(markdown: string): string {
+  return markdown
+    .replace(/^#+\s*/gm, '')
+    .replace(/[*_`>|[\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 260);
 }
 
 function dedupeQueries(raw: string[], maxCount: number): string[] {

@@ -17,6 +17,7 @@ import {
 import type { TableColumnsType } from 'antd';
 import { ReloadOutlined, SyncOutlined } from '@ant-design/icons';
 import type {
+  CustomTaskDeliveryChannel,
   CustomTaskRunDetail,
   CustomTaskRunItem,
   CustomTaskSummary,
@@ -28,6 +29,7 @@ import {
 } from '../../api/admin';
 import { formatDateTime, formatDuration } from '../../utils/format';
 import {
+  DELIVERY_CHANNEL_LABELS,
   QUOTE_PROVIDER_LABELS,
   formatCurrencyYuan,
   formatSignedPercent,
@@ -272,24 +274,30 @@ export function CustomTaskRunsDrawer({
                     ? ` · Token ${detail.usage.promptTokens + (detail.usage.completionTokens ?? 0)}`
                     : ''}
                 </Descriptions.Item>
-                <Descriptions.Item label="邮件推送" span={2}>
+                <Descriptions.Item label="多渠道推送" span={2}>
                   {!detail.sendDelivery ? (
-                    <Tag>试跑预览（未发邮件）</Tag>
+                    <Tag>试跑预览（未发送推送）</Tag>
                   ) : detail.deliveryResults.length === 0 ? (
                     '—'
                   ) : (
-                    detail.deliveryResults.map((res, idx) => (
-                      <Tag
-                        key={`${res.channelId}-${idx}`}
-                        color={res.ok ? 'success' : 'error'}
-                      >
-                        {res.skipped
-                          ? '无材料已跳过推送'
-                          : res.ok
-                            ? `已发送至 ${res.recipient ?? '管理员'}`
-                            : `发送失败：${res.error ?? '未知错误'}`}
-                      </Tag>
-                    ))
+                    detail.deliveryResults.map((res, idx) => {
+                      const label =
+                        DELIVERY_CHANNEL_LABELS[
+                          res.channelId as CustomTaskDeliveryChannel
+                        ] ?? res.channelId;
+                      return (
+                        <Tag
+                          key={`${res.channelId}-${idx}`}
+                          color={res.ok ? 'success' : 'error'}
+                        >
+                          {res.skipped
+                            ? `${label}：无材料已跳过`
+                            : res.ok
+                              ? `${label}：已发送至 ${res.recipient ?? '目标'}`
+                              : `${label}：发送失败（${res.error ?? '未知错误'}）`}
+                        </Tag>
+                      );
+                    })
                   )}
                 </Descriptions.Item>
               </Descriptions>
@@ -319,6 +327,39 @@ export function CustomTaskRunsDrawer({
                     ))}
                   </Space>
                 </div>
+              )}
+
+              {detail.previousRunSummary && (
+                <Card
+                  size="small"
+                  title={
+                    <Space>
+                      <span>参考的上期报告摘要</span>
+                      <Tag color="blue">{detail.previousRunSummary.date}</Tag>
+                      {detail.previousRunSummary.title && (
+                        <Typography.Text
+                          type="secondary"
+                          style={{ fontSize: 12 }}
+                        >
+                          {detail.previousRunSummary.title}
+                        </Typography.Text>
+                      )}
+                    </Space>
+                  }
+                >
+                  <Typography.Text style={{ fontSize: 13 }}>
+                    {detail.previousRunSummary.summary}
+                  </Typography.Text>
+                </Card>
+              )}
+
+              {detail.reportSummary && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="本期沉淀摘要（将用于下期连续跟踪）"
+                  description={detail.reportSummary}
+                />
               )}
 
               {detail.portfolioSnapshot && (

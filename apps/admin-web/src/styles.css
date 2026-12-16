@@ -771,6 +771,90 @@ body {
   background: #fafbfc;
 }
 
+/* 消息通知：按平台分类的二级切换条与面板。 */
+.notification-platform-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.notification-platform-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid #dfe5ed;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.notification-platform-tab:hover {
+  border-color: #93b4f9;
+  background: #f5f9ff;
+  color: #1d4ed8;
+}
+
+.notification-platform-tab:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.notification-platform-tab.is-active {
+  border-color: #2563eb;
+  background: #eff5ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.notification-platform-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+}
+
+.notification-platform-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  flex: none;
+}
+
+.notification-platform-status-dot.is-configured {
+  background: #16a34a;
+}
+
+.notification-platform-panel {
+  border: 1px solid #e9edf3;
+  border-radius: 10px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.notification-platform-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #eef1f6;
+  background: #f8fafc;
+}
+
+.notification-platform-fields {
+  padding: 16px;
+}
+
 @media (max-width: 600px) {
   .settings-tabs .settings-tabs-header {
     padding: 0 12px;
@@ -781,6 +865,11 @@ body {
   }
 
   .settings-group-footer {
+    padding: 12px;
+  }
+
+  .notification-platform-header,
+  .notification-platform-fields {
     padding: 12px;
   }
 }

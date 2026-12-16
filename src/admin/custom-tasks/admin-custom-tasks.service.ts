@@ -34,6 +34,7 @@ import type { CustomTaskRun } from '../../database/schemas/custom-task-run.schem
 import type { CustomTask } from '../../database/schemas/custom-task.schema';
 import { HotListsService } from '../../host-lists/hot-lists.service';
 import { EmailNotificationChannel } from '../../notifications/channels/email-notification.channel';
+import { NotificationsService } from '../../notifications/notifications.service';
 import { RuntimeSettingsService } from '../../runtime-settings/runtime-settings.service';
 import { TaskSchedulesService } from '../../task-schedules/task-schedules.service';
 import type {
@@ -66,12 +67,23 @@ export class AdminCustomTasksService {
     private readonly runtimeSettings: RuntimeSettingsService,
     private readonly taskSchedules: TaskSchedulesService,
     @Optional() private readonly quoteService?: AShareQuoteService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   getCapabilities(): AdminCustomTasksCapabilitiesResponse {
     const defaultModel = this.runtimeSettings.isReady()
       ? this.runtimeSettings.get('AI_MODEL')
       : this.runtimeSettings.getBaseline().AI_MODEL;
+
+    const channels = this.notifications
+      ? this.notifications.getChannelStatuses()
+      : {
+          email: this.emailChannel.isConfigured(),
+          feishu: false,
+          dingtalk: false,
+          telegram: false,
+          webhook: false,
+        };
 
     return {
       templates: [...CUSTOM_TASK_TEMPLATES],
@@ -85,7 +97,8 @@ export class AdminCustomTasksService {
         tavilyConfigured: this.dailyBriefConfig.tavilyConfigured,
         deepseekSearchConfigured:
           this.dailyBriefConfig.deepseekSearchConfigured,
-        emailConfigured: this.emailChannel.isConfigured(),
+        emailConfigured: channels.email,
+        channels,
         defaultModel,
       },
       serverTimezone: this.taskSchedules.serverTimezone,
@@ -272,14 +285,27 @@ export class AdminCustomTasksService {
       });
     }
 
-    if (options.sendDelivery && task.delivery.channels.includes('email')) {
-      const emailCheck = this.emailChannel.inspectConfig(
-        task.delivery.emailTo || undefined,
-      );
-      if (!emailCheck.ok) {
+    if (options.sendDelivery && task.delivery.channels.length > 0) {
+      const invalidChannels: string[] = [];
+      for (const ch of task.delivery.channels) {
+        const check = this.notifications
+          ? this.notifications.inspectChannel(
+              ch,
+              task.delivery.emailTo || undefined,
+            )
+          : ch === 'email'
+            ? this.emailChannel.inspectConfig(
+                task.delivery.emailTo || undefined,
+              )
+            : { ok: false, message: `推送渠道 ${ch} 尚未配置` };
+        if (!check.ok) {
+          invalidChannels.push(`${ch}: ${check.message}`);
+        }
+      }
+      if (invalidChannels.length > 0) {
         throw new BadRequestException({
           code: 'invalid_request',
-          message: `邮件推送未就绪：${emailCheck.message}`,
+          message: `所选推送渠道未就绪（${invalidChannels.join('；')}）`,
         });
       }
     }
@@ -374,6 +400,9 @@ export class AdminCustomTasksService {
         : {}),
       ...(run.portfolioSnapshot !== undefined
         ? { portfolioSnapshot: run.portfolioSnapshot }
+        : {}),
+      ...(run.previousRunSummary !== undefined
+        ? { previousRunSummary: run.previousRunSummary }
         : {}),
     };
   }
@@ -477,7 +506,10 @@ function toCustomTaskSummary(
       ...task.inputs,
       portfolio: task.inputs.portfolio ?? { enabled: false, holdings: [] },
     },
-    ai: task.ai,
+    ai: {
+      ...task.ai,
+      includePreviousSummary: task.ai.includePreviousSummary ?? false,
+    },
     delivery: task.delivery,
     lastRunAt: task.lastRunAt ? task.lastRunAt.toISOString() : null,
     lastRunStatus: task.lastRunStatus,
@@ -501,6 +533,12 @@ function toCustomTaskRunItem(run: CustomTaskRun): CustomTaskRunItem {
     evidenceCount: run.evidenceCount ?? 0,
     ...(run.reportTitle !== undefined ? { reportTitle: run.reportTitle } : {}),
     reportTopics: run.reportTopics ?? [],
+    ...(run.reportSummary !== undefined
+      ? { reportSummary: run.reportSummary }
+      : {}),
+    ...(run.previousSummaryUsed !== undefined
+      ? { previousSummaryUsed: run.previousSummaryUsed }
+      : {}),
     deliveryResults: run.deliveryResults ?? [],
     usage: run.usage ?? { searchCalls: 0, modelCalls: 0 },
     ...(run.error !== undefined ? { error: run.error } : {}),

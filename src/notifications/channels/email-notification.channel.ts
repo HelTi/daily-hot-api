@@ -49,7 +49,7 @@ const SMTP_SOCKET_TIMEOUT_MS = 15_000;
 
 @Injectable()
 export class EmailNotificationChannel implements NotificationChannel {
-  readonly id = 'email';
+  readonly id = 'email' as const;
   readonly name = '邮箱推送';
   private readonly transportFactory: EmailTransportFactory;
 

@@ -1,5 +1,6 @@
 import type {
   AShareQuoteProviderName,
+  CustomTaskDeliveryChannel,
   CustomTaskPayload,
   CustomTaskPortfolioInput,
   CustomTaskSchedulePlan,
@@ -8,6 +9,28 @@ import type {
 import type { ScheduleFrequency } from './TaskSchedulePicker';
 
 export const MAX_PORTFOLIO_HOLDINGS = 25;
+
+export const DELIVERY_CHANNEL_OPTIONS: ReadonlyArray<{
+  value: CustomTaskDeliveryChannel;
+  label: string;
+}> = [
+  { value: 'email', label: '邮箱' },
+  { value: 'feishu', label: '飞书' },
+  { value: 'dingtalk', label: '钉钉' },
+  { value: 'telegram', label: 'Telegram' },
+  { value: 'webhook', label: 'Webhook' },
+];
+
+export const DELIVERY_CHANNEL_LABELS: Record<
+  CustomTaskDeliveryChannel,
+  string
+> = {
+  email: '邮箱',
+  feishu: '飞书',
+  dingtalk: '钉钉',
+  telegram: 'Telegram',
+  webhook: 'Webhook',
+};
 
 export const QUOTE_PROVIDER_LABELS: Record<AShareQuoteProviderName, string> = {
   eastmoney: '东方财富',
@@ -70,6 +93,7 @@ export function createEmptyCustomTaskPayload(): CustomTaskPayload {
       model: '',
       avoidRecentDuplicates: true,
       recentHistoryDays: 3,
+      includePreviousSummary: false,
     },
     delivery: {
       channels: ['email'],
@@ -102,7 +126,10 @@ export function payloadFromSummary(task: CustomTaskSummary): CustomTaskPayload {
       },
       portfolio: normalizePortfolioInput(task.inputs.portfolio),
     },
-    ai: { ...task.ai },
+    ai: {
+      ...task.ai,
+      includePreviousSummary: task.ai.includePreviousSummary ?? false,
+    },
     delivery: {
       ...task.delivery,
       channels: [...task.delivery.channels],
@@ -232,7 +259,8 @@ export function validateCustomTaskDraft(
     return '开启联网搜索时请至少选择 1 个搜索供应商';
   }
   if (!payload.ai.prompt.trim()) return '请填写 AI 分析指令';
-  if (!payload.delivery.emailSubject.trim()) return '请填写邮件标题模板';
+  if (payload.delivery.channels.length === 0) return '请至少选择一种推送渠道';
+  if (!payload.delivery.emailSubject.trim()) return '请填写推送标题模板';
   return null;
 }
 

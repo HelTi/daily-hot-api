@@ -16,6 +16,8 @@ describe('AdminCustomTasksService', () => {
     aiConfigured?: boolean;
     emailInspect?: { ok: true } | { ok: false; message: string };
     fetchQuotes?: jest.Mock;
+    channelStatuses?: Record<string, boolean>;
+    inspectChannel?: jest.Mock;
   }) => {
     const customTaskRepo = {
       countAll: overrides?.countAll ?? jest.fn().mockResolvedValue(0),
@@ -78,6 +80,21 @@ describe('AdminCustomTasksService', () => {
             missingSymbols: [],
           }),
       } as never,
+      overrides?.channelStatuses || overrides?.inspectChannel
+        ? ({
+            getChannelStatuses: () =>
+              overrides?.channelStatuses ?? {
+                email: true,
+                feishu: true,
+                dingtalk: false,
+                telegram: false,
+                webhook: false,
+              },
+            inspectChannel:
+              overrides?.inspectChannel ??
+              jest.fn().mockReturnValue({ ok: true, target: 'ok', config: {} }),
+          } as never)
+        : undefined,
     );
     return { service, customTaskRepo, customTaskRunRepo };
   };
@@ -175,5 +192,44 @@ describe('AdminCustomTasksService', () => {
     expect(preview.totalMarketValue).toBe(150000);
     expect(preview.totalAssetValue).toBe(170000);
     expect(preview.holdings[0].name).toBe('贵州茅台');
+  });
+
+  it('exposes multi-channel capabilities and validates selected channels on run', async () => {
+    const task = {
+      _id: 'ct-multi',
+      name: '多渠道推送任务',
+      delivery: { channels: ['feishu', 'telegram'], emailTo: '' },
+    };
+    const inspectChannel = jest.fn((ch: string) =>
+      ch === 'feishu'
+        ? { ok: true, target: 'https://open.feishu.cn/…', config: {} }
+        : { ok: false, message: '未配置 TELEGRAM_BOT_TOKEN' },
+    );
+
+    const { service } = buildService({
+      findById: jest.fn().mockResolvedValue(task),
+      channelStatuses: {
+        email: false,
+        feishu: true,
+        dingtalk: false,
+        telegram: false,
+        webhook: true,
+      },
+      inspectChannel,
+    });
+
+    expect(service.getCapabilities().providers.channels).toEqual({
+      email: false,
+      feishu: true,
+      dingtalk: false,
+      telegram: false,
+      webhook: true,
+    });
+
+    await expect(
+      service.triggerRun('ct-multi', { sendDelivery: true }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(inspectChannel).toHaveBeenCalledWith('feishu', undefined);
+    expect(inspectChannel).toHaveBeenCalledWith('telegram', undefined);
   });
 });

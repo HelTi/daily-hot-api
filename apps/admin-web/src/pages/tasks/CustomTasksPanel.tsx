@@ -286,7 +286,7 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
               </Button>
             </Tooltip>
             <Popconfirm
-              title={`立即执行「${task.name}」并发送邮件？`}
+              title={`立即执行「${task.name}」并发送推送？`}
               okText="立即执行"
               cancelText="取消"
               disabled={disabled}
@@ -339,14 +339,17 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
   ];
 
   const aiReady = capabilities?.providers.aiConfigured ?? true;
-  const emailReady = capabilities?.providers.emailConfigured ?? true;
+  const anyChannelReady = capabilities
+    ? Object.values(capabilities.providers.channels ?? {}).some(Boolean) ||
+      capabilities.providers.emailConfigured
+    : true;
 
   return (
     <Flex vertical gap={12}>
       <Flex justify="space-between" align="center" wrap gap={8}>
         <Typography.Text type="secondary">
-          面向个人的私有 AI
-          定时助手：支持结合私密上下文、热榜与联网搜索自动生成分析报告并发送到邮箱。
+          面向个人的私有 AI 定时助手：支持结合私密上下文、A
+          股持仓行情、热榜与联网搜索自动生成分析报告并推送到选定渠道。
         </Typography.Text>
         <Button
           type="primary"
@@ -360,7 +363,7 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
         </Button>
       </Flex>
 
-      {(!aiReady || !emailReady) && (
+      {(!aiReady || !anyChannelReady) && (
         <Alert
           type="warning"
           showIcon
@@ -376,9 +379,10 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
                   </a>
                 </span>
               )}
-              {!emailReady && (
+              {!anyChannelReady && (
                 <span>
-                  未完整配置邮箱通知（SMTP / 发件 / 收件），
+                  尚未配置任何推送渠道（邮箱 / 飞书 / 钉钉 / Telegram /
+                  Webhook），
                   <a onClick={() => navigate('/settings?tab=notifications')}>
                     去配置消息通知
                   </a>

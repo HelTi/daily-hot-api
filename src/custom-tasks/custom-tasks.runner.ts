@@ -27,6 +27,7 @@ import type {
   CustomTaskDeliveryResult,
   CustomTaskEvidenceBrief,
   CustomTaskPortfolioSnapshot,
+  CustomTaskPreviousSummaryRef,
 } from './custom-tasks.types';
 import {
   parseAShareSymbol,
@@ -84,8 +85,10 @@ export class CustomTasksRunnerService {
     let evidenceBriefs: CustomTaskEvidenceBrief[] = [];
     let reportTitle: string | undefined;
     let reportTopics: string[] = [];
+    let reportSummary: string | undefined;
     let reportMarkdown: string | undefined;
     let portfolioSnapshot: CustomTaskPortfolioSnapshot | undefined;
+    let previousRunSummary: CustomTaskPreviousSummaryRef | undefined;
     let deliveryResults: CustomTaskDeliveryResult[] = [];
     let searchCalls = 0;
     let modelCalls = 0;
@@ -108,6 +111,12 @@ export class CustomTasksRunnerService {
             since,
             20,
           );
+      }
+
+      if (task.ai.includePreviousSummary) {
+        previousRunSummary =
+          (await this.customTaskRunRepo.findLatestDeliveredSummary(task._id)) ??
+          undefined;
       }
 
       deadlineController.signal.throwIfAborted();
@@ -162,6 +171,9 @@ export class CustomTasksRunnerService {
             prompt: task.ai.prompt,
             privateContext: task.inputs.privateContext,
             ...(portfolioSymbolsSummary ? { portfolioSymbolsSummary } : {}),
+            ...(previousRunSummary
+              ? { previousSummary: previousRunSummary }
+              : {}),
             hintQueries: rawHints,
             recentExcludedTitles,
             maxQueries: task.inputs.webSearch.maxQueries,
@@ -201,7 +213,11 @@ export class CustomTasksRunnerService {
         reportTitle = `${task.name}（无新增内容）`;
         reportMarkdown = '本次未抓取到符合条件的参考内容，已按策略跳过推送。';
         deliveryResults = options.sendDelivery
-          ? [{ channelId: 'email', ok: true, skipped: true }]
+          ? task.delivery.channels.map((channelId) => ({
+              channelId,
+              ok: true,
+              skipped: true,
+            }))
           : [];
         await this.completeRun({
           task,
@@ -214,6 +230,9 @@ export class CustomTasksRunnerService {
           evidenceBriefs,
           reportTitle,
           reportTopics: [],
+          ...(previousRunSummary
+            ? { previousSummaryUsed: true, previousRunSummary }
+            : {}),
           reportMarkdown,
           deliveryResults,
           usage: {
@@ -236,6 +255,7 @@ export class CustomTasksRunnerService {
         ...(portfolioSnapshot
           ? { portfolioMarkdown: portfolioSnapshot.markdownTable }
           : {}),
+        ...(previousRunSummary ? { previousSummary: previousRunSummary } : {}),
         hotItems,
         searchResults,
         recentExcludedTitles,
@@ -248,6 +268,7 @@ export class CustomTasksRunnerService {
 
       reportTitle = generated.title;
       reportTopics = generated.topics;
+      reportSummary = generated.summary;
       const trimmedGeneratedMarkdown = generated.markdown.trim();
       reportMarkdown = portfolioSnapshot
         ? trimmedGeneratedMarkdown.startsWith('## 今日持仓行情与盈亏概览')
@@ -260,7 +281,7 @@ export class CustomTasksRunnerService {
       completionTokens += generated.completionTokens;
 
       let deliveryError: string | undefined;
-      if (options.sendDelivery && task.delivery.channels.includes('email')) {
+      if (options.sendDelivery && task.delivery.channels.length > 0) {
         const subject = replaceSubjectTokens(task.delivery.emailSubject, {
           ...dateTokens,
           title: reportTitle,
@@ -274,15 +295,24 @@ export class CustomTasksRunnerService {
           evidenceCount: evidenceBriefs.length,
         });
 
-        const emailOutcome = await this.notifications.sendCustomReportEmail({
+        deliveryResults = await this.notifications.sendCustomReportToChannels({
+          channels: task.delivery.channels,
           subject,
           text: reportMarkdown,
           html,
           emailTo: task.delivery.emailTo || undefined,
+          metadata: {
+            taskId: task._id,
+            taskName: task.name,
+            runId: run._id,
+            reportTitle,
+          },
         });
-        deliveryResults = [emailOutcome];
-        if (!emailOutcome.ok) {
-          deliveryError = emailOutcome.error ?? '邮件发送失败';
+        const failedChannels = deliveryResults.filter((r) => !r.ok);
+        if (failedChannels.length > 0) {
+          deliveryError = failedChannels
+            .map((r) => `${r.channelId}: ${r.error ?? '推送失败'}`)
+            .join('；');
         }
       }
 
@@ -297,6 +327,10 @@ export class CustomTasksRunnerService {
         evidenceBriefs,
         reportTitle,
         reportTopics,
+        ...(reportSummary ? { reportSummary } : {}),
+        ...(previousRunSummary
+          ? { previousSummaryUsed: true, previousRunSummary }
+          : {}),
         reportMarkdown,
         ...(portfolioSnapshot ? { portfolioSnapshot } : {}),
         deliveryResults,
@@ -326,6 +360,10 @@ export class CustomTasksRunnerService {
         evidenceBriefs,
         ...(reportTitle !== undefined ? { reportTitle } : {}),
         reportTopics,
+        ...(reportSummary !== undefined ? { reportSummary } : {}),
+        ...(previousRunSummary
+          ? { previousSummaryUsed: true, previousRunSummary }
+          : {}),
         ...(reportMarkdown !== undefined ? { reportMarkdown } : {}),
         ...(portfolioSnapshot ? { portfolioSnapshot } : {}),
         deliveryResults,
@@ -517,6 +555,9 @@ export class CustomTasksRunnerService {
     evidenceBriefs: CustomTaskEvidenceBrief[];
     reportTitle?: string;
     reportTopics: string[];
+    reportSummary?: string;
+    previousSummaryUsed?: boolean;
+    previousRunSummary?: CustomTaskPreviousSummaryRef;
     reportMarkdown?: string;
     portfolioSnapshot?: CustomTaskPortfolioSnapshot;
     deliveryResults: CustomTaskDeliveryResult[];
@@ -548,6 +589,15 @@ export class CustomTasksRunnerService {
           ? { reportTitle: input.reportTitle }
           : {}),
         reportTopics: input.reportTopics,
+        ...(input.reportSummary !== undefined
+          ? { reportSummary: input.reportSummary }
+          : {}),
+        ...(input.previousSummaryUsed !== undefined
+          ? { previousSummaryUsed: input.previousSummaryUsed }
+          : {}),
+        ...(input.previousRunSummary !== undefined
+          ? { previousRunSummary: input.previousRunSummary }
+          : {}),
         ...(input.reportMarkdown !== undefined
           ? { reportMarkdown: input.reportMarkdown }
           : {}),

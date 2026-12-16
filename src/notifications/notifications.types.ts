@@ -1,3 +1,7 @@
+/** 推送渠道 ID。 */
+export type NotificationChannelId =
+  'email' | 'feishu' | 'dingtalk' | 'telegram' | 'webhook';
+
 /** 通知事件类型；后续新增推送事件在此扩展。 */
 export type NotificationEvent = 'task_failed' | 'test' | 'custom_task_report';
 
@@ -14,7 +18,7 @@ export interface NotificationMessage {
 
 /** 推送渠道抽象；后续新增 Webhook / 飞书 / 钉钉等只需实现此接口并注册。 */
 export interface NotificationChannel {
-  readonly id: string;
+  readonly id: NotificationChannelId;
   readonly name: string;
   isConfigured(): boolean;
   send(message: NotificationMessage): Promise<void>;
@@ -33,10 +37,28 @@ export interface TaskFailureNotification {
   summary?: Record<string, unknown>;
 }
 
+/** 单个渠道的配置检查结果。 */
+export type NotificationChannelCheck<T = Record<string, unknown>> =
+  | { ok: true; target: string; config: T }
+  | {
+      ok: false;
+      reason: 'unconfigured' | 'invalid';
+      message: string;
+    };
+
+/** 测试单个推送渠道的返回结果。 */
+export interface TestChannelResult {
+  channelId: NotificationChannelId;
+  ok: boolean;
+  target: string;
+  message: string;
+}
+
 /** 单个渠道的投递结果。 */
 export interface NotificationDispatchResult {
-  channelId: string;
+  channelId: NotificationChannelId;
   ok: boolean;
+  recipient?: string;
   error?: string;
 }
 

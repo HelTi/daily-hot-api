@@ -26,6 +26,7 @@ import type {
   AShareExchange,
   AdminCustomTaskQuotePreviewResponse,
   AdminCustomTasksCapabilitiesResponse,
+  CustomTaskDeliveryChannel,
   CustomTaskPayload,
   CustomTaskPortfolioHolding,
   CustomTaskPortfolioHoldingSnapshot,
@@ -44,10 +45,12 @@ import {
   previewCustomTaskQuotes,
   updateCustomTask,
 } from '../../api/admin';
+import { navigate } from '../../router';
 import { TaskSchedulePicker } from './TaskSchedulePicker';
 import {
   COMMON_TIMEZONES,
   CUSTOM_TASK_FREQUENCIES,
+  DELIVERY_CHANNEL_OPTIONS,
   MAX_PORTFOLIO_HOLDINGS,
   QUOTE_PROVIDER_LABELS,
   createEmptyCustomTaskPayload,
@@ -1068,6 +1071,21 @@ export function CustomTaskFormDrawer({
                 天已推送标题喂给 AI 避免重复推荐
               </Typography.Text>
             </Space>
+            <Space wrap>
+              <Switch
+                checked={Boolean(payload.ai.includePreviousSummary)}
+                onChange={(includePreviousSummary) =>
+                  setPayload((prev) => ({
+                    ...prev,
+                    ai: { ...prev.ai, includePreviousSummary },
+                  }))
+                }
+              />
+              <Typography.Text>
+                自动参考上期报告摘要（连续追踪持仓与事件演变，避免重复上期结论）
+              </Typography.Text>
+            </Space>
+
             <Space size={6}>
               <Typography.Text type="secondary">模型覆盖</Typography.Text>
               <Input
@@ -1090,11 +1108,45 @@ export function CustomTaskFormDrawer({
 
         <Flex vertical gap={12}>
           <Typography.Title level={5} style={{ margin: 0 }}>
-            4. 邮件推送设置
+            4. 多渠道推送设置
           </Typography.Title>
           <div>
+            <Flex justify="space-between" align="center" wrap gap={8}>
+              <Typography.Text strong>选择推送渠道（可多选）</Typography.Text>
+              <a onClick={() => navigate('/settings?tab=notifications')}>
+                配置与测试渠道
+              </a>
+            </Flex>
+            <Select<CustomTaskDeliveryChannel[]>
+              mode="multiple"
+              value={payload.delivery.channels}
+              placeholder="请至少选择一种推送渠道"
+              style={{ width: '100%', marginTop: 6 }}
+              options={DELIVERY_CHANNEL_OPTIONS.map((opt) => {
+                const ready =
+                  capabilities?.providers.channels?.[opt.value] ??
+                  (opt.value === 'email'
+                    ? capabilities?.providers.emailConfigured
+                    : undefined);
+                return {
+                  value: opt.value,
+                  label:
+                    ready === undefined
+                      ? opt.label
+                      : `${opt.label}（${ready ? '已配置' : '未配置'}）`,
+                };
+              })}
+              onChange={(channels) =>
+                setPayload((prev) => ({
+                  ...prev,
+                  delivery: { ...prev.delivery, channels },
+                }))
+              }
+            />
+          </div>
+          <div>
             <Typography.Text strong>
-              邮件标题模板（支持 {'{{today}}'} / {'{{title}}'}）
+              推送标题模板（支持 {'{{today}}'} / {'{{title}}'}）
             </Typography.Text>
             <Input
               value={payload.delivery.emailSubject}
@@ -1108,29 +1160,31 @@ export function CustomTaskFormDrawer({
               style={{ marginTop: 6 }}
             />
           </div>
-          <div>
-            <Typography.Text strong>
-              指定收件邮箱（可选，留空继承全局 EMAIL_TO）
-            </Typography.Text>
-            <Input
-              value={payload.delivery.emailTo}
-              maxLength={512}
-              placeholder="例如 user@example.com（多个用英文逗号分隔）"
-              status={fieldErrors['delivery.emailTo'] ? 'error' : undefined}
-              onChange={(e) =>
-                setPayload((prev) => ({
-                  ...prev,
-                  delivery: { ...prev.delivery, emailTo: e.target.value },
-                }))
-              }
-              style={{ marginTop: 6 }}
-            />
-            {fieldErrors['delivery.emailTo'] && (
-              <Typography.Text type="danger" style={{ fontSize: 12 }}>
-                {fieldErrors['delivery.emailTo']}
+          {payload.delivery.channels.includes('email') && (
+            <div>
+              <Typography.Text strong>
+                指定收件邮箱（可选，留空继承全局 EMAIL_TO）
               </Typography.Text>
-            )}
-          </div>
+              <Input
+                value={payload.delivery.emailTo}
+                maxLength={512}
+                placeholder="例如 user@example.com（多个用英文逗号分隔）"
+                status={fieldErrors['delivery.emailTo'] ? 'error' : undefined}
+                onChange={(e) =>
+                  setPayload((prev) => ({
+                    ...prev,
+                    delivery: { ...prev.delivery, emailTo: e.target.value },
+                  }))
+                }
+                style={{ marginTop: 6 }}
+              />
+              {fieldErrors['delivery.emailTo'] && (
+                <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                  {fieldErrors['delivery.emailTo']}
+                </Typography.Text>
+              )}
+            </div>
+          )}
           <Space wrap>
             <Typography.Text strong>无参考材料时：</Typography.Text>
             <Radio.Group

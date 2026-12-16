@@ -218,4 +218,76 @@ describe('NotificationsService', () => {
       });
     });
   });
+
+  describe('multi-channel dispatch & sendTestChannel', () => {
+    it('dispatches custom reports in parallel across email, feishu, and webhook and handles partial failure', async () => {
+      const email = buildChannel();
+      const feishu = {
+        id: 'feishu',
+        name: '飞书机器人',
+        isConfigured: () => true,
+        inspectConfig: () => ({
+          ok: true as const,
+          target: 'https://open.feishu.cn/open-apis/…',
+          config: {},
+        }),
+        send: jest.fn().mockResolvedValue(undefined),
+      };
+      const webhook = {
+        id: 'webhook',
+        name: '自定义 Webhook',
+        isConfigured: () => true,
+        inspectConfig: () => ({
+          ok: true as const,
+          target: 'https://hooks.example.com/notify',
+          config: {},
+        }),
+        send: jest.fn().mockRejectedValue(new Error('HTTP 502')),
+      };
+
+      const service = new NotificationsService(
+        email as never,
+        10_000,
+        feishu as never,
+        undefined,
+        undefined,
+        webhook as never,
+      );
+
+      expect(service.getChannelStatuses()).toEqual({
+        email: true,
+        feishu: true,
+        dingtalk: false,
+        telegram: false,
+        webhook: true,
+      });
+
+      const results = await service.sendCustomReportToChannels({
+        channels: ['email', 'feishu', 'webhook'],
+        subject: '盘后复盘',
+        text: '# 报告',
+        html: '<h1>报告</h1>',
+      });
+      expect(results).toEqual([
+        { channelId: 'email', ok: true, recipient: 'admin@example.com' },
+        {
+          channelId: 'feishu',
+          ok: true,
+          recipient: 'https://open.feishu.cn/open-apis/…',
+        },
+        {
+          channelId: 'webhook',
+          ok: false,
+          recipient: 'https://hooks.example.com/notify',
+          error: 'HTTP 502',
+        },
+      ]);
+
+      await expect(service.sendTestChannel('feishu')).resolves.toMatchObject({
+        channelId: 'feishu',
+        ok: true,
+        target: 'https://open.feishu.cn/open-apis/…',
+      });
+    });
+  });
 });

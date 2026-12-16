@@ -71,4 +71,16 @@ describe('customTaskHelpers', () => {
     expect(formatCurrencyYuan(12500, true)).toBe('+¥12,500.00');
     expect(formatSignedPercent(-1.25)).toBe('-1.25%');
   });
+
+  it('requires at least one delivery channel and preserves includePreviousSummary', () => {
+    const task = createEmptyCustomTaskPayload();
+    task.name = '飞书追踪';
+    task.ai.prompt = '总结进展';
+    task.ai.includePreviousSummary = true;
+    task.delivery.channels = [];
+    expect(validateCustomTaskDraft(task)).toContain('推送渠道');
+
+    task.delivery.channels = ['feishu', 'telegram'];
+    expect(validateCustomTaskDraft(task)).toBeNull();
+  });
 });

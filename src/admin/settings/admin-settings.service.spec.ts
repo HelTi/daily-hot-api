@@ -35,6 +35,14 @@ describe('AdminSettingsService', () => {
     EMAIL_USER: 'sender@example.com',
     EMAIL_PASS: 'baseline-email-pass',
     EMAIL_TO: 'baseline-admin@example.com',
+    FEISHU_WEBHOOK_URL: '',
+    FEISHU_WEBHOOK_SECRET: '',
+    DINGTALK_WEBHOOK_URL: '',
+    DINGTALK_WEBHOOK_SECRET: '',
+    TELEGRAM_BOT_TOKEN: '',
+    TELEGRAM_CHAT_ID: '',
+    WEBHOOK_URL: '',
+    WEBHOOK_SECRET: '',
   };
 
   const configService = {

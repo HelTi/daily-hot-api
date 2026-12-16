@@ -18,6 +18,8 @@ import type {
   AdminHotListInterpretResponse,
   AdminHotListResponse,
   AdminHotListSourcesResponse,
+  AdminNotificationChannelId,
+  AdminNotificationTestChannelResponse,
   AdminNotificationTestEmailResponse,
   AdminSessionInfo,
   AdminSettingsResponse,
@@ -453,6 +455,16 @@ export function sendTestEmail(): Promise<AdminNotificationTestEmailResponse> {
       timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
     },
   );
+}
+
+export function sendTestNotificationChannel(
+  channelId: AdminNotificationChannelId,
+): Promise<AdminNotificationTestChannelResponse> {
+  return request<AdminNotificationTestChannelResponse>('/notifications/test', {
+    method: 'POST',
+    body: { channelId },
+    timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
+  });
 }
 
 /**
