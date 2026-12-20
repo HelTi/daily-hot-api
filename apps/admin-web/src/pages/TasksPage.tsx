@@ -790,7 +790,13 @@ export function TasksPage({
           <Button
             size="small"
             icon={<ReloadOutlined />}
-            loading={activeTab === 'overview' ? tasksLoading : runsLoading}
+            loading={
+              activeTab === 'overview'
+                ? tasksLoading
+                : activeTab === 'runs'
+                  ? runsLoading
+                  : false
+            }
             onClick={handleRefresh}
           >
             刷新

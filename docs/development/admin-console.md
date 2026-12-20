@@ -50,7 +50,7 @@
 - **热榜默认值**（`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`）：下一次热榜请求生效；请求里显式指定 `rss` 的仍以请求为准。
 - **两类简报**（来源、条数、板块、模型、接口地址、重试）：下一次生成任务生效。每次生成在**入口捕获一次只读参数快照**并显式传递，因此生成中途保存不会改变正在跑的这次；本次写库记录的模型名与实际请求一致。
 - **X 帖子**（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）在下一次访客请求、SocialData 调用或同步扫描生效。扫描每轮读取模块开关和密钥，扫描时间和启停由「定时任务」管理。关闭模块后保留已存帖子与监控账号。
-- **消息通知**（邮箱 / 飞书 / 钉钉 / Telegram / 自定义 Webhook 共 12 项配置）在下一次定时任务（`cron`）执行失败告警、自定义定时任务推送或管理后台点击对应测试按钮时生效。所有密钥与 Webhook 地址均支持在线覆盖且**只写不读**，错误响应与日志均做脱敏并内置 SSRF 防护。详情见[消息通知模块](./notifications.md)。
+- **消息通知**（邮箱 / 飞书 / 钉钉 / Telegram / 自定义 Webhook 共 12 项配置）在下一次系统定时任务成功/失败通知、自定义定时任务推送或管理后台点击对应测试按钮时生效。每个系统定时任务可在「定时任务 → 系统任务 → 调度与消息推送」独立配置是否开启成功/失败推送、指定渠道以及是否包含手动触发。所有密钥与 Webhook 地址均支持在线覆盖且**只写不读**，错误响应与日志均做脱敏并内置 SSRF 防护。详情见[消息通知模块](./notifications.md)。
 - 首次读取主库成功之前，依赖快照的业务入口返回 `503`（不会在「未知配置」下开始抓取或生成），Cron 任务跳过本次执行；`/health` 仍保持进程存活探测，发布验收看 `/ready`。
 
 ### 1.4 版本冲突
@@ -179,9 +179,9 @@
 - 平台切换：支持常用/收藏平台快速切换与「全部平台」搜索下拉；收藏平台及详览/精简视图偏好保存在浏览器 `localStorage`，切平台同步更新 `#/hot-live?source=<name>`，并支持一键跳转 `/hot-history?source=<name>`。
 - 榜单筛选与安全：支持来源子分类切换、榜单内关键词搜索与原始排名保留；所有外部链接与缩略图经过 `http(s)` 协议清洗，图片设置 `referrerPolicy="no-referrer"` 且加载失败自动隐藏；AI 解读抽屉的参考资料仅取真实搜索结果。
 
-## 2. 可以在后台修改的 22 个键
+## 2. 可以在后台修改的 30 个键
 
-写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 22 个键，分六组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
+写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 30 个键，分六组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
 
 | 分组 | 键 | 类型与范围 | 生效时机 / 备注 |
 | --- | --- | --- | --- |
@@ -207,10 +207,14 @@
 | 消息通知 | `EMAIL_USER` | 合法邮箱地址（≤254 字符，可留空） | 下一次定时任务失败告警或测试邮件；仅用于 SMTP 登录认证与发件人 |
 | 消息通知 | `EMAIL_PASS` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次定时任务失败告警或测试邮件；响应只返回是否已配置 |
 | 消息通知 | `EMAIL_TO` | 单个或逗号分隔的合法邮箱地址（≤512 字符、最多 20 个，可留空） | 下一次定时任务失败告警或测试邮件；指定接收邮件的管理员邮箱 |
-| 消息通知 | `FEISHU_WEBHOOK_URL` / `FEISHU_WEBHOOK_SECRET` | 飞书 HTTPS Webhook（**只写不读**）与可选签名密钥（**只写不读**） | 下一次定时任务失败告警或自定义任务飞书推送 |
-| 消息通知 | `DINGTALK_WEBHOOK_URL` / `DINGTALK_WEBHOOK_SECRET` | 钉钉 HTTPS Webhook（**只写不读**）与可选加签密钥（**只写不读**） | 下一次定时任务失败告警或自定义任务钉钉推送 |
-| 消息通知 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Bot Token（**只写不读**）与接收数字 ID / `@频道名` | 下一次定时任务失败告警或自定义任务 Telegram 推送 |
-| 消息通知 | `WEBHOOK_URL` / `WEBHOOK_SECRET` | 通用 HTTPS Webhook（**只写不读**）与可选签名密钥（**只写不读**） | 下一次定时任务失败告警或自定义任务 Webhook 推送 |
+| 消息通知 | `FEISHU_WEBHOOK_URL` | 飞书 HTTPS Webhook 地址；**只写不读**（禁止私网/回环 IP） | 下一次定时任务通知、自定义任务或测试飞书 |
+| 消息通知 | `FEISHU_WEBHOOK_SECRET` | 飞书可选签名密钥；**只写不读** | 下一次飞书推送 |
+| 消息通知 | `DINGTALK_WEBHOOK_URL` | 钉钉 HTTPS Webhook 地址；**只写不读**（禁止私网/回环 IP） | 下一次定时任务通知、自定义任务或测试钉钉 |
+| 消息通知 | `DINGTALK_WEBHOOK_SECRET` | 钉钉可选加签密钥；**只写不读** | 下一次钉钉推送 |
+| 消息通知 | `TELEGRAM_BOT_TOKEN` | Telegram Bot Token（`<数字>:<密钥>`）；**只写不读** | 下一次定时任务通知、自定义任务或测试 Telegram |
+| 消息通知 | `TELEGRAM_CHAT_ID` | Telegram 接收数字 ID 或 `@频道名` | 下一次 Telegram 推送 |
+| 消息通知 | `WEBHOOK_URL` | 通用 HTTPS Webhook 地址；**只写不读**（禁止私网/回环 IP） | 下一次定时任务通知、自定义任务或测试 Webhook |
+| 消息通知 | `WEBHOOK_SECRET` | 通用 Webhook 可选 HMAC-SHA256 签名密钥；**只写不读** | 下一次 Webhook 推送 |
 
 几点约定：
 
@@ -562,6 +566,7 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexe
 | `enabled` | 自动执行开关 |
 | `cronExpression` | 服务端编译出的 Cron 表达式 |
 | `timezone` | `null` 表示按调度进程时区执行；继承旧计划时保留原时区 |
+| `notifications` | 可选通知策略 `{ onSuccess, onFailure, channels, includeManual }`；缺省兼容为 `{ onSuccess: false, onFailure: true, channels: [], includeManual: false }` |
 | `revision` | 配置版本，从 1 开始递增；无文档时读版本 0 的启动值 |
 | `createdAt` / `updatedAt` | Mongoose 时间戳 |
 
@@ -573,7 +578,7 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexe
 | --- | --- |
 | `src/task-runs/task.registry.ts` | 任务注册表，包含任务键白名单、展示名、说明及 `staleAfterMinutes` |
 | `src/task-runs/task-runs.service.ts` | 执行记录读写：抢占（先回收 stale 再写 running）、收尾、分页列表、最近记录 |
-| `src/task-runs/task-runs.module.ts` | 只依赖 `DatabaseModule`，由调度器与 `AdminModule` 导入 |
+| `src/task-runs/task-runs.module.ts` | 依赖 `DatabaseModule`、`NotificationsModule` 与 `TaskSchedulesModule`，由调度器与 `AdminModule` 导入 |
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` Schema、索引与查询（`insertRunning` / `finish` / `list` / `reclaimStale`） |
 | `src/task-schedules/`、`src/database/repositories/task-schedule.repository.ts` | 校验和加载调度计划，按版本保存到 `task_schedules`，统一管理各任务 CronJob（默认四个 + 工作流启用后的 `workflow-dispatch`） |
 | `src/admin/tasks/admin-tasks.controller.ts`、`admin-tasks.service.ts`、`src/admin/dto/task.dto.ts` | 任务中心 API，包含概览、调度配置、分页记录和手动触发 |
@@ -599,10 +604,10 @@ task_runs（running） ──> 执行任务 ──> finishRun(success/failed, su
 
 | 方法与路径 | 认证 | 结果 |
 | --- | --- | --- |
-| `GET /api/admin/tasks` | 会话 Cookie | `200` 与 `{ serverTimezone, tasks }`。任务含 `enabled`（实际可自动运行）、`scheduleEnabled`（配置开关）、`scheduleRevision`、`schedulePlan`、`cronExpression`、`timezone`、`nextRunAt` 和 `lastRun` |
+| `GET /api/admin/tasks` | 会话 Cookie | `200` 与 `{ serverTimezone, tasks, notificationChannels? }`。任务含 `enabled`（实际可自动运行）、`scheduleEnabled`（配置开关）、`scheduleRevision`、`schedulePlan`、`cronExpression`、`timezone`、`nextRunAt`、`notifications` 和 `lastRun`；`notificationChannels` 返回 5 个渠道的配置就绪布尔值 |
 | `GET /api/admin/tasks/runs?page=&limit=&taskKey=&status=&trigger=` | 会话 Cookie | `200`，`{ items, total, page, limit }`；`limit` 1–100，默认 20；`trigger` 为 `cron`/`manual` |
 | `POST /api/admin/tasks/schedule/preview` | Cookie + Origin + CSRF | 请求 `{ plan }`，返回 `200` 与 `{ nextRunAt }`（ISO 时间）。预览不保存计划 |
-| `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | 请求 `{ baseRevision, enabled, plan? }`。省略 `plan` 时仅保存开关。成功返回 `200` 与 `{ revision, enabled, cronExpression, timezone }`，字段错误返回 `400`，版本冲突返回 `409 revision_conflict` 和 `currentRevision` |
+| `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | 请求 `{ baseRevision, enabled, plan?, notifications? }`。省略 `plan` 时仅保存开关或通知策略；省略 `notifications` 时沿用现有通知策略。成功返回 `200` 与 `{ revision, enabled, cronExpression, timezone, notifications }`，字段错误返回 `400`，版本冲突返回 `409 revision_conflict` 和 `currentRevision` |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`）；`503` 存储不可用 |
 
 `plan` 以 `frequency` 区分类型。`minutes` 需 `interval`，`hours` 需 `interval` 和 `minute`，`daily` 需 `time`，`weekly` 需 `daysOfWeek` 和 `time`，`monthly` 需 `dayOfMonth` 和 `time`。`time` 使用 `HH:mm`，星期范围是 `0`（周日）至 `6`（周六）。每个分钟间隔须整除一小时，每个小时间隔须整除一天。旧 Cron 无法准确表示时，概览返回 `schedulePlan: null`。
