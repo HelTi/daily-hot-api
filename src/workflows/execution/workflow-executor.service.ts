@@ -62,6 +62,7 @@ export interface ExecuteWorkflowInput {
   /** 可选：已有快照时可从快照直接恢复下游提取（跳过采集）。 */
   resumeSnapshotId?: string | null;
   saveEvidenceSnapshot?: boolean;
+  bypassSearchCache?: boolean;
   signal?: AbortSignal;
   now?: () => Date;
   modelSnapshot?: WorkflowRuntimeModelSnapshot;
@@ -473,6 +474,7 @@ export class WorkflowExecutorService {
             ...params,
             resolvedQueries,
             ...(resolvedTimeRange ? { resolvedTimeRange } : {}),
+            ...(input.bypassSearchCache ? { bypassCache: true } : {}),
           },
           node.inputs.flatMap((id) => {
             const artifact = artifacts.get(id);
@@ -494,6 +496,7 @@ export class WorkflowExecutorService {
           providers: params.providers,
           maxResultsPerQuery: params.maxResultsPerQuery,
           ...(resolvedTimeRange ? { timeRange: resolvedTimeRange } : {}),
+          ...(input.bypassSearchCache ? { bypassCache: true } : {}),
           followUp: params.followUp?.enabled
             ? {
                 enabled: true,
@@ -523,6 +526,25 @@ export class WorkflowExecutorService {
           partialReasonSet.add('candidate_budget_truncated');
         }
         for (const p of params.providers) checkedSourceNames.add(p);
+        const usedProviders = [
+          ...new Set(
+            searchOut.attempts
+              .filter(
+                (a) =>
+                  a.status === 'ok' ||
+                  a.status === 'empty' ||
+                  a.status === 'cached',
+              )
+              .map((a) => a.provider),
+          ),
+        ];
+        const searchDetail = input.bypassSearchCache
+          ? usedProviders.length > 0
+            ? `实时检索（已绕过缓存，命中 ${usedProviders.join(' / ')}）`
+            : '实时检索（已绕过缓存）'
+          : searchOut.cacheHits > 0
+            ? `命中搜索缓存 ${searchOut.cacheHits} 次`
+            : undefined;
         recordAcquisition(searchOut.items, {
           nodeId,
           kind: node.kind,
@@ -532,6 +554,7 @@ export class WorkflowExecutorService {
               ? 'ok'
               : 'empty',
           candidateCount: searchOut.items.length,
+          ...(searchDetail ? { detail: searchDetail } : {}),
         });
         continue;
       }

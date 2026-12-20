@@ -120,4 +120,79 @@ describe('Workflow P0 time-context & search freshness', () => {
       timeRange: 'week',
     });
   });
+
+  it('uses cache by default and bypasses/refreshes cache when bypassCache is true', async () => {
+    const cacheStore = new Map<string, unknown>();
+    const cacheService = {
+      get: jest.fn((key: string) => Promise.resolve(cacheStore.get(key))),
+      set: jest.fn((key: string, val: unknown) => {
+        cacheStore.set(key, val);
+        return Promise.resolve();
+      }),
+    };
+
+    let callSeq = 0;
+    const tavilySearchMock = jest.fn(() => {
+      callSeq += 1;
+      return Promise.resolve([
+        {
+          title: `Result #${callSeq}`,
+          url: `https://example.com/item-${callSeq}`,
+          content: `content #${callSeq}`,
+        },
+      ]);
+    });
+    const tavilyMock: SearchProvider = {
+      name: 'tavily',
+      isConfigured: () => true,
+      search: tavilySearchMock,
+    };
+    const deepseekMock: SearchProvider = {
+      name: 'deepseek',
+      isConfigured: () => false,
+      search: jest.fn(),
+    };
+
+    const connector = new WorkflowSearchConnector(
+      tavilyMock as never,
+      deepseekMock as never,
+      cacheService as never,
+    );
+
+    const now = new Date('2026-12-20T04:50:00.000Z');
+    const baseInput = {
+      queries: ['上证指数 最新收盘'],
+      providers: ['tavily' as const],
+      maxResultsPerQuery: 8,
+      timeRange: 'week' as const,
+      now,
+      reserveSearchCall: () => Promise.resolve({ allowed: true }),
+    };
+
+    const first = await connector.execute(baseInput);
+    expect(tavilySearchMock).toHaveBeenCalledTimes(1);
+    expect(first.cacheHits).toBe(0);
+    expect(first.items[0].title).toBe('Result #1');
+
+    // 第二次默认命中缓存，不重复调用上游
+    const cached = await connector.execute(baseInput);
+    expect(tavilySearchMock).toHaveBeenCalledTimes(1);
+    expect(cached.cacheHits).toBe(1);
+    expect(cached.items[0].title).toBe('Result #1');
+
+    // 传入 bypassCache: true 跳过缓存并刷新缓存
+    const bypassed = await connector.execute({
+      ...baseInput,
+      bypassCache: true,
+    });
+    expect(tavilySearchMock).toHaveBeenCalledTimes(2);
+    expect(bypassed.cacheHits).toBe(0);
+    expect(bypassed.items[0].title).toBe('Result #2');
+
+    // 随后默认查询应命中刷新后的新结果
+    const refreshed = await connector.execute(baseInput);
+    expect(tavilySearchMock).toHaveBeenCalledTimes(2);
+    expect(refreshed.cacheHits).toBe(1);
+    expect(refreshed.items[0].title).toBe('Result #2');
+  });
 });

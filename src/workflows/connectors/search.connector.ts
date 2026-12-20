@@ -33,6 +33,7 @@ export interface WorkflowSearchInput {
   providers: SearchProviderName[];
   maxResultsPerQuery?: number;
   timeRange?: SearchTimeRange;
+  bypassCache?: boolean;
   followUp?: {
     enabled: boolean;
     allowedPrefixes?: readonly string[];
@@ -116,25 +117,27 @@ export class WorkflowSearchConnector {
           input.maxResultsPerQuery,
           input.timeRange,
         );
-        const cached = await this.readCache(cacheKey);
-        if (cached !== null) {
-          cacheHits += 1;
-          const { added, filtered } = this.appendResults(
-            cached,
-            providerName,
-            input.now,
-            seenUrls,
-            items,
-          );
-          filteredInvalidCount += filtered;
-          attempts.push({
-            query,
-            provider: providerName,
-            status: 'cached',
-            resultCount: added,
-            filteredCount: filtered,
-          });
-          return true;
+        if (!input.bypassCache) {
+          const cached = await this.readCache(cacheKey);
+          if (cached !== null) {
+            cacheHits += 1;
+            const { added, filtered } = this.appendResults(
+              cached,
+              providerName,
+              input.now,
+              seenUrls,
+              items,
+            );
+            filteredInvalidCount += filtered;
+            attempts.push({
+              query,
+              provider: providerName,
+              status: 'cached',
+              resultCount: added,
+              filteredCount: filtered,
+            });
+            return true;
+          }
         }
 
         const reservation = await input.reserveSearchCall(callIndex);
