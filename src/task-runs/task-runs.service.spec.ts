@@ -282,6 +282,82 @@ describe('TaskRunsService', () => {
 
       expect(notifications.notifyTaskFailure).not.toHaveBeenCalled();
     });
+
+    it('respects per-task notification policy for success, failure, channels, and manual runs', async () => {
+      const customNotifications = {
+        notifyTaskFailure: jest.fn().mockResolvedValue(undefined),
+        notifyTaskSuccess: jest.fn().mockResolvedValue(undefined),
+      };
+      const taskSchedules = {
+        getNotificationSettings: jest.fn(),
+      };
+      const policyService = new TaskRunsService(
+        repository as never,
+        customNotifications as never,
+        taskSchedules as never,
+      );
+
+      // 开启成功推送 + 指定渠道
+      taskSchedules.getNotificationSettings.mockReturnValue({
+        onSuccess: true,
+        onFailure: true,
+        channels: ['feishu'],
+        includeManual: false,
+      });
+      await policyService.finishRun(
+        buildRun({ id: 'cron-ok-1', trigger: 'cron' }),
+        { status: 'success', summary: { succeeded: 10 } },
+      );
+      expect(customNotifications.notifyTaskSuccess).toHaveBeenCalledWith({
+        taskKey: 'hot-data-fetch',
+        taskLabel: '热榜抓取',
+        runId: 'cron-ok-1',
+        trigger: 'cron',
+        startedAt: new Date('2026-11-29T09:59:00.000Z'),
+        finishedAt: now,
+        durationMs: 60_000,
+        summary: { succeeded: 10 },
+        channels: ['feishu'],
+      });
+
+      // includeManual=false 时手动触发成功/失败都不推送
+      customNotifications.notifyTaskSuccess.mockClear();
+      await policyService.finishRun(
+        buildRun({ id: 'manual-ok-1', trigger: 'manual' }),
+        { status: 'success' },
+      );
+      await policyService.finishRun(
+        buildRun({ id: 'manual-fail-1', trigger: 'manual' }),
+        { status: 'failed', error: 'err' },
+      );
+      expect(customNotifications.notifyTaskSuccess).not.toHaveBeenCalled();
+      expect(customNotifications.notifyTaskFailure).not.toHaveBeenCalled();
+
+      // 关闭失败告警 + 开启手动触发推送
+      taskSchedules.getNotificationSettings.mockReturnValue({
+        onSuccess: true,
+        onFailure: false,
+        channels: ['email', 'webhook'],
+        includeManual: true,
+      });
+      await policyService.finishRun(
+        buildRun({ id: 'cron-fail-muted', trigger: 'cron' }),
+        { status: 'failed', error: 'muted' },
+      );
+      expect(customNotifications.notifyTaskFailure).not.toHaveBeenCalled();
+
+      await policyService.finishRun(
+        buildRun({ id: 'manual-ok-2', trigger: 'manual' }),
+        { status: 'success' },
+      );
+      expect(customNotifications.notifyTaskSuccess).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: 'manual-ok-2',
+          trigger: 'manual',
+          channels: ['email', 'webhook'],
+        }),
+      );
+    });
   });
 
   describe('recordWorkflowTerminalAudit', () => {

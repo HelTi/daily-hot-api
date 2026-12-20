@@ -331,15 +331,28 @@ export interface AdminTaskRun {
   error?: string;
 }
 
+export interface TaskScheduleNotifications {
+  /** 执行成功时发送通知（默认 false）。 */
+  onSuccess: boolean;
+  /** 执行失败时发送通知（默认 true）。 */
+  onFailure: boolean;
+  /** 指定推送渠道；为空数组时向全部已配置渠道推送。 */
+  channels: AdminNotificationChannelId[];
+  /** 管理员手动触发完成时是否同样推送（默认 false，仅 cron 自动调度）。 */
+  includeManual: boolean;
+}
+
 export interface TaskScheduleSettings {
   enabled: boolean;
   cronExpression: string;
   /** null 表示使用调度进程的时区。 */
   timezone: string | null;
+  notifications?: TaskScheduleNotifications;
 }
 
 export interface AdminTaskSchedule extends TaskScheduleSettings {
   revision: number;
+  notifications: TaskScheduleNotifications;
 }
 
 export type TaskSchedulePlan =
@@ -352,8 +365,10 @@ export type TaskSchedulePlan =
 export interface AdminTaskSchedulePatch {
   baseRevision: number;
   enabled: boolean;
-  /** 省略时只切换启停。提供计划时按服务器时间执行。 */
+  /** 省略时只切换启停或更新通知策略。提供计划时按服务器时间执行。 */
   plan?: TaskSchedulePlan;
+  /** 省略时保留现有通知策略。 */
+  notifications?: TaskScheduleNotifications;
 }
 
 export interface AdminTaskSchedulePreview {
@@ -378,6 +393,8 @@ export interface AdminTaskSummary {
   schedulePlan: TaskSchedulePlan | null;
   /** 下一次自动执行时间（ISO），没有可运行的调度时为 null。 */
   nextRunAt: string | null;
+  /** 该任务的消息通知策略。 */
+  notifications: TaskScheduleNotifications;
   lastRun: AdminTaskRun | null;
 }
 
@@ -385,6 +402,7 @@ export interface AdminTaskSummary {
 export interface AdminTasksResponse {
   serverTimezone: string;
   tasks: AdminTaskSummary[];
+  notificationChannels?: Record<AdminNotificationChannelId, boolean>;
 }
 
 /** 执行记录列表的查询参数。 */

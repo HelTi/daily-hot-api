@@ -2,7 +2,7 @@
 
 消息通知模块（`src/notifications/`）负责在系统关键事件发生时向已配置的推送渠道分发消息，服务于：
 
-- **定时任务失败告警**：`cron` 调度任务或自定义任务失败时，向全部已配置的推送渠道发送告警；
+- **定时任务通知**：支持在「定时任务 → 系统任务 → 调度与消息推送」按任务独立配置执行成功 / 执行失败推送、指定推送渠道（留空为全部已配置渠道）及是否包含手动触发；默认开启失败告警（`onFailure: true`）、关闭成功推送（`onSuccess: false`）、仅自动调度触发（`includeManual: false`）。
 - **自定义定时任务报告**：按任务选定的推送渠道（可多选）并行投递 Markdown / HTML 分析报告。
 
 模块按**渠道抽象 + 统一分发服务**设计，当前内置 **邮箱（`email`）、飞书（`feishu`）、钉钉（`dingtalk`）、Telegram（`telegram`）、自定义 Webhook（`webhook`）** 五大渠道，全部可通过「配置 → 运行时配置 → 消息通知」在线维护与逐渠道发送测试消息。
@@ -12,11 +12,15 @@
 ### 1.1 触发条件
 
 - 由 `TaskRunsService` 在任务收尾时统一触发：
-  - `finishRun()`：当 `status === 'failed'`、`trigger === 'cron'` 且数据库更新确认该任务仍处于 `running`（`repository.finish()` 返回非空）时触发。若写库失败抛出异常，仍保留通知尝试；若记录已被其他进程抢占/超时回收（`repository.finish()` 返回 `null`），则跳过以避免重复告警。
-  - `recordWorkflowTerminalAudit()` / `recordCustomTaskTerminalAudit()`：当自定义简报工作流或自定义定时任务回填终态审计记录为 `written`、`trigger === 'cron'` 且 `status === 'failed'` 时触发。
-- **不触发告警的场景**：
-  - 管理员在后台点击「立即运行」或「试跑预览」（`manual` / `preview`）失败时不发告警。
-  - 任务执行成功（`status === 'success'`）时不发告警。
+  - `finishRun()`：当数据库更新确认该任务仍处于 `running`（`repository.finish()` 返回非空，或写库异常仍保留通知尝试）时，读取 `TaskSchedulesService.getNotificationSettings(taskKey)` 策略：
+    - 触发方式校验：`trigger === 'cron'` 或策略开启 `includeManual === true`。
+    - `status === 'failed'` 且 `onFailure === true` 时调用 `notifyTaskFailure()`（走 10 分钟冷却）；
+    - `status === 'success'` 且 `onSuccess === true` 时调用 `notifyTaskSuccess()`（不走冷却）；
+    - 策略配置了 `channels`（非空数组）时仅向选定且已配置的渠道推送，留空则向全部已配置渠道推送。
+  - `recordWorkflowTerminalAudit()` / `recordCustomTaskTerminalAudit()`：当自定义简报工作流或自定义定时任务回填终态审计记录为 `written`、`trigger === 'cron'` 且 `status === 'failed'` 时触发失败告警。
+- **不触发通知的场景**：
+  - 记录已被其他进程抢占/超时回收（`repository.finish()` 返回 `null`）时跳过，避免重复通知。
+  - 任务策略未开启对应结果事件或未开启 `includeManual` 时的手动触发。
   - 通知分发采用异步触发且内部捕获全部异常，**不会**阻塞调度器释放任务锁或影响任务结果落库。
 
 ### 1.2 防重复冷却

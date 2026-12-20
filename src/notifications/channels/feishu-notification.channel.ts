@@ -104,7 +104,12 @@ export class FeishuNotificationChannel implements NotificationChannel {
             tag: 'plain_text',
             content: message.subject.slice(0, 120),
           },
-          template: message.event === 'task_failed' ? 'red' : 'blue',
+          template:
+            message.event === 'task_failed'
+              ? 'red'
+              : message.event === 'task_succeeded'
+                ? 'green'
+                : 'blue',
         },
         elements: [
           {

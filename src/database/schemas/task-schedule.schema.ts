@@ -1,4 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { SchemaTypes } from 'mongoose';
+import type { TaskScheduleNotifications } from '../../admin/contracts';
 
 @Schema({
   collection: 'task_schedules',
@@ -19,6 +21,9 @@ export class TaskSchedule {
 
   @Prop({ type: String, default: null })
   timezone: string | null;
+
+  @Prop({ type: SchemaTypes.Mixed, default: undefined })
+  notifications?: TaskScheduleNotifications;
 
   @Prop({ required: true })
   revision: number;

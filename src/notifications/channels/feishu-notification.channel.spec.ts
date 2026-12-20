@@ -67,4 +67,36 @@ describe('FeishuNotificationChannel', () => {
       channel.send({ event: 'test', subject: '测试', text: '正文' }, failPost),
     ).rejects.toThrow('飞书返回错误码 19021：bad ***');
   });
+
+  it('uses red template for task_failed, green for task_succeeded, and blue for custom_task_report', async () => {
+    const channel = new FeishuNotificationChannel(
+      buildRuntimeSettings({
+        FEISHU_WEBHOOK_URL: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc',
+        FEISHU_WEBHOOK_SECRET: '',
+      }) as never,
+    );
+    const postFn = jest.fn().mockResolvedValue({
+      statusCode: 200,
+      bodyText: JSON.stringify({ code: 0, msg: 'success' }),
+    });
+
+    const cases = [
+      { event: 'task_failed' as const, template: 'red' },
+      { event: 'task_succeeded' as const, template: 'green' },
+      { event: 'custom_task_report' as const, template: 'blue' },
+    ];
+    for (const item of cases) {
+      await channel.send(
+        { event: item.event, subject: '主题', text: '正文' },
+        postFn,
+      );
+      const [req] = postFn.mock.calls[postFn.mock.calls.length - 1] as [
+        { body: string },
+      ];
+      const parsed = JSON.parse(req.body) as {
+        card: { header: { template: string } };
+      };
+      expect(parsed.card.header.template).toBe(item.template);
+    }
+  });
 });

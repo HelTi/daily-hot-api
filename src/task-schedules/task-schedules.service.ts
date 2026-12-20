@@ -17,6 +17,7 @@ import type {
   AdminTaskSchedule,
   AdminTaskSchedulePatch,
   AdminTaskSchedulePreview,
+  TaskScheduleNotifications,
   TaskSchedulePlan,
   TaskScheduleSettings,
 } from '../admin/contracts';
@@ -24,6 +25,13 @@ import { TaskScheduleRepository } from '../database/repositories/task-schedule.r
 import type { TaskSchedule } from '../database/schemas/task-schedule.schema';
 import type { ScheduledTaskKey } from '../task-runs/task.registry';
 import { computeNextRunAt } from './cron-next-run';
+import {
+  cloneDefaultTaskNotifications,
+  normalizeTaskNotifications,
+  sameTaskNotifications,
+  validateStoredTaskNotifications,
+  validateTaskNotifications,
+} from './task-schedule-notifications';
 import { compileSchedulePlan } from './task-schedule-plan';
 
 const REFRESH_INTERVAL_MS = 15_000;
@@ -115,11 +123,19 @@ export class TaskSchedulesService
         : null;
     return {
       ...task.settings,
+      notifications: normalizeTaskNotifications(task.settings.notifications),
       revision: task.stored?.revision ?? 0,
       active: nextRunAt !== null,
       cronJobExists: !!task.job,
       nextRunAt,
     };
+  }
+
+  /** 读取任务当前生效的通知策略；任务未登记时安全回退默认值。 */
+  getNotificationSettings(key: ScheduledTaskKey): TaskScheduleNotifications {
+    const task = this.tasks.get(key);
+    if (!task) return cloneDefaultTaskNotifications();
+    return normalizeTaskNotifications(task.settings.notifications);
   }
 
   isEnabled(key: ScheduledTaskKey): boolean {
@@ -150,6 +166,10 @@ export class TaskSchedulesService
   ): Promise<AdminTaskSchedule> {
     const cronExpression =
       input.plan === undefined ? null : requireCron(input.plan);
+    const validatedNotifications =
+      input.notifications === undefined
+        ? undefined
+        : validateTaskNotifications(input.notifications);
     return this.serialize(async () => {
       if (this.mode !== 'manage' || !this.ready || this.closed) {
         throw new ServiceUnavailableException({
@@ -162,16 +182,20 @@ export class TaskSchedulesService
         cronExpression === null &&
         input.baseRevision !== (task.stored?.revision ?? 0)
       ) {
-        // 单独切换开关时，从编辑者看到的配置版本继承原时间和时区。
+        // 单独切换开关或更新通知策略时，从编辑者看到的配置版本继承原时间和时区。
         await this.readAndApply();
         if (input.baseRevision !== (task.stored?.revision ?? 0)) {
           throw revisionConflict(task);
         }
       }
+      const notifications =
+        validatedNotifications ??
+        normalizeTaskNotifications(task.settings.notifications);
       const settings = validateSchedule({
         enabled: input.enabled,
         cronExpression: cronExpression ?? task.settings.cronExpression,
         timezone: cronExpression === null ? task.settings.timezone : null,
+        notifications,
       });
       const saved = await this.repository.save(
         key,
@@ -184,7 +208,11 @@ export class TaskSchedulesService
       }
       task.stored = saved;
       this.apply(task, settings);
-      return { ...settings, revision: saved.revision };
+      return {
+        ...settings,
+        notifications,
+        revision: saved.revision,
+      };
     });
   }
 
@@ -354,7 +382,8 @@ function sameOverride(
     a?.revision === b?.revision &&
     a?.enabled === b?.enabled &&
     a?.cronExpression === b?.cronExpression &&
-    a?.timezone === b?.timezone
+    a?.timezone === b?.timezone &&
+    sameTaskNotifications(a?.notifications, b?.notifications)
   );
 }
 
@@ -368,7 +397,13 @@ function validateStored(record: TaskSchedule): TaskScheduleSettings {
   ) {
     throw new Error(`定时任务配置不兼容 ${record._id}`);
   }
-  return validateSchedule(record);
+  const notifications = validateStoredTaskNotifications(record.notifications);
+  return validateSchedule({
+    enabled: record.enabled,
+    cronExpression: record.cronExpression,
+    timezone: record.timezone,
+    notifications,
+  });
 }
 
 function validateSchedule(
@@ -376,10 +411,13 @@ function validateSchedule(
 ): TaskScheduleSettings {
   const cronExpression = settings.cronExpression.trim();
   const timezone = settings.timezone?.trim() ?? null;
+  const notifications = normalizeTaskNotifications(settings.notifications);
   // 停用的任务不参与调度，允许保留不可执行的旧 Cron（例如历史 env 值），
   // 重新启用时再由 update() 校验；否则一个停用任务的坏表达式会让它永远
   // 无法在后台改回可用状态。
-  if (!settings.enabled) return { enabled: false, cronExpression, timezone };
+  if (!settings.enabled) {
+    return { enabled: false, cronExpression, timezone, notifications };
+  }
   if (timezone !== null) {
     try {
       if (!timezone) throw new Error();
@@ -391,7 +429,7 @@ function validateSchedule(
   if (!computeNextRunAt(cronExpression, timezone)) {
     throw invalidSchedule('这个计划没有可执行的时间，请重新选择');
   }
-  return { enabled: settings.enabled, cronExpression, timezone };
+  return { enabled: settings.enabled, cronExpression, timezone, notifications };
 }
 
 function requireCron(plan: TaskSchedulePlan): string {

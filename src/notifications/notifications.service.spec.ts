@@ -289,5 +289,84 @@ describe('NotificationsService', () => {
         target: 'https://open.feishu.cn/open-apis/…',
       });
     });
+
+    it('sends task success notifications with green HTML, no cooldown, and respects target channels', async () => {
+      const emailSend = jest.fn().mockResolvedValue(undefined);
+      const email = buildChannel({ send: emailSend });
+      const feishuSend = jest.fn().mockResolvedValue(undefined);
+      const feishu = {
+        id: 'feishu',
+        name: '飞书机器人',
+        isConfigured: () => true,
+        inspectConfig: () => ({
+          ok: true as const,
+          target: 'https://open.feishu.cn/open-apis/…',
+          config: {},
+        }),
+        send: feishuSend,
+      };
+      const service = new NotificationsService(
+        email as never,
+        60_000,
+        feishu as never,
+      );
+
+      const successPayload = {
+        taskKey: 'hot-data-fetch',
+        taskLabel: '热榜抓取',
+        runId: 'run-ok-1',
+        trigger: 'cron' as const,
+        startedAt: new Date('2026-12-20T04:00:00.000Z'),
+        finishedAt: new Date('2026-12-20T04:00:12.000Z'),
+        durationMs: 12_000,
+        summary: { note: '<img src=x onerror=1>' },
+        channels: ['email' as const],
+      };
+
+      await service.notifyTaskSuccess(successPayload);
+      await service.notifyTaskSuccess({ ...successPayload, runId: 'run-ok-2' });
+
+      // 仅发送给指定渠道 email，不走失败冷却期
+      expect(emailSend).toHaveBeenCalledTimes(2);
+      expect(feishuSend).not.toHaveBeenCalled();
+
+      const [msg] = emailSend.mock.calls[0];
+      expect(msg.event).toBe('task_succeeded');
+      expect(msg.subject).toBe('[Daily Hot API] 定时任务成功：热榜抓取');
+      expect(msg.text).toContain('定时任务执行成功：热榜抓取');
+      expect(msg.html).toContain('#389e0d');
+      expect(msg.html).toContain('&lt;img src=x onerror=1&gt;');
+      expect(msg.html).not.toContain('<img');
+
+      // 失败通知也遵循指定 channels
+      await service.notifyTaskFailure(buildFailure({ channels: ['feishu'] }));
+      expect(feishuSend).toHaveBeenCalledTimes(1);
+      expect(emailSend).toHaveBeenCalledTimes(2);
+    });
+
+    it('never throws when notifyTaskSuccess encounters a channel error', async () => {
+      const email = buildChannel({
+        send: jest.fn().mockRejectedValue(new Error('smtp down')),
+      });
+      const service = new NotificationsService(email as never);
+      const errorLog = jest
+        .spyOn((service as any).logger, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(
+        service.notifyTaskSuccess({
+          taskKey: 'daily-brief',
+          taskLabel: '每日简报',
+          runId: 'run-ok-err',
+          trigger: 'manual',
+          startedAt: new Date('2026-12-20T04:00:00.000Z'),
+          finishedAt: new Date('2026-12-20T04:00:10.000Z'),
+          durationMs: 10_000,
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(errorLog).toHaveBeenCalled();
+      errorLog.mockRestore();
+    });
   });
 });

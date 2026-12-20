@@ -18,6 +18,7 @@ import {
   NotificationDispatchResult,
   NotificationMessage,
   TaskFailureNotification,
+  TaskSuccessNotification,
   TestChannelResult,
   TestEmailResult,
 } from './notifications.types';
@@ -54,13 +55,32 @@ export class NotificationsService {
     this.channelMap = new Map(registered.map((ch) => [ch.id, ch]));
   }
 
-  /** 向所有已配置的渠道发送通知。 */
+  /** 根据可选渠道白名单解析当前已配置且可用的渠道实例。 */
+  private resolveActiveChannels(
+    targetChannels?: readonly NotificationChannelId[],
+  ): NotificationChannel[] {
+    if (targetChannels && targetChannels.length > 0) {
+      const seen = new Set<NotificationChannelId>();
+      const matched: NotificationChannel[] = [];
+      for (const id of targetChannels) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const channel = this.channelMap.get(id);
+        if (channel && channel.isConfigured()) {
+          matched.push(channel);
+        }
+      }
+      return matched;
+    }
+    return this.channels.filter((channel) => channel.isConfigured());
+  }
+
+  /** 向所有已配置（或指定子集）渠道发送通知。 */
   async notify(
     message: NotificationMessage,
+    targetChannels?: readonly NotificationChannelId[],
   ): Promise<NotificationDispatchResult[]> {
-    const activeChannels = this.channels.filter((channel) =>
-      channel.isConfigured(),
-    );
+    const activeChannels = this.resolveActiveChannels(targetChannels);
     if (activeChannels.length === 0) {
       return [];
     }
@@ -93,10 +113,14 @@ export class NotificationsService {
    */
   async notifyTaskFailure(payload: TaskFailureNotification): Promise<void> {
     try {
-      const activeChannels = this.channels.filter((channel) =>
-        channel.isConfigured(),
-      );
+      const activeChannels = this.resolveActiveChannels(payload.channels);
       if (activeChannels.length === 0) {
+        if (payload.channels && payload.channels.length > 0) {
+          this.logger.warn(
+            `跳过定时任务失败通知（${payload.taskKey}）：所选渠道（${payload.channels.join(', ')}）均未就绪`,
+          );
+          return;
+        }
         const emailCheck = this.emailChannel.inspectConfig();
         if (!emailCheck.ok && emailCheck.reason !== 'unconfigured') {
           this.logger.warn(
@@ -120,7 +144,7 @@ export class NotificationsService {
       }
 
       const message = buildTaskFailureMessage(payload);
-      const results = await this.notify(message);
+      const results = await this.notify(message, payload.channels);
 
       let anySucceeded = false;
       for (const result of results) {
@@ -142,6 +166,53 @@ export class NotificationsService {
     } catch (error) {
       this.logger.error(
         `处理定时任务失败告警异常（${payload.taskKey}）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * 发送定时任务成功通知。
+   *
+   * 永不向上抛错，避免通知异常干扰任务状态收敛或定时调度。
+   */
+  async notifyTaskSuccess(payload: TaskSuccessNotification): Promise<void> {
+    try {
+      const activeChannels = this.resolveActiveChannels(payload.channels);
+      if (activeChannels.length === 0) {
+        if (payload.channels && payload.channels.length > 0) {
+          this.logger.warn(
+            `跳过定时任务成功通知（${payload.taskKey}）：所选渠道（${payload.channels.join(', ')}）均未就绪`,
+          );
+          return;
+        }
+        const emailCheck = this.emailChannel.inspectConfig();
+        if (!emailCheck.ok && emailCheck.reason !== 'unconfigured') {
+          this.logger.warn(
+            `跳过定时任务成功邮件通知（${payload.taskKey}）：${emailCheck.message}`,
+          );
+        }
+        return;
+      }
+
+      const message = buildTaskSuccessMessage(payload);
+      const results = await this.notify(message, payload.channels);
+
+      for (const result of results) {
+        if (result.ok) {
+          this.logger.log(
+            `已通过 ${result.channelId} 发送定时任务成功通知（${payload.taskKey}/${payload.runId}）`,
+          );
+        } else {
+          this.logger.error(
+            `通过 ${result.channelId} 发送定时任务成功通知失败（${payload.taskKey}/${payload.runId}）：${result.error ?? '未知错误'}`,
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error(
+        `处理定时任务成功通知异常（${payload.taskKey}）：${
           error instanceof Error ? error.message : String(error)
         }`,
       );
@@ -570,6 +641,84 @@ function buildTaskFailureMessage(
   return {
     event: 'task_failed',
     subject: `[Daily Hot API] 定时任务失败：${payload.taskLabel}`,
+    text: lines.join('\n'),
+    html,
+    metadata: {
+      taskKey: payload.taskKey,
+      runId: payload.runId,
+      trigger: payload.trigger,
+    },
+  };
+}
+
+function buildTaskSuccessMessage(
+  payload: TaskSuccessNotification,
+): NotificationMessage {
+  const triggerText =
+    payload.trigger === 'cron' ? '定时调度 (cron)' : '手动触发 (manual)';
+  const startedAtText = formatDateTime(payload.startedAt);
+  const finishedAtText = formatDateTime(payload.finishedAt);
+  const durationText = formatDuration(payload.durationMs);
+  const summaryText = formatSummary(payload.summary);
+
+  const lines = [
+    `定时任务执行成功：${payload.taskLabel}`,
+    '',
+    `任务名称：${payload.taskLabel}`,
+    `任务标识：${payload.taskKey}`,
+    `执行 ID：${payload.runId}`,
+    `触发方式：${triggerText}`,
+    `开始时间：${startedAtText}`,
+    `结束时间：${finishedAtText}`,
+    `执行耗时：${durationText}`,
+  ];
+  if (summaryText) {
+    lines.push('', '执行摘要：', summaryText);
+  }
+
+  const rows: Array<[string, string]> = [
+    ['任务名称', payload.taskLabel],
+    ['任务标识', payload.taskKey],
+    ['执行 ID', payload.runId],
+    ['触发方式', triggerText],
+    ['开始时间', startedAtText],
+    ['结束时间', finishedAtText],
+    ['执行耗时', durationText],
+  ];
+
+  const htmlRows = rows
+    .map(
+      ([label, value]) =>
+        `<tr>` +
+        `<td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;color:#666;width:110px;vertical-align:top;">${escapeHtml(label)}</td>` +
+        `<td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;color:#222;word-break:break-word;">${escapeHtml(value)}</td>` +
+        `</tr>`,
+    )
+    .join('');
+
+  const summaryHtml = summaryText
+    ? `<div style="margin-top:16px;">` +
+      `<div style="font-size:13px;font-weight:600;color:#555;margin-bottom:6px;">执行摘要</div>` +
+      `<pre style="margin:0;padding:12px;background:#f7f8fa;border:1px solid #e8eaed;border-radius:6px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;">${escapeHtml(summaryText)}</pre>` +
+      `</div>`
+    : '';
+
+  const html =
+    `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#222;">` +
+    `<div style="border:1px solid #b7eb8f;background:#f6ffed;border-radius:8px;padding:16px 20px;margin-bottom:16px;">` +
+    `<div style="font-size:16px;font-weight:600;color:#389e0d;">Daily Hot API 定时任务执行成功</div>` +
+    `<div style="font-size:14px;color:#434343;margin-top:4px;">${escapeHtml(payload.taskLabel)}（${escapeHtml(payload.taskKey)}）</div>` +
+    `</div>` +
+    `<table style="width:100%;border-collapse:collapse;font-size:14px;background:#fff;border:1px solid #f0f0f0;border-radius:8px;">` +
+    `<tbody>${htmlRows}</tbody>` +
+    `</table>` +
+    summaryHtml +
+    `<p style="margin-top:20px;font-size:12px;color:#8c8c8c;">此邮件由 Daily Hot API 自动发送，请前往管理后台「定时任务」查看完整执行记录。</p>` +
+    `</div>`;
+
+  return {
+    event: 'task_succeeded',
+    subject: `[Daily Hot API] 定时任务成功：${payload.taskLabel}`,
     text: lines.join('\n'),
     html,
     metadata: {

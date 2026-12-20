@@ -3,7 +3,8 @@ export type NotificationChannelId =
   'email' | 'feishu' | 'dingtalk' | 'telegram' | 'webhook';
 
 /** 通知事件类型；后续新增推送事件在此扩展。 */
-export type NotificationEvent = 'task_failed' | 'test' | 'custom_task_report';
+export type NotificationEvent =
+  'task_failed' | 'task_succeeded' | 'test' | 'custom_task_report';
 
 /** 统一的通知消息体，由各个推送渠道各自渲染或投递。 */
 export interface NotificationMessage {
@@ -24,8 +25,8 @@ export interface NotificationChannel {
   send(message: NotificationMessage): Promise<void>;
 }
 
-/** 定时任务失败通知载荷。 */
-export interface TaskFailureNotification {
+/** 定时任务通知公共载荷。 */
+export interface TaskRunNotificationBase {
   taskKey: string;
   taskLabel: string;
   runId: string;
@@ -33,9 +34,18 @@ export interface TaskFailureNotification {
   startedAt: Date;
   finishedAt: Date;
   durationMs: number;
-  error?: string;
   summary?: Record<string, unknown>;
+  /** 可选指定推送渠道；为空或省略时推送至全部已配置渠道。 */
+  channels?: readonly NotificationChannelId[];
 }
+
+/** 定时任务失败通知载荷。 */
+export interface TaskFailureNotification extends TaskRunNotificationBase {
+  error?: string;
+}
+
+/** 定时任务成功通知载荷。 */
+export type TaskSuccessNotification = TaskRunNotificationBase;
 
 /** 单个渠道的配置检查结果。 */
 export type NotificationChannelCheck<T = Record<string, unknown>> =

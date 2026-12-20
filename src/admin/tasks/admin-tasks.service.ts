@@ -21,7 +21,9 @@ import {
 } from '../../task-runs/task.registry';
 import { XPostsScheduler } from '../../x-posts/x-posts.scheduler';
 import { WorkflowDispatchScheduler } from '../../workflows/workflow-dispatch.scheduler';
+import { NotificationsService } from '../../notifications/notifications.service';
 import { TaskSchedulesService } from '../../task-schedules/task-schedules.service';
+import { cloneDefaultTaskNotifications } from '../../task-schedules/task-schedule-notifications';
 import { readSchedulePlan } from '../../task-schedules/task-schedule-plan';
 import type {
   AdminTaskRun,
@@ -63,6 +65,8 @@ export class AdminTasksService {
     private readonly taskSchedules: TaskSchedulesService,
     @Optional()
     private readonly workflowDispatch?: WorkflowDispatchScheduler,
+    @Optional()
+    private readonly notifications?: NotificationsService,
   ) {}
 
   async getTasks(): Promise<AdminTasksResponse> {
@@ -87,6 +91,9 @@ export class AdminTasksService {
         const lastRun = latest.get(task.key) ?? null;
         return this.toTaskSummary(task.key, lastRun);
       }),
+      ...(this.notifications
+        ? { notificationChannels: this.notifications.getChannelStatuses() }
+        : {}),
     };
   }
 
@@ -297,6 +304,7 @@ export class AdminTasksService {
       timezone: schedule.timezone,
       schedulePlan: readSchedulePlan(schedule.cronExpression),
       nextRunAt: schedule.nextRunAt,
+      notifications: schedule.notifications ?? cloneDefaultTaskNotifications(),
       lastRun: lastRun ? toAdminTaskRun(lastRun) : null,
     };
   }

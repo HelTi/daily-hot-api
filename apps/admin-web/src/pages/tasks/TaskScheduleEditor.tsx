@@ -1,14 +1,37 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Divider, Flex, Modal, Switch, Typography } from 'antd';
+import {
+  Alert,
+  Button,
+  Divider,
+  Flex,
+  Modal,
+  Select,
+  Switch,
+  Typography,
+} from 'antd';
 import { ClockCircleOutlined } from '@ant-design/icons';
-import type { AdminTaskSummary, TaskSchedulePlan } from '@contracts';
+import type {
+  AdminNotificationChannelId,
+  AdminTaskSummary,
+  TaskScheduleNotifications,
+  TaskSchedulePlan,
+} from '@contracts';
 import {
   AdminApiError,
   describeAdminError,
   previewTaskSchedule,
   updateTaskSchedule,
 } from '../../api/admin';
+import { navigate } from '../../router';
 import { formatDateTime } from '../../utils/format';
+import { DELIVERY_CHANNEL_LABELS } from './customTaskHelpers';
+import {
+  TASK_NOTIFICATION_CHANNEL_OPTIONS,
+  countConfiguredChannels,
+  findUnconfiguredSelectedChannels,
+  normalizeTaskNotifications,
+  sameTaskNotifications,
+} from './taskNotificationHelpers';
 import {
   describeSchedulePlan,
   TaskSchedulePicker,
@@ -122,12 +145,14 @@ function ScheduledRunPreview({
 export function TaskScheduleEditor({
   task,
   serverTimezone,
+  notificationChannels,
   onClose,
   onSaved,
   onConflict,
 }: {
   task: AdminTaskSummary;
   serverTimezone: string;
+  notificationChannels?: Partial<Record<AdminNotificationChannelId, boolean>>;
   onClose: () => void;
   onSaved: () => void;
   onConflict: () => void;
@@ -141,6 +166,9 @@ export function TaskScheduleEditor({
   );
   const [drafts, setDrafts] = useState(() => initialDrafts(task.schedulePlan));
   const [enabled, setEnabled] = useState(task.scheduleEnabled);
+  const [notifications, setNotifications] = useState<TaskScheduleNotifications>(
+    () => normalizeTaskNotifications(task.notifications),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [conflict, setConflict] = useState(false);
@@ -160,12 +188,23 @@ export function TaskScheduleEditor({
   const planChanged =
     showPicker &&
     (replacePlan || JSON.stringify(plan) !== JSON.stringify(task.schedulePlan));
+  const notificationsChanged = !sameTaskNotifications(
+    notifications,
+    task.notifications,
+  );
+  const notificationsActive =
+    notifications.onSuccess || notifications.onFailure;
+  const configuredChannelCount = countConfiguredChannels(notificationChannels);
+  const unconfiguredSelected = findUnconfiguredSelectedChannels(
+    notifications.channels,
+    notificationChannels,
+  );
   const missingDays =
     showPicker && plan.frequency === 'weekly' && plan.daysOfWeek.length === 0;
   const canSave =
     !conflict &&
     !missingDays &&
-    (planChanged || enabled !== task.scheduleEnabled);
+    (planChanged || enabled !== task.scheduleEnabled || notificationsChanged);
 
   async function save() {
     if (saving || !canSave) return;
@@ -176,6 +215,7 @@ export function TaskScheduleEditor({
         baseRevision: task.scheduleRevision,
         enabled,
         ...(planChanged ? { plan } : {}),
+        ...(notificationsChanged ? { notifications } : {}),
       });
       onSaved();
     } catch (failure) {
@@ -196,9 +236,9 @@ export function TaskScheduleEditor({
     <Modal
       open
       centered
-      width={520}
-      title={`${task.label} · 执行计划`}
-      okText="保存计划"
+      width={560}
+      title={`${task.label} · 调度与消息推送`}
+      okText="保存配置"
       cancelText="取消"
       confirmLoading={saving}
       closable={!saving}
@@ -297,6 +337,121 @@ export function TaskScheduleEditor({
             自动同步需启用 X 帖子模块并配置 SocialData 密钥。
           </Typography.Text>
         )}
+        <Divider style={{ margin: 0 }} />
+        <Flex vertical gap={12}>
+          <Flex justify="space-between" align="center" gap={8}>
+            <Typography.Text strong>消息推送</Typography.Text>
+            <Button
+              type="link"
+              size="small"
+              style={{ paddingInline: 0 }}
+              onClick={() => {
+                onClose();
+                navigate('/settings?tab=notifications');
+              }}
+            >
+              配置推送渠道
+            </Button>
+          </Flex>
+          {notificationsActive &&
+            notificationChannels !== undefined &&
+            configuredChannelCount === 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                title="尚未配置任何可用的推送渠道，请先前往「消息通知」配置后再接收消息。"
+              />
+            )}
+          <Flex justify="space-between" align="center" gap={12}>
+            <Flex vertical gap={2}>
+              <Typography.Text>执行成功时推送</Typography.Text>
+              <Typography.Text type="secondary" className="tasks-meta">
+                任务正常完成后向指定渠道发送结果摘要。
+              </Typography.Text>
+            </Flex>
+            <Switch
+              aria-label="执行成功时推送"
+              checkedChildren="开启"
+              unCheckedChildren="关闭"
+              checked={notifications.onSuccess}
+              onChange={(onSuccess) =>
+                setNotifications((prev) => ({ ...prev, onSuccess }))
+              }
+              disabled={saving || conflict}
+            />
+          </Flex>
+          <Flex justify="space-between" align="center" gap={12}>
+            <Flex vertical gap={2}>
+              <Typography.Text>执行失败时推送</Typography.Text>
+              <Typography.Text type="secondary" className="tasks-meta">
+                默认 10 分钟内相同错误仅告警一次，避免重复刷屏。
+              </Typography.Text>
+            </Flex>
+            <Switch
+              aria-label="执行失败时推送"
+              checkedChildren="开启"
+              unCheckedChildren="关闭"
+              checked={notifications.onFailure}
+              onChange={(onFailure) =>
+                setNotifications((prev) => ({ ...prev, onFailure }))
+              }
+              disabled={saving || conflict}
+            />
+          </Flex>
+          <Flex justify="space-between" align="center" gap={12}>
+            <Flex vertical gap={2}>
+              <Typography.Text>手动触发时也推送</Typography.Text>
+              <Typography.Text type="secondary" className="tasks-meta">
+                关闭时仅自动调度（cron）触发推送；开启后便于手动测试验证。
+              </Typography.Text>
+            </Flex>
+            <Switch
+              aria-label="手动触发时也推送"
+              checkedChildren="开启"
+              unCheckedChildren="关闭"
+              checked={notifications.includeManual}
+              onChange={(includeManual) =>
+                setNotifications((prev) => ({ ...prev, includeManual }))
+              }
+              disabled={saving || conflict || !notificationsActive}
+            />
+          </Flex>
+          {notificationsActive && (
+            <Flex vertical gap={6}>
+              <Typography.Text>推送渠道</Typography.Text>
+              <Select<AdminNotificationChannelId[]>
+                mode="multiple"
+                allowClear
+                aria-label="推送渠道"
+                placeholder="留空则推送至全部已配置渠道"
+                value={notifications.channels}
+                disabled={saving || conflict}
+                options={TASK_NOTIFICATION_CHANNEL_OPTIONS.map((opt) => {
+                  const ready = notificationChannels?.[opt.value];
+                  return {
+                    value: opt.value,
+                    label:
+                      ready === undefined
+                        ? opt.label
+                        : `${opt.label}（${ready ? '已配置' : '未配置'}）`,
+                  };
+                })}
+                onChange={(channels) =>
+                  setNotifications((prev) => ({ ...prev, channels }))
+                }
+              />
+              {unconfiguredSelected.length > 0 && (
+                <Typography.Text type="warning" className="tasks-meta">
+                  已选渠道尚未就绪：
+                  {unconfiguredSelected
+                    .map((ch) => DELIVERY_CHANNEL_LABELS[ch] ?? ch)
+                    .join('、')}
+                  ，未配置的渠道在推送时将被跳过。
+                </Typography.Text>
+              )}
+            </Flex>
+          )}
+        </Flex>
       </Flex>
     </Modal>
   );

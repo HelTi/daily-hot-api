@@ -18,6 +18,12 @@ function makeTaskSummary(
     timezone: 'Asia/Shanghai',
     schedulePlan: { frequency: 'minutes', interval: 30 },
     nextRunAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    notifications: {
+      onSuccess: false,
+      onFailure: true,
+      channels: [],
+      includeManual: false,
+    },
     lastRun: null,
     ...overrides,
   };

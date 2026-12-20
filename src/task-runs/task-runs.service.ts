@@ -8,6 +8,8 @@ import {
   UpsertTerminalAuditInput,
 } from '../database/repositories/task-run.repository';
 import { NotificationsService } from '../notifications/notifications.service';
+import { cloneDefaultTaskNotifications } from '../task-schedules/task-schedule-notifications';
+import { TaskSchedulesService } from '../task-schedules/task-schedules.service';
 import {
   ScheduledTaskKey,
   getScheduledTaskDefinition,
@@ -42,6 +44,7 @@ export class TaskRunsService {
   constructor(
     private readonly repository: TaskRunRepository,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly taskSchedules?: TaskSchedulesService,
   ) {}
 
   ensureIndexes(): Promise<void> {
@@ -100,7 +103,7 @@ export class TaskRunsService {
   ): Promise<void> {
     const now = new Date();
     const durationMs = Math.max(0, now.getTime() - run.startedAt.getTime());
-    let shouldNotify = options.status === 'failed' && run.trigger === 'cron';
+    let canNotify = true;
     try {
       const updated = await this.repository.finish(run.id, {
         status: options.status,
@@ -110,7 +113,7 @@ export class TaskRunsService {
         ...(options.error !== undefined ? { error: options.error } : {}),
       });
       if (!updated) {
-        shouldNotify = false;
+        canNotify = false;
         this.logger.warn(
           `执行记录 ${run.id}（${run.taskKey}）已不在 running 状态，跳过收尾写入`,
         );
@@ -123,23 +126,49 @@ export class TaskRunsService {
       );
     }
 
-    if (shouldNotify && this.notifications) {
-      const taskLabel = isScheduledTaskKey(run.taskKey)
-        ? getScheduledTaskDefinition(run.taskKey).label
-        : run.taskKey;
-      void this.notifications
-        .notifyTaskFailure({
-          taskKey: run.taskKey,
-          taskLabel,
-          runId: run.id,
-          trigger: run.trigger,
-          startedAt: run.startedAt,
-          finishedAt: now,
-          durationMs,
-          error: options.error,
-          summary: options.summary,
-        })
-        .catch(() => undefined);
+    if (canNotify && this.notifications) {
+      const policy =
+        this.taskSchedules && isScheduledTaskKey(run.taskKey)
+          ? this.taskSchedules.getNotificationSettings(run.taskKey)
+          : cloneDefaultTaskNotifications();
+      const triggerAllowed = run.trigger === 'cron' || policy.includeManual;
+      if (triggerAllowed) {
+        const taskLabel = isScheduledTaskKey(run.taskKey)
+          ? getScheduledTaskDefinition(run.taskKey).label
+          : run.taskKey;
+        const channelsPatch =
+          policy.channels.length > 0 ? { channels: policy.channels } : {};
+        if (options.status === 'failed' && policy.onFailure) {
+          void this.notifications
+            .notifyTaskFailure({
+              taskKey: run.taskKey,
+              taskLabel,
+              runId: run.id,
+              trigger: run.trigger,
+              startedAt: run.startedAt,
+              finishedAt: now,
+              durationMs,
+              error: options.error,
+              summary: options.summary,
+              ...channelsPatch,
+            })
+            .catch(() => undefined);
+        } else if (options.status === 'success' && policy.onSuccess) {
+          void this.notifications
+            .notifyTaskSuccess({
+              taskKey: run.taskKey,
+              taskLabel,
+              runId: run.id,
+              trigger: run.trigger,
+              startedAt: run.startedAt,
+              finishedAt: now,
+              durationMs,
+              summary: options.summary,
+              ...channelsPatch,
+            })
+            .catch(() => undefined);
+        }
+      }
     }
   }
 
