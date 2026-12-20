@@ -98,9 +98,14 @@ export class AiAnalysisClient {
    */
   async analyzeDailyBrief(
     input: AnalyzeDailyBriefInput,
-    options: { model: string; baseUrl: string; maxRetries: number },
+    options: {
+      model: string;
+      baseUrl: string;
+      maxRetries: number;
+      apiKey?: string;
+    },
   ): Promise<BriefAnalysis> {
-    const apiKey = this.config.openaiApiKey;
+    const apiKey = options.apiKey ?? this.config.openaiApiKey;
     if (!apiKey) {
       throw new Error('OPENAI_API_KEY is not configured');
     }

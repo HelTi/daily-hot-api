@@ -6,7 +6,7 @@
 
 管理后台允许管理员在浏览器里修改一小部分运行时配置。配置不直接改 `.env`，也不改业务代码：后台把「覆盖项」写进 MongoDB，每个实例维护一份**只读快照**，业务请求从快照取值。实例重启后覆盖仍然生效。
 
-登录后默认落在总览（`/admin/#/dashboard`），侧栏提供热点历史（`/admin/#/hot-history`）、运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口常驻（模块关闭时页面显示启用说明），简报工作流入口在工作流可用（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`）时出现。
+登录后默认落在总览（`/admin/#/dashboard`），侧栏提供实时热点（`/admin/#/hot-live`）、热点历史（`/admin/#/hot-history`）、运行时配置（`/admin/#/settings`）、变更记录（`/admin/#/history`）、定时任务（`/admin/#/tasks`）与部署配置（`/admin/#/deployment`）；X 帖子入口常驻（模块关闭时页面显示启用说明），简报工作流入口在工作流可用（`WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`）时出现。
 
 ## 1. 功能与用户可见行为
 
@@ -39,7 +39,7 @@
 - 恢复继承后取的是**当前进程的启动值**，不是覆盖前的历史值。例如 `.env` 里 `CACHE_TTL` 从 1800 改成 1200 并重启，恢复继承后生效值就是 1200。
 - 修改 `.env` 后必须重启才会更新启动值；已覆盖的键继续使用后台值。
 
-设置页按 `SETTING_GROUPS` 分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子」五个标签页，每个标签页独立保存：保存只提交本页字段的 `set/reset`，成功后只清理本页草稿，其他标签页未保存的草稿保留。标签页徽标和页面顶部标签展示未保存数量；当前标签页记录在 hash 查询串 `#/settings?tab=<group>`，刷新或从其他页面返回时保持原分组。右上角「重新加载」会丢弃全部草稿并重新读取服务器值，有草稿时先二次确认。
+设置页按 `SETTING_GROUPS` 分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子 / 消息通知」六个标签页，每个标签页独立保存：保存只提交本页字段的 `set/reset`，成功后只清理本页草稿，其他标签页未保存的草稿保留。标签页徽标和页面顶部标签展示未保存数量；当前标签页记录在 hash 查询串 `#/settings?tab=<group>`，刷新或从其他页面返回时保持原分组。右上角「重新加载」会丢弃全部草稿并重新读取服务器值，有草稿时先二次确认。
 
 ### 1.3 生效时机
 
@@ -50,6 +50,7 @@
 - **热榜默认值**（`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`）：下一次热榜请求生效；请求里显式指定 `rss` 的仍以请求为准。
 - **两类简报**（来源、条数、板块、模型、接口地址、重试）：下一次生成任务生效。每次生成在**入口捕获一次只读参数快照**并显式传递，因此生成中途保存不会改变正在跑的这次；本次写库记录的模型名与实际请求一致。
 - **X 帖子**（`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`）在下一次访客请求、SocialData 调用或同步扫描生效。扫描每轮读取模块开关和密钥，扫描时间和启停由「定时任务」管理。关闭模块后保留已存帖子与监控账号。
+- **消息通知**（邮箱 / 飞书 / 钉钉 / Telegram / 自定义 Webhook 共 12 项配置）在下一次系统定时任务成功/失败通知、自定义定时任务推送或管理后台点击对应测试按钮时生效。每个系统定时任务可在「定时任务 → 系统任务 → 调度与消息推送」独立配置是否开启成功/失败推送、指定渠道以及是否包含手动触发。所有密钥与 Webhook 地址均支持在线覆盖且**只写不读**，错误响应与日志均做脱敏并内置 SSRF 防护。详情见[消息通知模块](./notifications.md)。
 - 首次读取主库成功之前，依赖快照的业务入口返回 `503`（不会在「未知配置」下开始抓取或生成），Cron 任务跳过本次执行；`/health` 仍保持进程存活探测，发布验收看 `/ready`。
 
 ### 1.4 版本冲突
@@ -70,7 +71,7 @@
 
 ### 1.7 定时任务中心
 
-左侧菜单「定时任务」（`/admin/#/tasks`）展示任务的实时状态和最近一次执行。可从任务行的齿轮按钮设置执行频率、日期、时间和自动执行开关，也可查看执行记录和手动触发。细节见[定时任务中心](#_7-定时任务中心)。
+左侧菜单「定时任务」（`/admin/#/tasks`）分为 **系统任务 / 自定义任务 / 执行记录** 三个标签页，既可调整系统内建任务的执行频率、日期、时间和自动执行开关、手动触发并查看执行记录，也可在「自定义任务」（`/admin/#/tasks?tab=custom`）创建和调度带私有上下文、站内热榜、联网搜索与近几天去重记忆的私人 AI 邮件报告任务。细节见[定时任务中心](#_7-定时任务中心)与[自定义定时任务模块](./custom-tasks.md)。
 
 ### 1.8 自定义简报工作流
 
@@ -161,9 +162,26 @@
 
 本期总览没有新增集合、索引或环境变量：数据全部来自既有集合与进程状态，缓存只在进程内。截图见 `docs/public/images/admin/dashboard.png`。
 
-## 2. 可以在后台修改的 17 个键
+### 1.13 实时热点
 
-写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 17 个键，分五组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
+页面位于 `apps/admin-web/src/pages/hot-live/`（`HotLivePage.tsx`、`HotLiveInterpretDrawer.tsx`、`hotLiveHelpers.ts`），入口为 `/admin/#/hot-live`，**仅在 `ADMIN_MODE=manage` 且管理员登录后可见**，不对外提供访客视图。
+
+后端实现位于 `src/admin/hot-lists/`（`admin-hot-lists.controller.ts`、`admin-hot-lists.service.ts`、`admin-hot-lists.service.spec.ts`）与 `src/admin/dto/hot-list.dto.ts`，由 `AdminModule` 注册：
+
+| 接口 | 鉴权链 | 说明 |
+| --- | --- | --- |
+| `GET /api/admin/hot-lists/sources` | `AdminModeGuard` → `AdminSessionGuard` | 返回所有已注册热榜平台完整元数据（含 `refreshBlocked` 标记）及 AI 解读可用性（仅模型名与布尔可用状态，不泄露密钥或 `OPENAI_API_BASE_URL`） |
+| `GET /api/admin/hot-lists/:source` | `AdminModeGuard` → `AdminSessionGuard` | 直接调用 `HotListsService.getHotList()` 获取指定平台实时榜单，始终输出 JSON（不受 `RSS_MODE` 影响）；若来源在 `NOT_ALLOWED_REFRESH_SOURCE` 中则忽略 `noCache=true`；过滤空 `params` 分组、保留真实子分类选项 |
+| `POST /api/admin/hot-lists/interpret` | `AdminModeGuard` → `AdminOriginGuard` → `AdminSessionGuard` → `AdminCsrfGuard` | 单条热点 AI 解读（可选通过 `TavilySearchClient` / `DeepseekSearchClient` 补充参考资料，搜索失败静默降级；支持 6 小时缓存与进程内并发去重，`forceRefresh=true` 绕过缓存；严格沿用 `resolveOpenAiBaseUrl` 同源校验与 `fetchOpenAi` 禁止重定向） |
+
+前端交互与约定：
+
+- 平台切换：支持常用/收藏平台快速切换与「全部平台」搜索下拉；收藏平台及详览/精简视图偏好保存在浏览器 `localStorage`，切平台同步更新 `#/hot-live?source=<name>`，并支持一键跳转 `/hot-history?source=<name>`。
+- 榜单筛选与安全：支持来源子分类切换、榜单内关键词搜索与原始排名保留；所有外部链接与缩略图经过 `http(s)` 协议清洗，图片设置 `referrerPolicy="no-referrer"` 且加载失败自动隐藏；AI 解读抽屉的参考资料仅取真实搜索结果。
+
+## 2. 可以在后台修改的 30 个键
+
+写入白名单的唯一事实来源是 `src/runtime-settings/settings.registry.ts` 的 `SETTING_DEFINITIONS`。后台、DTO、校验、前端选项都从它生成；新增字段 = 在 `EditableSettings` 加键 + 在 `SETTING_DEFINITIONS` 加一项。当前共 30 个键，分六组（顺序即设置页标签页顺序；分组说明由注册表的 `SETTING_GROUPS` 提供）：
 
 | 分组 | 键 | 类型与范围 | 生效时机 / 备注 |
 | --- | --- | --- | --- |
@@ -179,19 +197,32 @@
 | 新闻简报 | `NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY` | 整数，3–10，单位条 | 下一次新闻简报，与板块自身的条数上限共同生效（取较小值） |
 | 共用模型 | `AI_MODEL` | 去除首尾空白后 1–128 字符 | 两类简报的下一次生成；请求发往当前的模型接口地址 |
 | 共用模型 | `OPENAI_API_BASE_URL` | 与启动地址同协议、主机和端口的 http/https URL（≤2048 字符，禁止内嵌用户信息） | 可调整接口路径。仅当 SDK 默认地址同源时才允许留空 |
+| 共用模型 | `OPENAI_API_KEY` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次模型请求（每日简报、新闻简报、实时热点 AI 解读与简报工作流）；响应只返回是否已配置 |
 | 共用模型 | `AI_MAX_RETRIES` | 整数，0–5，单位次 | 两类简报的下一次生成；`0` 表示关闭 SDK 的 HTTP 重试，内容解析重试另有规则 |
 | X 帖子 | `X_POSTS_ENABLED` | 布尔值 | 下一次访客请求与下一次同步扫描；关闭后访客页和接口返回 404，自动扫描跳过（扫描计划仍保留） |
 | X 帖子 | `SOCIALDATA_API_KEY` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次 SocialData 请求（资料校验、试查、同步与手动同步）；响应只返回是否已配置 |
 | X 帖子 | `SOCIALDATA_TIMEOUT_MS` | 整数，1000–30000，单位毫秒 | 下一次 SocialData 请求；与本批同步剩余时间取较小值 |
 | X 帖子 | `X_POSTS_DAILY_REQUEST_LIMIT` | 整数，1–100000，单位次 | 下一次付费请求的额度判断；按上海时区自然日零点重置 |
+| 消息通知 | `EMAIL_SMTP_HOST` | SMTP 主机名或 `主机:端口`（≤255 字符，可留空） | 下一次定时任务失败告警或测试邮件；默认 465 端口 SSL/TLS，非 465 走 STARTTLS |
+| 消息通知 | `EMAIL_USER` | 合法邮箱地址（≤254 字符，可留空） | 下一次定时任务失败告警或测试邮件；仅用于 SMTP 登录认证与发件人 |
+| 消息通知 | `EMAIL_PASS` | 去除首尾空白后 1–512 字符；**只写不读** | 下一次定时任务失败告警或测试邮件；响应只返回是否已配置 |
+| 消息通知 | `EMAIL_TO` | 单个或逗号分隔的合法邮箱地址（≤512 字符、最多 20 个，可留空） | 下一次定时任务失败告警或测试邮件；指定接收邮件的管理员邮箱 |
+| 消息通知 | `FEISHU_WEBHOOK_URL` | 飞书 HTTPS Webhook 地址；**只写不读**（禁止私网/回环 IP） | 下一次定时任务通知、自定义任务或测试飞书 |
+| 消息通知 | `FEISHU_WEBHOOK_SECRET` | 飞书可选签名密钥；**只写不读** | 下一次飞书推送 |
+| 消息通知 | `DINGTALK_WEBHOOK_URL` | 钉钉 HTTPS Webhook 地址；**只写不读**（禁止私网/回环 IP） | 下一次定时任务通知、自定义任务或测试钉钉 |
+| 消息通知 | `DINGTALK_WEBHOOK_SECRET` | 钉钉可选加签密钥；**只写不读** | 下一次钉钉推送 |
+| 消息通知 | `TELEGRAM_BOT_TOKEN` | Telegram Bot Token（`<数字>:<密钥>`）；**只写不读** | 下一次定时任务通知、自定义任务或测试 Telegram |
+| 消息通知 | `TELEGRAM_CHAT_ID` | Telegram 接收数字 ID 或 `@频道名` | 下一次 Telegram 推送 |
+| 消息通知 | `WEBHOOK_URL` | 通用 HTTPS Webhook 地址；**只写不读**（禁止私网/回环 IP） | 下一次定时任务通知、自定义任务或测试 Webhook |
+| 消息通知 | `WEBHOOK_SECRET` | 通用 Webhook 可选 HMAC-SHA256 签名密钥；**只写不读** | 下一次 Webhook 推送 |
 
 几点约定：
 
 - 列表型字段的可选值在运行时生成：来源来自来源发现（`HotListsService.getAllSourcesWithMetadata()`），板块来自代码内的 `NEWS_CATEGORY_PROFILES`。提交未知选项会被拒绝。
 - 校验会 trim 字符串、去掉列表项首尾空白，但**不会**去重或排序：重复项是错误，顺序由管理员决定。
 - 启动值**不**按后台表单范围重新校验。旧部署可能配置了超出表单范围的值（例如历史遗留的 `CACHE_TTL`），后台仍能展示并允许「恢复继承」。
-- `OPENAI_API_KEY` 与启动模型地址同源绑定。后台对地址的写入和简报模型调用都会校验协议、主机和端口，模型客户端拒绝自动重定向。升级前保存的异源覆盖会使模型调用失败，可在后台恢复继承或提交同源地址。更换模型来源时，在部署配置中一并设置地址和对应密钥后重启。
-- `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，按**只写不读**处理：`GET/PATCH /api/admin/settings` 只返回 `secret`、`configured`、`baselineConfigured`，`baselineValue` / `effectiveValue` 固定为空串；覆盖项原文只存在 `runtime_settings` 里供业务读取，页面保存后只显示「已配置」，不能回显。恢复继承即回到 `.env` 中的密钥。
+- `OPENAI_API_KEY` 与启动模型地址同源绑定。后台对地址的写入和模型调用都会校验协议、主机和端口，模型客户端拒绝自动重定向。升级前保存的异源覆盖会使模型调用失败，可在后台恢复继承或提交同源地址。更换同源密钥可在「共用模型」在线更新；更换模型服务商主机时，仍在启动配置更新地址和对应密钥后重启。
+- `OPENAI_API_KEY`、`SOCIALDATA_API_KEY` 与 `EMAIL_PASS` 按**只写不读**处理：`GET/PATCH /api/admin/settings` 只返回 `secret`、`configured`、`baselineConfigured`，`baselineValue` / `effectiveValue` 固定为空串；覆盖项原文只存在 `runtime_settings` 里供业务读取，页面保存后只显示「已配置」，不能回显。恢复继承即回到 `.env` 中的密钥。
 - 其余供应商密钥、连接参数、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED` 和来源 enabled/interval 不在白名单内，见[第 12 节已知限制](#_12-已知限制-首版)。
 
 ## 3. 关键文件与数据流
@@ -228,12 +259,14 @@
 | `src/admin/tasks/`、`src/admin/dto/task.dto.ts` | 任务中心 API：概览、调度配置、执行记录分页、手动触发与异步执行 |
 | `src/admin/workflows/`（`admin-workflows.controller.ts` / `admin-workflows.service.ts`） | 自定义简报工作流管理 API：栏目草稿、编辑草稿/布局、校验、编译、试跑、版本、上线、排期、运行、重试、撤回与伸缩；只在 `WORKFLOWS_ENABLED && ADMIN_MODE === 'manage'` 时可达 |
 | `src/admin/dashboard/admin-dashboard.controller.ts`、`admin-dashboard.service.ts` | 总览只读 BFF：`GET /api/admin/dashboard` 与 `/dashboard/ingestion`；15 秒 / 30 秒进程内缓存与 in-flight 合并、`Promise.allSettled` 分区降级、Redis ping 1.5 秒超时、模块门控与安全脱敏 |
+| `src/admin/hot-lists/`、`src/admin/dto/hot-list.dto.ts` | 实时热点管理接口：`GET /sources`、`GET /:source`（始终 JSON、尊重禁止刷新列表）与 `POST /interpret`（单条 AI 解读 + 6 小时缓存 + 可选搜索增强） |
 | `src/admin/dashboard/admin-dashboard.service.spec.ts` | 总览 Jest 单测：缓存与 refresh、分区降级、模块门控（不查禁用集合）、密钥不泄露、24h/7d 遥测、工作流额度、近期动态 |
 | `src/database/repositories/hot-item.repository.ts`、`task-run.repository.ts`、`workflow-quota-usage.repository.ts`、`x-post-account.repository.ts` | 总览的只读查询入口：`getRecentIngestionSummary` / `getIngestionTelemetry`、`findRecentByTaskKeys` / `summarizeWindow`、按 UTC 日读额度、账号统计（`removedAt: null`） |
 | `src/deployment-settings/` | 启动层部署配置：注册表/校验/脱敏、`deployment-settings.json` 原子读写（0600、`.bak` 备份）、`bootstrap()` 加载 |
 | `src/admin/deployment-settings/` | `GET/PATCH /api/admin/deployment-settings`、`POST .../test`；连接测试在 `deployment-connection.tester.ts` |
 | `apps/admin-web/` | 私有 React + Vite 工作区，构建产物复制到 `dist/admin-web/` |
 | `apps/admin-web/src/pages/dashboard/` | 总览页：L0–L3 布局、纯 SVG 微可视化组件（`HeartbeatStrip` / `IngestionPulseChart` / `HairlineMeter` / `Sparkline`）、10 秒 / 60 秒自适应轮询与页签可见性暂停、`/hot-history?source=` 与 `/tasks?taskKey=` 下钻 |
+| `apps/admin-web/src/pages/hot-live/` | 实时热点页：平台快速切换与全部平台选择、收藏置顶、刷新、子分类参数、关键词过滤、详览/精简视图、单条热点 AI 解读抽屉 |
 | `apps/admin-web/src/pages/hot-history/`、`apps/admin-web/src/api/hotHistory.ts` | 热点历史检索页：筛选 / 分页 / 排序、`timestamp` 无效回退 `createdAt`、手动抓取 3 秒轮询与 `?source=` 深链；历史查询客户端（`GET /api/history/search`、来源列表、`/hot-lists/all` 中文名） |
 
 ### 3.2 数据流
@@ -378,8 +411,16 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 | `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | `200`，保存自动执行开关和执行计划，返回新版本 |
 | `GET /api/admin/tasks/runs?page=1&limit=20&taskKey=&status=` | Cookie | `200`，分页 `{ items, total, page, limit }`；`limit` 1–100 |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`） |
+| `GET /api/admin/custom-tasks/capabilities` | Cookie | `200`，自定义任务内置模板、热榜源选项、AI/搜索/邮件配置状态、服务器时区与数量上限 |
+| `GET /api/admin/custom-tasks` / `GET .../:id` | Cookie | `200`，查询自定义任务列表或详情（含 `running` 状态与 `revision`） |
+| `POST /api/admin/custom-tasks` / `PATCH .../:id` / `DELETE .../:id` | Cookie + Origin + CSRF | 创建（`201`）、乐观锁更新（`200`，冲突 `409 revision_conflict`）或删除任务及其运行记录（`204`） |
+| `POST /api/admin/custom-tasks/:id/run` / `.../preview` | Cookie + Origin + CSRF | `202`，手动正式执行（发送邮件并记入执行记录）或试运行预览（不发邮件）；已有运行返回 `409 task_running` |
+| `POST /api/admin/custom-tasks/quotes/preview` | Cookie + Origin + CSRF | `200`，根据提交的 A 股持仓列表实时试拉行情（东方财富主 + 腾讯备）并计算盈亏摘要 |
+| `GET /api/admin/custom-tasks/:id/runs` / `.../runs/:runId` | Cookie | `200`，分页查询自定义任务运行历史或单次详情（规划搜索词、去重标题、证据、Markdown 与投递状态） |
 | `GET /api/admin/dashboard?refresh=1` | Cookie | `200`，总览快照 `{ generatedAt, serverTimezone, overallStatus, headline, attention, kpi, content, tasks, ingestion, system, quotas, recentActivity }`；进程内缓存 15 秒，`refresh=1`（或 `true`）绕过读缓存 |
 | `GET /api/admin/dashboard/ingestion?range=24h\|7d` | Cookie | `200`，`{ range, generatedAt, status, buckets, topSources, staleSources }`；24h 24 桶 / 7d 7 桶，按 range 缓存 30 秒；非法 `range` 返回 `400 invalid_request` |
+| `POST /api/admin/notifications/test-email` | Cookie + Origin + CSRF | `200`，`{ ok, recipient, message }`；向 `EMAIL_TO` 发送测试邮件（兼容旧入口） |
+| `POST /api/admin/notifications/test` | Cookie + Origin + CSRF | `200`，`{ channelId, ok, target, message }`；测试 `email` / `feishu` / `dingtalk` / `telegram` / `webhook` 任意渠道连通性 |
 
 错误体统一为 `{ code, message, fieldErrors?, currentRevision?, retryAfterSeconds? }`：
 
@@ -398,13 +439,14 @@ CLI 的 `applyEnvFile()` 不会覆盖已存在的进程变量，所以单看 `Co
 
 ## 7. 定时任务中心
 
-左侧菜单「定时任务」对应 `/admin/#/tasks`。管理员可调整自动执行计划、查看执行记录或手动触发任务。
+左侧菜单「定时任务」对应 `/admin/#/tasks`，包含 **系统任务**、**自定义任务**（`?tab=custom`）与 **执行记录**（`?tab=runs`）三个标签页。管理员可调整系统自动执行计划、创建/试跑私人 AI 自定义定时任务、查看执行记录或手动触发任务。
 
 ### 7.1 页面与用户可见行为
 
-- **任务概览**是默认标签页。表格每行显示一个任务的实时启用状态、执行计划、下次自动执行时间和最近执行状态。停用任务的下次执行时间显示为「—」。
+- **系统任务**是默认标签页。表格每行显示一个内建任务的实时启用状态、执行计划、下次自动执行时间和最近执行状态。停用任务的下次执行时间显示为「—」。
+- **自定义任务**位于独立标签页（`/admin/#/tasks?tab=custom`），支持基于内置模板（科技每日精选、持仓盘后复盘、主题联网追踪）或空白创建私人任务，配置触发周期（小时/日/周/月，禁用分钟级）、个人私有上下文、站内热榜与联网搜索（固定词或 AI 动态规划），并支持「自动把近 3 天已推过标题喂给 AI 避免重复」、试运行预览（不发邮件）、手动触发推送以及查看近 30 天运行详情。详细架构见[自定义定时任务模块](./custom-tasks.md)。
 - **执行计划**在任务行的齿轮按钮中。按分钟或小时选择间隔，或按日、周、月选择日期与时间。每周可选择多个执行日，每月选 29–31 日时跳过没有该日的月份。表单会显示按服务器时间计算的下次执行。关闭「自动执行」后，已开始的任务继续完成，手动触发仍可用。
-- **执行记录**位于独立标签页（`/admin/#/tasks?tab=runs`），可按任务、状态和触发方式筛选。记录按开始时间倒序，默认每页 20 条，可切换为 10 或 50 条。点击「详情」可查看开始与结束时间、执行摘要和错误。切换标签保留当前筛选和页码。X 帖子页面的执行记录入口会直接打开该标签并筛选 X 帖子同步。
+- **执行记录**位于独立标签页（`/admin/#/tasks?tab=runs`），可按任务、状态和触发方式筛选（也会展示自定义任务以 `custom-task/<id>` 写入的终态审计行）。记录按开始时间倒序，默认每页 20 条，可切换为 10 或 50 条。点击「详情」可查看开始与结束时间、执行摘要和错误。切换标签保留当前筛选和页码。X 帖子页面的执行记录入口会直接打开该标签并筛选 X 帖子同步。
 - **手动触发**位于任务行，确认后提交 `POST /api/admin/tasks/:taskKey/run`。拿到 `202` 后页面显示执行中，并在有任务执行或正在提交时每 5 秒轮询概览和执行记录，全部结束后自动停止。已有执行中时，`409` 显示「任务正在执行中，请等待本次结束」。
 
 「自动调度」区分启用、停用和未就绪。「执行中」来自 MongoDB 的 `running` 记录。`nextRunAt` 取自正在运行的 Cron 计划，页面按服务器时区显示对应时刻与执行记录。
@@ -524,6 +566,7 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexe
 | `enabled` | 自动执行开关 |
 | `cronExpression` | 服务端编译出的 Cron 表达式 |
 | `timezone` | `null` 表示按调度进程时区执行；继承旧计划时保留原时区 |
+| `notifications` | 可选通知策略 `{ onSuccess, onFailure, channels, includeManual }`；缺省兼容为 `{ onSuccess: false, onFailure: true, channels: [], includeManual: false }` |
 | `revision` | 配置版本，从 1 开始递增；无文档时读版本 0 的启动值 |
 | `createdAt` / `updatedAt` | Mongoose 时间戳 |
 
@@ -535,7 +578,7 @@ mongosh 'mongodb://127.0.0.1:27017/daily-hot-api' --eval 'db.task_runs.getIndexe
 | --- | --- |
 | `src/task-runs/task.registry.ts` | 任务注册表，包含任务键白名单、展示名、说明及 `staleAfterMinutes` |
 | `src/task-runs/task-runs.service.ts` | 执行记录读写：抢占（先回收 stale 再写 running）、收尾、分页列表、最近记录 |
-| `src/task-runs/task-runs.module.ts` | 只依赖 `DatabaseModule`，由调度器与 `AdminModule` 导入 |
+| `src/task-runs/task-runs.module.ts` | 依赖 `DatabaseModule`、`NotificationsModule` 与 `TaskSchedulesModule`，由调度器与 `AdminModule` 导入 |
 | `src/database/schemas/task-run.schema.ts`、`src/database/repositories/task-run.repository.ts` | `task_runs` Schema、索引与查询（`insertRunning` / `finish` / `list` / `reclaimStale`） |
 | `src/task-schedules/`、`src/database/repositories/task-schedule.repository.ts` | 校验和加载调度计划，按版本保存到 `task_schedules`，统一管理各任务 CronJob（默认四个 + 工作流启用后的 `workflow-dispatch`） |
 | `src/admin/tasks/admin-tasks.controller.ts`、`admin-tasks.service.ts`、`src/admin/dto/task.dto.ts` | 任务中心 API，包含概览、调度配置、分页记录和手动触发 |
@@ -561,10 +604,10 @@ task_runs（running） ──> 执行任务 ──> finishRun(success/failed, su
 
 | 方法与路径 | 认证 | 结果 |
 | --- | --- | --- |
-| `GET /api/admin/tasks` | 会话 Cookie | `200` 与 `{ serverTimezone, tasks }`。任务含 `enabled`（实际可自动运行）、`scheduleEnabled`（配置开关）、`scheduleRevision`、`schedulePlan`、`cronExpression`、`timezone`、`nextRunAt` 和 `lastRun` |
+| `GET /api/admin/tasks` | 会话 Cookie | `200` 与 `{ serverTimezone, tasks, notificationChannels? }`。任务含 `enabled`（实际可自动运行）、`scheduleEnabled`（配置开关）、`scheduleRevision`、`schedulePlan`、`cronExpression`、`timezone`、`nextRunAt`、`notifications` 和 `lastRun`；`notificationChannels` 返回 5 个渠道的配置就绪布尔值 |
 | `GET /api/admin/tasks/runs?page=&limit=&taskKey=&status=&trigger=` | 会话 Cookie | `200`，`{ items, total, page, limit }`；`limit` 1–100，默认 20；`trigger` 为 `cron`/`manual` |
 | `POST /api/admin/tasks/schedule/preview` | Cookie + Origin + CSRF | 请求 `{ plan }`，返回 `200` 与 `{ nextRunAt }`（ISO 时间）。预览不保存计划 |
-| `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | 请求 `{ baseRevision, enabled, plan? }`。省略 `plan` 时仅保存开关。成功返回 `200` 与 `{ revision, enabled, cronExpression, timezone }`，字段错误返回 `400`，版本冲突返回 `409 revision_conflict` 和 `currentRevision` |
+| `PATCH /api/admin/tasks/:taskKey/schedule` | Cookie + Origin + CSRF | 请求 `{ baseRevision, enabled, plan?, notifications? }`。省略 `plan` 时仅保存开关或通知策略；省略 `notifications` 时沿用现有通知策略。成功返回 `200` 与 `{ revision, enabled, cronExpression, timezone, notifications }`，字段错误返回 `400`，版本冲突返回 `409 revision_conflict` 和 `currentRevision` |
 | `POST /api/admin/tasks/:taskKey/run` | Cookie + Origin + CSRF | `202`，`{ runId, taskKey, status: "running" }`；`404` 未知任务；`409` 已有执行中（`task_running`）；`503` 存储不可用 |
 
 `plan` 以 `frequency` 区分类型。`minutes` 需 `interval`，`hours` 需 `interval` 和 `minute`，`daily` 需 `time`，`weekly` 需 `daysOfWeek` 和 `time`，`monthly` 需 `dayOfMonth` 和 `time`。`time` 使用 `HH:mm`，星期范围是 `0`（周日）至 `6`（周六）。每个分钟间隔须整除一小时，每个小时间隔须整除一天。旧 Cron 无法准确表示时，概览返回 `schedulePlan: null`。

@@ -186,6 +186,7 @@ export class DailyBriefService {
       {
         model: runtime.aiModel,
         baseUrl: runtime.openaiBaseUrl,
+        apiKey: runtime.openaiApiKey,
         maxRetries: runtime.aiMaxRetries,
       },
     );

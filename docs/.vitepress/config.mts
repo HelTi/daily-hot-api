@@ -92,6 +92,8 @@ export default defineConfig({
               link: '/development/brief-workflow-product-review',
             },
             { text: 'X 帖子模块设计', link: '/development/x-posts-design' },
+            { text: '消息通知模块', link: '/development/notifications' },
+            { text: '自定义定时任务', link: '/development/custom-tasks' },
             {
               text: '架构评审与优化建议',
               link: '/development/architecture-review',

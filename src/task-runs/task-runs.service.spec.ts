@@ -14,8 +14,15 @@ describe('TaskRunsService', () => {
     list: jest.fn(),
     findLatestByTaskKeys: jest.fn(),
     findRunning: jest.fn(),
+    upsertTerminalAudit: jest.fn(),
   };
-  const service = new TaskRunsService(repository as never);
+  const notifications = {
+    notifyTaskFailure: jest.fn(),
+  };
+  const service = new TaskRunsService(
+    repository as never,
+    notifications as never,
+  );
 
   const buildRun = (overrides: Partial<TaskRunRecord> = {}): TaskRunRecord => ({
     id: 'run-1',
@@ -37,6 +44,9 @@ describe('TaskRunsService', () => {
     repository.list.mockResolvedValue({ items: [], total: 0 });
     repository.findLatestByTaskKeys.mockResolvedValue(new Map());
     repository.findRunning.mockResolvedValue(null);
+    repository.upsertTerminalAudit.mockResolvedValue(true);
+    notifications.notifyTaskFailure.mockReset();
+    notifications.notifyTaskFailure.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -212,6 +222,294 @@ describe('TaskRunsService', () => {
         '写入任务执行结果失败（hot-data-fetch/run-1）: mongo down',
       );
       error.mockRestore();
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          taskKey: 'hot-data-fetch',
+          taskLabel: '热榜抓取',
+          runId: 'run-1',
+          trigger: 'cron',
+          error: 'boom',
+        }),
+      );
+    });
+
+    it('notifies on failed cron runs with resolved taskLabel and skips manual/success/stale runs', async () => {
+      const cronRun = buildRun({
+        id: 'cron-fail-1',
+        taskKey: 'daily-brief',
+        trigger: 'cron',
+        startedAt: new Date('2026-11-29T09:58:00.000Z'),
+      });
+      await service.finishRun(cronRun, {
+        status: 'failed',
+        error: 'OpenAI timeout',
+        summary: { briefDate: '2026-11-29' },
+      });
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledTimes(1);
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledWith({
+        taskKey: 'daily-brief',
+        taskLabel: '每日简报',
+        runId: 'cron-fail-1',
+        trigger: 'cron',
+        startedAt: cronRun.startedAt,
+        finishedAt: now,
+        durationMs: 120_000,
+        error: 'OpenAI timeout',
+        summary: { briefDate: '2026-11-29' },
+      });
+
+      notifications.notifyTaskFailure.mockClear();
+
+      // 手动触发失败不发邮件
+      await service.finishRun(buildRun({ trigger: 'manual' }), {
+        status: 'failed',
+        error: 'manual error',
+      });
+      // 成功任务不发邮件
+      await service.finishRun(buildRun({ trigger: 'cron' }), {
+        status: 'success',
+      });
+      // 记录已不在 running 状态（repository.finish 返回 null）不发重复邮件
+      repository.finish.mockResolvedValueOnce(null);
+      const warn = jest
+        .spyOn((service as any).logger, 'warn')
+        .mockImplementation(() => undefined);
+      await service.finishRun(buildRun({ trigger: 'cron' }), {
+        status: 'failed',
+        error: 'stale',
+      });
+      warn.mockRestore();
+
+      expect(notifications.notifyTaskFailure).not.toHaveBeenCalled();
+    });
+
+    it('respects per-task notification policy for success, failure, channels, and manual runs', async () => {
+      const customNotifications = {
+        notifyTaskFailure: jest.fn().mockResolvedValue(undefined),
+        notifyTaskSuccess: jest.fn().mockResolvedValue(undefined),
+      };
+      const taskSchedules = {
+        getNotificationSettings: jest.fn(),
+      };
+      const policyService = new TaskRunsService(
+        repository as never,
+        customNotifications as never,
+        taskSchedules as never,
+      );
+
+      // 开启成功推送 + 指定渠道
+      taskSchedules.getNotificationSettings.mockReturnValue({
+        onSuccess: true,
+        onFailure: true,
+        channels: ['feishu'],
+        includeManual: false,
+      });
+      await policyService.finishRun(
+        buildRun({ id: 'cron-ok-1', trigger: 'cron' }),
+        { status: 'success', summary: { succeeded: 10 } },
+      );
+      expect(customNotifications.notifyTaskSuccess).toHaveBeenCalledWith({
+        taskKey: 'hot-data-fetch',
+        taskLabel: '热榜抓取',
+        runId: 'cron-ok-1',
+        trigger: 'cron',
+        startedAt: new Date('2026-11-29T09:59:00.000Z'),
+        finishedAt: now,
+        durationMs: 60_000,
+        summary: { succeeded: 10 },
+        channels: ['feishu'],
+      });
+
+      // includeManual=false 时手动触发成功/失败都不推送
+      customNotifications.notifyTaskSuccess.mockClear();
+      await policyService.finishRun(
+        buildRun({ id: 'manual-ok-1', trigger: 'manual' }),
+        { status: 'success' },
+      );
+      await policyService.finishRun(
+        buildRun({ id: 'manual-fail-1', trigger: 'manual' }),
+        { status: 'failed', error: 'err' },
+      );
+      expect(customNotifications.notifyTaskSuccess).not.toHaveBeenCalled();
+      expect(customNotifications.notifyTaskFailure).not.toHaveBeenCalled();
+
+      // 关闭失败告警 + 开启手动触发推送
+      taskSchedules.getNotificationSettings.mockReturnValue({
+        onSuccess: true,
+        onFailure: false,
+        channels: ['email', 'webhook'],
+        includeManual: true,
+      });
+      await policyService.finishRun(
+        buildRun({ id: 'cron-fail-muted', trigger: 'cron' }),
+        { status: 'failed', error: 'muted' },
+      );
+      expect(customNotifications.notifyTaskFailure).not.toHaveBeenCalled();
+
+      await policyService.finishRun(
+        buildRun({ id: 'manual-ok-2', trigger: 'manual' }),
+        { status: 'success' },
+      );
+      expect(customNotifications.notifyTaskSuccess).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: 'manual-ok-2',
+          trigger: 'manual',
+          channels: ['email', 'webhook'],
+        }),
+      );
+    });
+  });
+
+  describe('recordWorkflowTerminalAudit', () => {
+    it('notifies when a cron workflow audit fails and is newly written', async () => {
+      const result = await service.recordWorkflowTerminalAudit(
+        {
+          id: 'wf-run-1',
+          taskKey: 'workflow/wf-1',
+          trigger: 'cron',
+          status: 'failed',
+          startedAt: new Date('2026-11-29T09:59:00.000Z'),
+          finishedAt: now,
+          durationMs: 60_000,
+          actor: 'scheduler',
+          attemptSeq: 1,
+          summary: { workflowName: 'AI 早报' },
+          error: 'model error',
+        },
+        now,
+      );
+
+      expect(result).toBe('written');
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          taskKey: 'workflow/wf-1',
+          taskLabel: 'AI 早报',
+          runId: 'wf-run-1',
+          trigger: 'cron',
+          error: 'model error',
+        }),
+      );
+    });
+
+    it('skips notification for manual, success, stale_skipped, or expired workflow audits', async () => {
+      await service.recordWorkflowTerminalAudit(
+        {
+          id: 'wf-run-2',
+          taskKey: 'workflow/wf-1',
+          trigger: 'manual',
+          status: 'failed',
+          startedAt: new Date('2026-11-29T09:59:00.000Z'),
+          finishedAt: now,
+          durationMs: 60_000,
+          actor: 'admin',
+          attemptSeq: 1,
+          summary: {},
+          error: 'err',
+        },
+        now,
+      );
+      await service.recordWorkflowTerminalAudit(
+        {
+          id: 'wf-run-3',
+          taskKey: 'workflow/wf-1',
+          trigger: 'cron',
+          status: 'success',
+          startedAt: new Date('2026-11-29T09:59:00.000Z'),
+          finishedAt: now,
+          durationMs: 60_000,
+          actor: 'scheduler',
+          attemptSeq: 1,
+          summary: {},
+        },
+        now,
+      );
+      repository.upsertTerminalAudit.mockResolvedValueOnce(false);
+      await service.recordWorkflowTerminalAudit(
+        {
+          id: 'wf-run-4',
+          taskKey: 'workflow/wf-1',
+          trigger: 'cron',
+          status: 'failed',
+          startedAt: new Date('2026-11-29T09:59:00.000Z'),
+          finishedAt: now,
+          durationMs: 60_000,
+          actor: 'scheduler',
+          attemptSeq: 1,
+          summary: {},
+          error: 'stale',
+        },
+        now,
+      );
+      await service.recordWorkflowTerminalAudit(
+        {
+          id: 'wf-run-5',
+          taskKey: 'workflow/wf-1',
+          trigger: 'cron',
+          status: 'failed',
+          startedAt: new Date('2026-10-01T00:00:00.000Z'),
+          finishedAt: new Date('2026-10-01T00:01:00.000Z'),
+          durationMs: 60_000,
+          actor: 'scheduler',
+          attemptSeq: 1,
+          summary: {},
+          error: 'expired',
+        },
+        now,
+      );
+
+      expect(notifications.notifyTaskFailure).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recordCustomTaskTerminalAudit', () => {
+    it('notifies when a cron custom task audit fails and skips manual/success', async () => {
+      const result = await service.recordCustomTaskTerminalAudit(
+        {
+          id: 'ct-run-1',
+          taskKey: 'custom-task/ct-1',
+          trigger: 'cron',
+          status: 'failed',
+          startedAt: new Date('2026-11-29T09:59:00.000Z'),
+          finishedAt: now,
+          durationMs: 60_000,
+          actor: 'scheduler',
+          attemptSeq: 1,
+          summary: { customTaskName: '每日科技精读' },
+          error: 'AI timeout',
+        },
+        now,
+      );
+
+      expect(result).toBe('written');
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          taskKey: 'custom-task/ct-1',
+          taskLabel: '每日科技精读',
+          runId: 'ct-run-1',
+          trigger: 'cron',
+          error: 'AI timeout',
+        }),
+      );
+
+      notifications.notifyTaskFailure.mockClear();
+
+      await service.recordCustomTaskTerminalAudit(
+        {
+          id: 'ct-run-2',
+          taskKey: 'custom-task/ct-1',
+          trigger: 'manual',
+          status: 'failed',
+          startedAt: new Date('2026-11-29T09:59:00.000Z'),
+          finishedAt: now,
+          durationMs: 60_000,
+          actor: 'admin',
+          attemptSeq: 1,
+          summary: { customTaskName: '每日科技精读' },
+          error: 'manual fail',
+        },
+        now,
+      );
+      expect(notifications.notifyTaskFailure).not.toHaveBeenCalled();
     });
   });
 

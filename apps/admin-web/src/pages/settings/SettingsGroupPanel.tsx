@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button, Divider, Space, Typography } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import type { AdminSettingField, AdminSettingGroupView } from '@contracts';
@@ -33,10 +34,30 @@ export interface SettingsGroupPanelProps {
   disabled: boolean;
   /** 本分组是否正在保存。 */
   saving: boolean;
+  /** 分组底部额外操作区（扩展槽位）。 */
+  bodyExtra?: ReactNode;
   onSave: () => void;
   onDiscard: () => void;
   onModeChange: (field: AdminSettingField, mode: DraftMode) => void;
   onValueChange: (field: AdminSettingField, raw: DraftRaw) => void;
+}
+
+/** 构造存在版本冲突时的草稿对比信息，供分组面板复用。 */
+export function buildSettingConflictComparison(
+  field: AdminSettingField,
+  entry: DraftEntry,
+  dirty: boolean,
+  conflict: ConflictState | null,
+): ConflictComparison | null {
+  if (!dirty || !conflict) return null;
+  return {
+    serverValue: `${
+      field.secret
+        ? formatSecretState(field.configured)
+        : formatFieldValue(field, field.effectiveValue)
+    }（${field.source === 'override' ? '后台覆盖' : '继承启动配置'}）`,
+    draftValue: formatDraftValue(field, entry),
+  };
 }
 
 export function SettingsGroupPanel({
@@ -48,6 +69,7 @@ export function SettingsGroupPanel({
   conflict,
   disabled,
   saving,
+  bodyExtra,
   onSave,
   onDiscard,
   onModeChange,
@@ -76,19 +98,12 @@ export function SettingsGroupPanel({
           const entry = entries[field.key];
           if (!entry) return null;
           const dirty = dirtyKeys.has(field.key);
-          const comparison: ConflictComparison | null =
-            dirty && conflict
-              ? {
-                  serverValue: `${
-                    field.secret
-                      ? formatSecretState(field.configured)
-                      : formatFieldValue(field, field.effectiveValue)
-                  }（${
-                    field.source === 'override' ? '后台覆盖' : '继承启动配置'
-                  }）`,
-                  draftValue: formatDraftValue(field, entry),
-                }
-              : null;
+          const comparison = buildSettingConflictComparison(
+            field,
+            entry,
+            dirty,
+            conflict,
+          );
           return (
             <div key={field.key} className="settings-field-row">
               {index > 0 && <Divider className="settings-field-divider" />}
@@ -105,6 +120,7 @@ export function SettingsGroupPanel({
             </div>
           );
         })}
+        {bodyExtra}
       </div>
       <div className="settings-group-footer">
         <Space size={[16, 4]} wrap align="center">

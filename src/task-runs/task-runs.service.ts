@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import {
   TaskRunConflictError,
@@ -7,7 +7,14 @@ import {
   TaskRunStatus,
   UpsertTerminalAuditInput,
 } from '../database/repositories/task-run.repository';
-import { ScheduledTaskKey, getScheduledTaskDefinition } from './task.registry';
+import { NotificationsService } from '../notifications/notifications.service';
+import { cloneDefaultTaskNotifications } from '../task-schedules/task-schedule-notifications';
+import { TaskSchedulesService } from '../task-schedules/task-schedules.service';
+import {
+  ScheduledTaskKey,
+  getScheduledTaskDefinition,
+  isScheduledTaskKey,
+} from './task.registry';
 
 const TASK_RUN_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
@@ -34,7 +41,11 @@ export interface FinishTaskRunOptions {
 export class TaskRunsService {
   private readonly logger = new Logger(TaskRunsService.name);
 
-  constructor(private readonly repository: TaskRunRepository) {}
+  constructor(
+    private readonly repository: TaskRunRepository,
+    @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly taskSchedules?: TaskSchedulesService,
+  ) {}
 
   ensureIndexes(): Promise<void> {
     return this.repository.ensureIndexes();
@@ -91,15 +102,18 @@ export class TaskRunsService {
     options: FinishTaskRunOptions,
   ): Promise<void> {
     const now = new Date();
+    const durationMs = Math.max(0, now.getTime() - run.startedAt.getTime());
+    let canNotify = true;
     try {
       const updated = await this.repository.finish(run.id, {
         status: options.status,
         finishedAt: now,
-        durationMs: Math.max(0, now.getTime() - run.startedAt.getTime()),
+        durationMs,
         ...(options.summary !== undefined ? { summary: options.summary } : {}),
         ...(options.error !== undefined ? { error: options.error } : {}),
       });
       if (!updated) {
+        canNotify = false;
         this.logger.warn(
           `执行记录 ${run.id}（${run.taskKey}）已不在 running 状态，跳过收尾写入`,
         );
@@ -110,6 +124,51 @@ export class TaskRunsService {
           error instanceof Error ? error.message : String(error)
         }`,
       );
+    }
+
+    if (canNotify && this.notifications) {
+      const policy =
+        this.taskSchedules && isScheduledTaskKey(run.taskKey)
+          ? this.taskSchedules.getNotificationSettings(run.taskKey)
+          : cloneDefaultTaskNotifications();
+      const triggerAllowed = run.trigger === 'cron' || policy.includeManual;
+      if (triggerAllowed) {
+        const taskLabel = isScheduledTaskKey(run.taskKey)
+          ? getScheduledTaskDefinition(run.taskKey).label
+          : run.taskKey;
+        const channelsPatch =
+          policy.channels.length > 0 ? { channels: policy.channels } : {};
+        if (options.status === 'failed' && policy.onFailure) {
+          void this.notifications
+            .notifyTaskFailure({
+              taskKey: run.taskKey,
+              taskLabel,
+              runId: run.id,
+              trigger: run.trigger,
+              startedAt: run.startedAt,
+              finishedAt: now,
+              durationMs,
+              error: options.error,
+              summary: options.summary,
+              ...channelsPatch,
+            })
+            .catch(() => undefined);
+        } else if (options.status === 'success' && policy.onSuccess) {
+          void this.notifications
+            .notifyTaskSuccess({
+              taskKey: run.taskKey,
+              taskLabel,
+              runId: run.id,
+              trigger: run.trigger,
+              startedAt: run.startedAt,
+              finishedAt: now,
+              durationMs,
+              summary: options.summary,
+              ...channelsPatch,
+            })
+            .catch(() => undefined);
+        }
+      }
     }
   }
 
@@ -180,6 +239,71 @@ export class TaskRunsService {
       return 'expired';
     }
     const written = await this.repository.upsertTerminalAudit(input);
+    if (
+      written &&
+      input.trigger === 'cron' &&
+      input.status === 'failed' &&
+      this.notifications
+    ) {
+      const taskLabel =
+        typeof input.summary?.workflowName === 'string' &&
+        input.summary.workflowName.trim() !== ''
+          ? input.summary.workflowName.trim()
+          : input.taskKey;
+      void this.notifications
+        .notifyTaskFailure({
+          taskKey: input.taskKey,
+          taskLabel,
+          runId: input.id,
+          trigger: input.trigger,
+          startedAt: input.startedAt,
+          finishedAt: input.finishedAt,
+          durationMs: input.durationMs,
+          error: input.error,
+          summary: input.summary,
+        })
+        .catch(() => undefined);
+    }
+    return written ? 'written' : 'stale_skipped';
+  }
+
+  /**
+   * 幂等写入自定义定时任务的终态审计记录（`custom-task/<id>`）。
+   * 当为 `cron` 自动调度失败且首次写入时，复用统一告警通道通知管理员。
+   */
+  async recordCustomTaskTerminalAudit(
+    input: UpsertTerminalAuditInput,
+    now: Date = new Date(),
+  ): Promise<'written' | 'stale_skipped' | 'expired'> {
+    if (now.getTime() - input.startedAt.getTime() >= TASK_RUN_RETENTION_MS) {
+      return 'expired';
+    }
+    const written = await this.repository.upsertTerminalAudit(input);
+    if (
+      written &&
+      input.trigger === 'cron' &&
+      input.status === 'failed' &&
+      this.notifications
+    ) {
+      const taskLabel =
+        typeof input.summary?.customTaskName === 'string' &&
+        input.summary.customTaskName.trim() !== ''
+          ? input.summary.customTaskName.trim()
+          : input.taskKey;
+      void this.notifications
+        .notifyTaskFailure({
+          taskKey: input.taskKey,
+          taskLabel,
+          runId: input.id,
+          trigger: input.trigger,
+          startedAt: input.startedAt,
+          finishedAt: input.finishedAt,
+          durationMs: input.durationMs,
+          error: input.error,
+          summary: input.summary,
+        })
+        .catch(() => undefined);
+    }
     return written ? 'written' : 'stale_skipped';
   }
 }

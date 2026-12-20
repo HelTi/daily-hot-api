@@ -31,12 +31,25 @@ describe('settings.registry', () => {
     NEWS_BRIEF_TOP_ITEMS_PER_SOURCE: 8,
     NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
     OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
+    OPENAI_API_KEY: 'baseline-openai-key',
     AI_MODEL: 'deepseek-v4-flash',
     AI_MAX_RETRIES: 2,
     X_POSTS_ENABLED: true,
     SOCIALDATA_API_KEY: 'baseline-socialdata-key',
     SOCIALDATA_TIMEOUT_MS: 15000,
     X_POSTS_DAILY_REQUEST_LIMIT: 600,
+    EMAIL_SMTP_HOST: 'smtp.example.com:587',
+    EMAIL_USER: 'sender@example.com',
+    EMAIL_PASS: 'baseline-email-pass',
+    EMAIL_TO: 'admin@example.com',
+    FEISHU_WEBHOOK_URL: '',
+    FEISHU_WEBHOOK_SECRET: '',
+    DINGTALK_WEBHOOK_URL: '',
+    DINGTALK_WEBHOOK_SECRET: '',
+    TELEGRAM_BOT_TOKEN: '',
+    TELEGRAM_CHAT_ID: '',
+    WEBHOOK_URL: '',
+    WEBHOOK_SECRET: '',
   };
 
   const getOrThrow = jest.fn((key: string) => {
@@ -302,11 +315,24 @@ describe('settings.registry', () => {
       NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: 8,
       AI_MODEL: 'deepseek-v4-flash',
       OPENAI_API_BASE_URL: 'https://api.deepseek.com/v1',
+      OPENAI_API_KEY: 'baseline-openai-key',
       AI_MAX_RETRIES: 2,
       X_POSTS_ENABLED: true,
       SOCIALDATA_API_KEY: 'baseline-socialdata-key',
       SOCIALDATA_TIMEOUT_MS: 15000,
       X_POSTS_DAILY_REQUEST_LIMIT: 600,
+      EMAIL_SMTP_HOST: 'smtp.example.com:587',
+      EMAIL_USER: 'sender@example.com',
+      EMAIL_PASS: 'baseline-email-pass',
+      EMAIL_TO: 'admin@example.com',
+      FEISHU_WEBHOOK_URL: '',
+      FEISHU_WEBHOOK_SECRET: '',
+      DINGTALK_WEBHOOK_URL: '',
+      DINGTALK_WEBHOOK_SECRET: '',
+      TELEGRAM_BOT_TOKEN: '',
+      TELEGRAM_CHAT_ID: '',
+      WEBHOOK_URL: '',
+      WEBHOOK_SECRET: '',
     });
   });
 
@@ -382,7 +408,12 @@ describe('settings.registry', () => {
       groups
         .find((group) => group.group === 'model')
         ?.fields.map((field) => field.key),
-    ).toEqual(['AI_MODEL', 'OPENAI_API_BASE_URL', 'AI_MAX_RETRIES']);
+    ).toEqual([
+      'AI_MODEL',
+      'OPENAI_API_BASE_URL',
+      'OPENAI_API_KEY',
+      'AI_MAX_RETRIES',
+    ]);
     expect(
       groups
         .find((group) => group.group === 'x-posts')
@@ -392,6 +423,24 @@ describe('settings.registry', () => {
       'SOCIALDATA_API_KEY',
       'SOCIALDATA_TIMEOUT_MS',
       'X_POSTS_DAILY_REQUEST_LIMIT',
+    ]);
+    expect(
+      groups
+        .find((group) => group.group === 'notifications')
+        ?.fields.map((field) => field.key),
+    ).toEqual([
+      'EMAIL_SMTP_HOST',
+      'EMAIL_USER',
+      'EMAIL_PASS',
+      'EMAIL_TO',
+      'FEISHU_WEBHOOK_URL',
+      'FEISHU_WEBHOOK_SECRET',
+      'DINGTALK_WEBHOOK_URL',
+      'DINGTALK_WEBHOOK_SECRET',
+      'TELEGRAM_BOT_TOKEN',
+      'TELEGRAM_CHAT_ID',
+      'WEBHOOK_URL',
+      'WEBHOOK_SECRET',
     ]);
   });
 
@@ -433,6 +482,35 @@ describe('settings.registry', () => {
       configured: false,
       baselineConfigured: false,
     });
+
+    const openaiBaselineField = fieldOf({}, 'OPENAI_API_KEY');
+    expect(openaiBaselineField).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      baselineValue: '',
+      effectiveValue: '',
+      source: 'baseline',
+    });
+    expect(JSON.stringify(openaiBaselineField)).not.toContain(
+      'baseline-openai-key',
+    );
+
+    const openaiOverridden = fieldOf(
+      { OPENAI_API_KEY: 'override-openai-key' },
+      'OPENAI_API_KEY',
+    );
+    expect(openaiOverridden).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      source: 'override',
+      baselineValue: '',
+      effectiveValue: '',
+    });
+    expect(JSON.stringify(openaiOverridden)).not.toContain(
+      'override-openai-key',
+    );
   });
 
   it('模型接口地址允许留空，只接受无凭据的 http/https URL', () => {
@@ -506,20 +584,114 @@ describe('settings.registry', () => {
   });
 
   it('validateSettingValue 对密钥 trim 后保存，拒绝空值、纯空白与超长值', () => {
+    for (const key of [
+      'SOCIALDATA_API_KEY',
+      'OPENAI_API_KEY',
+      'EMAIL_PASS',
+    ] as const) {
+      expect(validateSettingValue(key, '  key-value  ', context)).toEqual({
+        ok: true,
+        value: 'key-value',
+      });
+      expect(validateSettingValue(key, '   ', context)).toMatchObject({
+        ok: false,
+      });
+      expect(validateSettingValue(key, '', context)).toMatchObject({
+        ok: false,
+      });
+      expect(validateSettingValue(key, 'x'.repeat(513), context)).toMatchObject(
+        { ok: false },
+      );
+      expect(validateSettingValue(key, 42, context)).toMatchObject({
+        ok: false,
+      });
+    }
+  });
+
+  it('EMAIL_PASS 密钥字段只下发是否已配置', () => {
+    const baselineField = fieldOf({}, 'EMAIL_PASS');
+    expect(baselineField).toMatchObject({
+      secret: true,
+      configured: true,
+      baselineConfigured: true,
+      baselineValue: '',
+      effectiveValue: '',
+      source: 'baseline',
+    });
+    expect(JSON.stringify(baselineField)).not.toContain('baseline-email-pass');
+
+    const emptyField = buildSettingFields({
+      baseline: { ...baseline, EMAIL_PASS: '' },
+      overrides: {},
+      context,
+    }).find((field) => field.key === 'EMAIL_PASS');
+    expect(emptyField).toMatchObject({
+      secret: true,
+      configured: false,
+      baselineConfigured: false,
+    });
+  });
+
+  it('EMAIL_SMTP_HOST 与 EMAIL_USER 允许留空，非空时校验格式', () => {
+    expect(validateSettingValue('EMAIL_SMTP_HOST', '', context)).toEqual({
+      ok: true,
+      value: '',
+    });
     expect(
-      validateSettingValue('SOCIALDATA_API_KEY', '  key-value  ', context),
-    ).toEqual({ ok: true, value: 'key-value' });
+      validateSettingValue('EMAIL_SMTP_HOST', '  smtp.qq.com  ', context),
+    ).toEqual({
+      ok: true,
+      value: 'smtp.qq.com',
+    });
     expect(
-      validateSettingValue('SOCIALDATA_API_KEY', '   ', context),
+      validateSettingValue('EMAIL_SMTP_HOST', 'smtp.gmail.com:587', context),
+    ).toEqual({
+      ok: true,
+      value: 'smtp.gmail.com:587',
+    });
+    expect(
+      validateSettingValue('EMAIL_SMTP_HOST', 'http://smtp.qq.com', context),
     ).toMatchObject({ ok: false });
     expect(
-      validateSettingValue('SOCIALDATA_API_KEY', '', context),
+      validateSettingValue('EMAIL_SMTP_HOST', 'smtp.qq.com:99999', context),
+    ).toMatchObject({ ok: false });
+
+    expect(validateSettingValue('EMAIL_USER', '', context)).toEqual({
+      ok: true,
+      value: '',
+    });
+    expect(
+      validateSettingValue('EMAIL_USER', '  ops@example.com  ', context),
+    ).toEqual({
+      ok: true,
+      value: 'ops@example.com',
+    });
+    expect(
+      validateSettingValue('EMAIL_USER', 'invalid-email', context),
+    ).toMatchObject({ ok: false });
+
+    expect(validateSettingValue('EMAIL_TO', '', context)).toEqual({
+      ok: true,
+      value: '',
+    });
+    expect(
+      validateSettingValue(
+        'EMAIL_TO',
+        '  admin1@example.com, admin2@example.com  ',
+        context,
+      ),
+    ).toEqual({
+      ok: true,
+      value: 'admin1@example.com, admin2@example.com',
+    });
+    expect(
+      validateSettingValue('EMAIL_TO', 'a@example.com, A@example.com', context),
     ).toMatchObject({ ok: false });
     expect(
-      validateSettingValue('SOCIALDATA_API_KEY', 'x'.repeat(513), context),
+      validateSettingValue('EMAIL_TO', 'a@example.com, ', context),
     ).toMatchObject({ ok: false });
     expect(
-      validateSettingValue('SOCIALDATA_API_KEY', 42, context),
+      validateSettingValue('EMAIL_TO', 'bad-email', context),
     ).toMatchObject({ ok: false });
   });
 });

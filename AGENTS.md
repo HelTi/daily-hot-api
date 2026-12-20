@@ -23,7 +23,10 @@ bin/
   daily-hot-api.js        npm bin shim (requires dist/cli/index.js)
 apps/admin-web/           Private React + Vite workspace, bundled into dist/admin-web/
   src/pages/dashboard/    管理后台总览（Dashboard）
+  src/pages/hot-live/     实时热点与 AI 解读
   src/pages/hot-history/  热点历史查询与手动抓取
+  src/pages/settings/     运行时配置与消息通知渠道设置
+  src/pages/tasks/        定时任务调度、推送策略与自定义任务
   src/pages/workflows/    自定义简报工作流管理页（列表 / 画布 / 详情 / 运行详情）
 views/
   home.hbs                服务首页模板
@@ -44,10 +47,12 @@ src/
   daily-brief/            AI daily brief module
   news-brief/             Generic multi-category news brief module
   workflows/              自定义简报工作流：定义 / 执行 / 调度 / 公开 Feed
-  admin/                  Admin console（含 admin/dashboard/ 总览只读 BFF、admin/workflows/ 管理 API）
+  custom-tasks/           自定义定时任务（私人 AI 每日报告、近几天防重复与邮件推送）
+  admin/                  Admin console（含 admin/dashboard/ 总览只读 BFF、admin/workflows/、admin/custom-tasks/ 管理 API）
   cli/                    npm CLI: start/stop/status/restart/logs
   http/                   Shared HTTP client for source fetching
   token/                  Token/signature helpers for selected sources
+  notifications/          可扩展消息通知模块（支持邮箱/飞书/钉钉/Telegram/Webhook 失败告警与多渠道报告推送）
   deployment-settings/    Startup-layer Mongo/Redis connection overrides (deployment-settings.json)
 
 docs/
@@ -94,7 +99,7 @@ DAILY_HOT_API_HOME=/tmp/dha-home node bin/daily-hot-api.js stop
 
 ## CLI（npm 包）
 
-`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。**当前仓库版本与 npm 最新发布版本均为 `0.7.0`**（管理后台总览 Dashboard 与热点历史页）；Agent Skill 的 `CLI_PIN` / `cli-version` 已在 0.7.0 可安装后同步为 `0.7.0`。下次 CLI 发版后仍须先确认新版本可从 npmjs 安装，再更新 pin（见下文「`CLI_PIN` 的升级时机」）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
+`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。**当前仓库版本为 `0.8.0`（发版中），npm 最新发布版本为 `0.7.0`**（实时热点、多渠道消息通知、自定义定时任务与定时任务推送）；Agent Skill 的 `CLI_PIN` / `cli-version` 暂时保持 `0.7.0`，等 `0.8.0` 在 npmjs 上确认可安装后再统一升级。下次 CLI 发版后仍须先确认新版本可从 npmjs 安装，再更新 pin（见下文「`CLI_PIN` 的升级时机」）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
 
 代码结构：
 
@@ -485,8 +490,8 @@ src/database/repositories/task-run.repository.ts
                                   insertRunning / finish / list / findLatestByTaskKeys / reclaimStale
 apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 hash 路由，无 react-router；
                                   页面：登录 / 总览（Dashboard）/ 热点历史 / 运行时配置 / 部署配置 /
-                                  变更记录 / 定时任务 / 简报工作流（工作流列表、画布编辑、运行详情；
-                                  仅 workflowsEnabled 时挂菜单与路由））
+                                  变更记录 / 定时任务（系统任务 / 自定义任务 / 执行记录）/
+                                  简报工作流（工作流列表、画布编辑、运行详情；仅 workflowsEnabled 时挂菜单与路由））
 ```
 
 三种 `ADMIN_MODE`：`off`（默认，完全用启动配置、不读库不轮询、管理入口 404）、`read`（读取并应用覆盖，但不开放后台）、`manage`（额外开放登录页与 `/api/admin`）。`read`/`manage` 依赖 MongoDB（会话、覆盖、执行记录）；没有数据库的 npm 用户应保持 `off`，此时启动日志会提示、前端 503 文案也会说明需要 MongoDB。
@@ -494,7 +499,7 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 关键不变量：
 
 - **快照是每次请求的配置来源**。业务代码不要在构造函数里缓存可编辑配置；读取走 `RuntimeSettingsService.get()`（缓存/HTTP）或 `requireSnapshot()`（请求入口，未就绪返回 503）。Cron 回调在 `isReady()` 为 false 时跳过本轮。
-- 可编辑键只有 `settings.registry.ts` 里的 17 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`OPENAI_API_BASE_URL`、`AI_MAX_RETRIES`、`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`。其中 `SOCIALDATA_API_KEY` 是唯一可在线修改的供应商密钥，且**只写不读**：设置接口只返回 `secret` / `configured` / `baselineConfigured`，真实值不下发浏览器；MongoDB 覆盖项保留原文供业务读取。`OPENAI_API_BASE_URL` 是唯一可在线修改的供应商地址：在线修改须与启动地址同协议、主机和端口；留空只允许同源的 SDK 默认地址。两类简报在发出请求前再次校验，并拒绝自动重定向。其余供应商密钥（`OPENAI_API_KEY`、`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY`）、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
+- 可编辑键只有 `settings.registry.ts` 里的 30 个：`CACHE_TTL`、`REQUEST_TIMEOUT`、`RSS_MODE`、`NOT_ALLOWED_REFRESH_SOURCE`、`BRIEF_SOURCES`、`BRIEF_TOP_ITEMS_PER_SOURCE`、`BRIEF_MAX_TOPICS`、`NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY`、`AI_MODEL`、`OPENAI_API_BASE_URL`、`OPENAI_API_KEY`、`AI_MAX_RETRIES`、`X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT`、`EMAIL_SMTP_HOST`、`EMAIL_USER`、`EMAIL_PASS`、`EMAIL_TO`、`FEISHU_WEBHOOK_URL`、`FEISHU_WEBHOOK_SECRET`、`DINGTALK_WEBHOOK_URL`、`DINGTALK_WEBHOOK_SECRET`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`WEBHOOK_URL`、`WEBHOOK_SECRET`。其中 `OPENAI_API_KEY`、`SOCIALDATA_API_KEY`、`EMAIL_PASS` 以及飞书/钉钉/Telegram/Webhook 的密钥与地址均为可在线修改的密钥字段，且**只写不读**：设置接口只返回 `secret` / `configured` / `baselineConfigured`，真实值不下发浏览器；MongoDB 覆盖项保留原文供业务读取。`OPENAI_API_BASE_URL` 是唯一可在线修改的供应商地址：在线修改须与启动地址同协议、主机和端口；留空只允许同源的 SDK 默认地址。模型调用前再次校验，并拒绝自动重定向。其余供应商密钥（`TAVILY_API_KEY`、`DEEPSEEK_SEARCH_API_KEY`）、Mongo/Redis、调度 Cron、`IGNORE_SAVE_SOURCES`、`NEWS_BRIEF_MANUAL_GENERATE_ENABLED`、来源 enabled/interval 都**不在**白名单内。
 - 覆盖集按「键是否存在」判断：`false`、`0`、`[]`、与启动值相同的显式值都算覆盖；`reset` 才删除键。覆盖集没变化时不写库也不递增版本；恢复最后一个键仍保留文档并递增版本。
 - **连接配置不能进运行时白名单**：`MONGODB_URI`、`REDIS_*` 是启动层配置，运行时配置存在 MongoDB 里会产生自举问题。它们只保存在 `.env` 同目录（直接用 `node dist/main` 时是 cwd）的 `deployment-settings.json`，由 `bootstrap()` 在导入 `AppModule` 前写入 `process.env`（部署文件优先于 `.env` / 进程环境变量）。管理后台「部署配置」页（`/admin/#/deployment`）只编辑该文件，**重启进程后生效**；不能把这些键加进 `settings.registry.ts`。
 - **部署配置安全**：文件必须 `0600`，覆盖写前备份 `.bak`；MongoDB 在 API 中只展示协议、主机列表和库名，Redis 密码只显示是否已配置；试连和恢复继承基于应用文件覆盖前的启动值，生产环境须有可用的启动 MongoDB 连接串才能移除覆盖；写接口要求会话 + Origin + CSRF；文件损坏/结构版本不兼容时启动 fail fast，不能带半截配置启动。`deployment-settings.json` 已在 `.gitignore`，Docker/PM2 部署需挂载持久化；写错 Mongo 地址会导致下次启动失败，恢复方式是改回 `.bak` 或删除文件回退 `.env`。
@@ -506,6 +511,7 @@ apps/admin-web/                   私有 React 19 + antd 6 工作区（自写 ha
 - 写请求（含登录、退出）Origin 必须与 `ADMIN_ORIGIN` 完全一致，带请求体时必须是 JSON；登录后额外校验 `X-CSRF-Token`。登录限流 10 次/15 分钟/IP。
 - CORS 按路径分派：公开 API 用 `ALLOWED_DOMAIN`，`/api/admin` 不下发任何 CORS 头（仅同源）。`/admin` 静态资源只在 `manage` 模式挂载。
 - **定时任务执行记录与并发锁**：各调度器的 Cron 与后台手动触发都走 `TaskRunsService.startRun()` → 执行 → `finishRun()`，记录写进 `task_runs`。`taskKey + status='running'` 的唯一部分索引提供全集群锁。抢不到时 Cron 记 warn 跳过本轮，手动触发返回 `409`（`code: "task_running"`）。读取任务概览或下次触发前按注册表的 `staleAfterMinutes` 回收遗留的 running 记录，热榜为 15 分钟，两类简报各 30 分钟，X 帖子为 5 分钟。`finishRun` 只更新仍为 running 的记录。Mongo 不可用时 Cron 跳过本轮。执行记录按 `startedAt` 保留 30 天。
+- **自定义定时任务（`src/custom-tasks/` + `src/admin/custom-tasks/`）**：在「定时任务」页以「系统任务 / 自定义任务（`?tab=custom`）/ 执行记录」三标签页落地，使用 `custom_tasks` 与 `custom_task_runs`（均为 `autoCreate: false, autoIndex: false`，运行记录带 `startedAt` 30 天 TTL 与 `{ taskId: 1 }` 唯一 running 部分索引）。`CustomTasksDispatcherService` 在 `ADMIN_MODE=read|manage` 下通过内部 60s 定时器扫描到期任务（`ADMIN_MODE=off` 完全空转）；支持 A 股持仓双源行情（东方财富主 + 腾讯备）与盈亏表、近 N 天已推标题防重复、`ai.includePreviousSummary` 参考上期报告摘要连续跟踪，以及 `email`/`feishu`/`dingtalk`/`telegram`/`webhook` 多渠道并行推送，并将终态通过 `recordCustomTaskTerminalAudit()` 补写为 `custom-task/<id>` 审计行（`cron` 失败自动向全部已配置通知渠道告警）。详情见 `docs/development/custom-tasks.md`。
 - **调度配置**由任务中心保存到 `task_schedules`，通用运行时配置的白名单独立维护。版本 0 继承启动配置。任务中心通过时间选择器提交结构化计划，由服务端生成 Cron 并按进程时区执行。只切换开关时继承已有的 Cron 和时区。本实例立即重建或停用 CronJob。`read` / `manage` 实例启动加载后每 15 秒同步，首次加载失败时暂停自动调度。`off` 只应用启动值。旧运维启停接口作用于当前进程，下一次后台保存或重启会应用持久化计划。**单个任务的坏配置必须与其它任务隔离**：已保存计划不兼容时保留该任务上一份已生效的计划（首次加载退回启动默认值），启动默认值不可用只影响该任务；CronJob 创建失败标记重试，下一轮同步继续尝试；读取失败/任务错误日志按原因去重，避免 15 秒轮询刷屏。
 - **执行记录没有历史回填**。任务概览从实际 CronJob 读取 `nextRunAt`（停用时为 `null`），记录列表可按 `trigger=cron|manual` 筛选。热榜启动默认开关为 `SCHEDULER_AUTO_START=false`。
 - **手动触发语义**：`POST /api/admin/tasks/:taskKey/run` 要求 Origin + CSRF，立即返回 `202 + {runId, taskKey, status:"running"}`，随后在进程内异步执行，前端轮询执行记录；不要把它当成同步接口。**不 force**：每日/新闻简报已有成功记录时复用或跳过已有成功板块；没有取消/中断入口。未知任务 `404`，任务存储不可用 `503`。停用自动调度后仍可手动触发，已经开始的任务继续执行。

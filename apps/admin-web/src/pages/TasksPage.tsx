@@ -32,6 +32,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type {
+  AdminNotificationChannelId,
   AdminTaskKey,
   AdminTaskRun,
   AdminTaskRunStatus,
@@ -52,7 +53,9 @@ import {
   formatRelativeToNow,
 } from '../utils/format';
 import { TaskScheduleEditor } from './tasks/TaskScheduleEditor';
+import { describeTaskNotifications } from './tasks/taskNotificationHelpers';
 import { describeSchedulePlan } from './tasks/TaskSchedulePicker';
+import { CustomTasksPanel } from './tasks/CustomTasksPanel';
 
 /**
  * 定时任务中心。
@@ -290,11 +293,17 @@ export function TasksPage({
   const location = useRouteLocation();
   const tab = routeQuery(location).get('tab');
   const activeTab =
-    tab === 'runs' || (tab !== 'overview' && initialTaskKey)
-      ? 'runs'
-      : 'overview';
+    tab === 'custom'
+      ? 'custom'
+      : tab === 'runs' || (tab !== 'overview' && initialTaskKey)
+        ? 'runs'
+        : 'overview';
+  const [customRefreshSignal, setCustomRefreshSignal] = useState(0);
 
   const [tasks, setTasks] = useState<AdminTaskSummary[]>([]);
+  const [notificationChannels, setNotificationChannels] = useState<
+    Partial<Record<AdminNotificationChannelId, boolean>> | undefined
+  >(undefined);
   const [serverTimezone, setServerTimezone] = useState<string>();
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -322,6 +331,7 @@ export function TasksPage({
     try {
       const response = await getTasks();
       setTasks(response.tasks);
+      setNotificationChannels(response.notificationChannels);
       setServerTimezone(response.serverTimezone);
       setTasksError(null);
     } catch (error) {
@@ -379,6 +389,7 @@ export function TasksPage({
 
   const handleRefresh = () => {
     if (activeTab === 'overview') void loadTasks();
+    else if (activeTab === 'custom') setCustomRefreshSignal((n) => n + 1);
     else void loadRuns(query);
   };
 
@@ -427,7 +438,7 @@ export function TasksPage({
     {
       title: '任务',
       key: 'task',
-      width: '16%',
+      width: '14%',
       render: (_, task) => (
         <Flex vertical gap={2}>
           <Typography.Text strong title={task.description}>
@@ -442,7 +453,7 @@ export function TasksPage({
     {
       title: '自动调度',
       key: 'enabled',
-      width: '10%',
+      width: '9%',
       render: (_, task) => {
         if (task.enabled) return <Tag color="success">启用</Tag>;
         if (task.scheduleEnabled) return <Tag color="warning">未就绪</Tag>;
@@ -452,7 +463,7 @@ export function TasksPage({
     {
       title: '执行计划',
       key: 'schedule',
-      width: '19%',
+      width: '16%',
       render: (_, task) => (
         <Flex vertical gap={2}>
           <Typography.Text>
@@ -471,15 +482,50 @@ export function TasksPage({
     {
       title: '下次自动执行',
       key: 'nextRun',
-      width: '18%',
+      width: '15%',
       render: (_, task) => (
         <NextRunText task={task} serverTimezone={serverTimezone} />
       ),
     },
     {
+      title: '消息推送',
+      key: 'notifications',
+      width: '14%',
+      render: (_, task) => {
+        const desc = describeTaskNotifications(task.notifications);
+        if (!desc.enabled) {
+          return <Typography.Text type="secondary">不推送</Typography.Text>;
+        }
+        return (
+          <Flex vertical gap={2}>
+            <Space size={4} wrap>
+              {task.notifications?.onSuccess && (
+                <Tag color="success" style={{ marginInlineEnd: 0 }}>
+                  成功
+                </Tag>
+              )}
+              {task.notifications?.onFailure && (
+                <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                  失败
+                </Tag>
+              )}
+              {task.notifications?.includeManual && (
+                <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
+                  含手动
+                </Tag>
+              )}
+            </Space>
+            <Typography.Text type="secondary" className="tasks-meta">
+              {desc.channelsText}
+            </Typography.Text>
+          </Flex>
+        );
+      },
+    },
+    {
       title: '最近执行',
       dataIndex: 'lastRun',
-      width: '20%',
+      width: '17%',
       render: (run: AdminTaskSummary['lastRun']) =>
         run ? (
           <Flex vertical gap={2}>
@@ -503,12 +549,12 @@ export function TasksPage({
     {
       title: '操作',
       key: 'action',
-      width: '17%',
+      width: '15%',
       align: 'right',
       fixed: 'end',
       render: (_, task) => (
         <Space size={6}>
-          <Tooltip title="设置执行计划">
+          <Tooltip title="设置执行计划与消息推送">
             <Button
               type="text"
               size="small"
@@ -744,14 +790,25 @@ export function TasksPage({
           <Button
             size="small"
             icon={<ReloadOutlined />}
-            loading={activeTab === 'overview' ? tasksLoading : runsLoading}
+            loading={
+              activeTab === 'overview'
+                ? tasksLoading
+                : activeTab === 'runs'
+                  ? runsLoading
+                  : false
+            }
             onClick={handleRefresh}
           >
             刷新
           </Button>
         }
         items={[
-          { key: 'overview', label: '任务概览', children: overview },
+          { key: 'overview', label: '系统任务', children: overview },
+          {
+            key: 'custom',
+            label: '自定义任务',
+            children: <CustomTasksPanel refreshSignal={customRefreshSignal} />,
+          },
           { key: 'runs', label: '执行记录', children: history },
         ]}
       />
@@ -760,10 +817,11 @@ export function TasksPage({
         <TaskScheduleEditor
           task={editingSchedule}
           serverTimezone={serverTimezone}
+          notificationChannels={notificationChannels}
           onClose={() => setEditingSchedule(null)}
           onSaved={() => {
             setEditingSchedule(null);
-            message.success('执行计划已保存');
+            message.success('调度与消息推送配置已保存');
             void loadTasks();
           }}
           onConflict={() => void loadTasks()}

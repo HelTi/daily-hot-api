@@ -16,6 +16,7 @@ export interface DailyBriefRuntimeParams {
   maxTopics: number;
   aiModel: string;
   openaiBaseUrl: string;
+  openaiApiKey: string;
   aiMaxRetries: number;
 }
 
@@ -48,6 +49,7 @@ export class DailyBriefConfigService {
       maxTopics: this.runtimeSettings.get('BRIEF_MAX_TOPICS'),
       aiModel: this.runtimeSettings.get('AI_MODEL'),
       openaiBaseUrl: this.runtimeSettings.get('OPENAI_API_BASE_URL'),
+      openaiApiKey: this.runtimeSettings.get('OPENAI_API_KEY'),
       aiMaxRetries: this.runtimeSettings.get('AI_MAX_RETRIES'),
     };
   }
@@ -128,7 +130,7 @@ export class DailyBriefConfigService {
   }
 
   get openaiApiKey(): string {
-    return this.configService.getOrThrow<string>('OPENAI_API_KEY');
+    return this.runtimeSettings.get('OPENAI_API_KEY');
   }
 
   resolveOpenAiBaseUrl(value: string): string {

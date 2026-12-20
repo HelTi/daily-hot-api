@@ -79,6 +79,7 @@ describe('NewsBriefService generate', () => {
     maxItemsPerCategory: number;
     aiModel: string;
     openaiBaseUrl: string;
+    openaiApiKey: string;
     aiMaxRetries: number;
   };
   let service: NewsBriefService;
@@ -91,6 +92,7 @@ describe('NewsBriefService generate', () => {
       maxItemsPerCategory: 8,
       aiModel: 'snapshot-model',
       openaiBaseUrl: 'https://api.openai.com/snapshot/v1',
+      openaiApiKey: 'sk-snapshot',
       aiMaxRetries: 1,
     };
     config = {
@@ -307,6 +309,7 @@ describe('NewsBriefService generate', () => {
     expect(analyzeNewsBrief.mock.calls[0][1]).toEqual({
       model: 'snapshot-model',
       baseUrl: 'https://api.openai.com/snapshot/v1',
+      apiKey: 'sk-snapshot',
       maxRetries: 1,
     });
     expect(markSuccess).toHaveBeenCalledWith(
@@ -541,6 +544,7 @@ describe('NewsBriefService generate', () => {
     expect(analyzeNewsBrief.mock.calls[0][1]).toEqual({
       model: 'snapshot-model',
       baseUrl: 'https://api.openai.com/snapshot/v1',
+      apiKey: 'sk-snapshot',
       maxRetries: 0,
     });
     expect(analyzeNewsBrief).toHaveBeenCalledTimes(2);

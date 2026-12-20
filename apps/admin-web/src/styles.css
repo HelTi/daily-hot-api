@@ -771,6 +771,90 @@ body {
   background: #fafbfc;
 }
 
+/* 消息通知：按平台分类的二级切换条与面板。 */
+.notification-platform-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.notification-platform-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid #dfe5ed;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.notification-platform-tab:hover {
+  border-color: #93b4f9;
+  background: #f5f9ff;
+  color: #1d4ed8;
+}
+
+.notification-platform-tab:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.notification-platform-tab.is-active {
+  border-color: #2563eb;
+  background: #eff5ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.notification-platform-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+}
+
+.notification-platform-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  flex: none;
+}
+
+.notification-platform-status-dot.is-configured {
+  background: #16a34a;
+}
+
+.notification-platform-panel {
+  border: 1px solid #e9edf3;
+  border-radius: 10px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.notification-platform-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #eef1f6;
+  background: #f8fafc;
+}
+
+.notification-platform-fields {
+  padding: 16px;
+}
+
 @media (max-width: 600px) {
   .settings-tabs .settings-tabs-header {
     padding: 0 12px;
@@ -781,6 +865,11 @@ body {
   }
 
   .settings-group-footer {
+    padding: 12px;
+  }
+
+  .notification-platform-header,
+  .notification-platform-fields {
     padding: 12px;
   }
 }
@@ -1521,5 +1610,211 @@ body {
 
   .dashboard-source-row .dashboard-meter {
     display: none;
+  }
+}
+
+/* ==================== 实时热点 ==================== */
+
+.hot-live-page {
+  min-width: 0;
+}
+
+.hot-live-quick-sources {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.hot-live-all-select {
+  width: 220px;
+  flex-shrink: 0;
+}
+
+.hot-live-board-header {
+  padding: 14px 20px;
+  border-bottom: 1px solid #eef1f5;
+}
+
+.hot-live-toolbar {
+  padding: 12px 20px;
+  border-bottom: 1px solid #eef1f5;
+  background: #fafbfc;
+}
+
+.hot-live-search-input {
+  width: min(100%, 340px);
+}
+
+.hot-live-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.hot-live-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #eef1f5;
+  transition: background-color 0.15s ease;
+}
+
+.hot-live-row:last-child {
+  border-bottom: none;
+}
+
+.hot-live-row:hover {
+  background: #fafcff;
+}
+
+.hot-live-row.is-compact {
+  align-items: center;
+  padding: 11px 20px;
+}
+
+.hot-live-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.hot-live-row.is-compact .hot-live-rank {
+  margin-top: 0;
+}
+
+.hot-live-rank.is-top-1 {
+  background: #fff1f0;
+  color: #cf1322;
+}
+
+.hot-live-rank.is-top-2 {
+  background: #fff7e6;
+  color: #d46b08;
+}
+
+.hot-live-rank.is-top-3 {
+  background: #feffe6;
+  color: #d48806;
+}
+
+.hot-live-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.hot-live-title-link.ant-typography {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #1e293b;
+  overflow-wrap: anywhere;
+}
+
+.hot-live-row.is-compact .hot-live-title-link.ant-typography {
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hot-live-title-link.ant-typography:hover {
+  color: #2563eb;
+}
+
+.hot-live-desc.ant-typography {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.hot-live-item-footer {
+  margin-top: 10px;
+}
+
+.hot-live-compact-meta {
+  flex-shrink: 0;
+}
+
+.hot-live-item-cover {
+  width: 112px;
+  height: 76px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f1f5f9;
+  flex-shrink: 0;
+}
+
+.hot-live-item-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hot-live-interpret-source-card {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.hot-live-interpret-summary {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+}
+
+.hot-live-interpret-points {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 6px;
+  color: #334155;
+  line-height: 1.6;
+}
+
+@media (max-width: 600px) {
+  .hot-live-all-select {
+    width: 100%;
+  }
+
+  .hot-live-board-header,
+  .hot-live-toolbar,
+  .hot-live-row {
+    padding-inline: 12px;
+  }
+
+  .hot-live-search-input {
+    width: 100%;
+  }
+
+  .hot-live-item-cover {
+    width: 84px;
+    height: 60px;
+  }
+
+  .hot-live-row.is-compact {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .hot-live-row.is-compact .hot-live-row-main {
+    flex: 1 1 calc(100% - 40px);
   }
 }

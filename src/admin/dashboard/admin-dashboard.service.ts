@@ -713,6 +713,11 @@ export class AdminDashboardService {
     const aiModel = ready
       ? this.runtimeSettings.get('AI_MODEL')
       : baseline.AI_MODEL;
+    const openaiApiKey =
+      (ready
+        ? this.runtimeSettings.get('OPENAI_API_KEY')
+        : baseline.OPENAI_API_KEY) ??
+      this.configService.get<string>('OPENAI_API_KEY');
 
     const mongoTarget =
       deploymentResult?.fields.find((field) => field.key === 'MONGODB_URI')
@@ -749,9 +754,7 @@ export class AdminDashboardService {
       },
       providers: {
         aiModel: aiModel || '未配置',
-        openaiConfigured: Boolean(
-          this.configService.get<string>('OPENAI_API_KEY')?.trim(),
-        ),
+        openaiConfigured: Boolean(openaiApiKey?.trim()),
         tavilyConfigured: this.dailyBriefConfig.tavilyConfigured,
         deepseekSearchConfigured:
           this.dailyBriefConfig.deepseekSearchConfigured,
@@ -764,6 +767,10 @@ export class AdminDashboardService {
     const runtimeStatus = this.runtimeSettings.getStatus();
     const baseline = this.runtimeSettings.getBaseline();
     const mem = process.memoryUsage();
+    const fallbackOpenAiKey =
+      this.runtimeSettings.getCurrentOverrides().OPENAI_API_KEY ??
+      baseline.OPENAI_API_KEY ??
+      this.configService.get<string>('OPENAI_API_KEY');
     return {
       uptimeSeconds: Math.floor(process.uptime()),
       nodeVersion: process.version,
@@ -792,9 +799,7 @@ export class AdminDashboardService {
       },
       providers: {
         aiModel: baseline.AI_MODEL || '未配置',
-        openaiConfigured: Boolean(
-          this.configService.get<string>('OPENAI_API_KEY')?.trim(),
-        ),
+        openaiConfigured: Boolean(fallbackOpenAiKey?.trim()),
         tavilyConfigured: this.dailyBriefConfig.tavilyConfigured,
         deepseekSearchConfigured:
           this.dailyBriefConfig.deepseekSearchConfigured,

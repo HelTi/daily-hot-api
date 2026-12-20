@@ -86,9 +86,14 @@ export class NewsBriefAiClient {
       /** P0=300，P1 搜索增强后=600。 */
       contentMaxChars?: number;
     },
-    options: { model: string; baseUrl: string; maxRetries: number },
+    options: {
+      model: string;
+      baseUrl: string;
+      maxRetries: number;
+      apiKey?: string;
+    },
   ): Promise<NewsBriefAnalysis> {
-    const apiKey = this.config.openaiApiKey;
+    const apiKey = options.apiKey ?? this.config.openaiApiKey;
     if (!apiKey) {
       throw new Error('OPENAI_API_KEY is not configured');
     }

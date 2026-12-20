@@ -79,6 +79,13 @@ import { WorkflowEvidenceRepository } from './repositories/workflow-evidence.rep
 import { WorkflowPreviewRepository } from './repositories/workflow-preview.repository';
 import { WorkflowQuotaUsageRepository } from './repositories/workflow-quota-usage.repository';
 import { WorkflowOfficialSourceRepository } from './repositories/workflow-official-source.repository';
+import { CustomTask, CustomTaskSchema } from './schemas/custom-task.schema';
+import {
+  CustomTaskRun,
+  CustomTaskRunSchema,
+} from './schemas/custom-task-run.schema';
+import { CustomTaskRepository } from './repositories/custom-task.repository';
+import { CustomTaskRunRepository } from './repositories/custom-task-run.repository';
 
 @Module({
   imports: [
@@ -127,6 +134,8 @@ import { WorkflowOfficialSourceRepository } from './repositories/workflow-offici
         name: WorkflowOfficialSource.name,
         schema: WorkflowOfficialSourceSchema,
       },
+      { name: CustomTask.name, schema: CustomTaskSchema },
+      { name: CustomTaskRun.name, schema: CustomTaskRunSchema },
     ]),
   ],
   providers: [
@@ -149,6 +158,8 @@ import { WorkflowOfficialSourceRepository } from './repositories/workflow-offici
     WorkflowPreviewRepository,
     WorkflowQuotaUsageRepository,
     WorkflowOfficialSourceRepository,
+    CustomTaskRepository,
+    CustomTaskRunRepository,
   ],
   exports: [
     HotItemRepository,
@@ -170,6 +181,8 @@ import { WorkflowOfficialSourceRepository } from './repositories/workflow-offici
     WorkflowPreviewRepository,
     WorkflowQuotaUsageRepository,
     WorkflowOfficialSourceRepository,
+    CustomTaskRepository,
+    CustomTaskRunRepository,
   ],
 })
 export class DatabaseModule {}

@@ -14,7 +14,7 @@
 
 ## 管理后台
 
-管理后台与运行时覆盖默认关闭，相关变量只在需要在线修改配置时使用。三种模式：`off`（默认，完全不启用）、`read`（读取同一套覆盖但不开放页面与接口）、`manage`（开放登录页与后台 API）。开启后可在「运行时配置」中覆盖 17 个业务键（热榜、两类简报、共用模型、X 帖子）；覆盖优先于本表的启动值。详见[管理后台与运行时配置](../development/admin-console.md)。
+管理后台与运行时覆盖默认关闭，相关变量只在需要在线修改配置时使用。三种模式：`off`（默认，完全不启用）、`read`（读取同一套覆盖但不开放页面与接口）、`manage`（开放登录页与后台 API）。开启后可在「运行时配置」中覆盖 30 个业务键（热榜、两类简报、共用模型、X 帖子、消息通知）；覆盖优先于本表的启动值。详见[管理后台与运行时配置](../development/admin-console.md)。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -54,6 +54,25 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 | `SCHEDULER_CRON_EXPRESSION` | `0 */12 * * *` | 热榜抓取的启动默认 Cron（首次启动或未保存计划时使用） |
 
 热榜、两类简报与 X 帖子的调度可在「定时任务」保存。`read` / `manage` 实例优先使用已保存的计划，新计划按服务进程时区执行。未保存时使用启动默认值。简报日期继续按各自的 `BRIEF_TIMEZONE` 或 `NEWS_BRIEF_TIMEZONE` 计算。 [定时任务管理](/development/admin-console#_7-定时任务中心)
+
+## 消息通知
+
+以下十二个变量可在管理后台「运行时配置 → 消息通知」中覆盖。系统定时任务可在「定时任务 → 系统任务」按任务独立配置执行成功 / 失败推送、指定渠道及是否包含手动触发（默认仅自动调度失败告警并推送全部已配置渠道）；自定义定时任务可按任务勾选一个或多个已配置渠道。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `EMAIL_SMTP_HOST` | 空 | SMTP 服务器地址，支持 `host`（默认 465 端口 SSL/TLS）或 `host:port`（如 `smtp.gmail.com:587`，非 465 端口走 STARTTLS） |
+| `EMAIL_USER` | 空 | 发件邮箱账号，仅用于 SMTP 登录认证与发件人地址 |
+| `EMAIL_PASS` | 空 | 邮箱密码或 SMTP 授权码（QQ / 163 等邮箱需填授权码）。后台覆盖时**只写不读**，页面只显示是否已配置 |
+| `EMAIL_TO` | 空 | 管理员收件邮箱，指定接收告警与测试邮件的地址；支持单个邮箱或英文逗号分隔的多个邮箱（最多 20 个） |
+| `FEISHU_WEBHOOK_URL` | 空 | 飞书自定义机器人 Webhook 地址（仅允许 `https://`，禁止私网/回环 IP；**只写不读**） |
+| `FEISHU_WEBHOOK_SECRET` | 空 | 飞书机器人可选签名校验密钥（**只写不读**） |
+| `DINGTALK_WEBHOOK_URL` | 空 | 钉钉自定义机器人 Webhook 地址（仅允许 `https://`，禁止私网/回环 IP；**只写不读**） |
+| `DINGTALK_WEBHOOK_SECRET` | 空 | 钉钉机器人可选加签密钥（如 `SEC...`，**只写不读**） |
+| `TELEGRAM_BOT_TOKEN` | 空 | Telegram Bot Token（格式 `<数字>:<密钥>`；**只写不读**） |
+| `TELEGRAM_CHAT_ID` | 空 | 接收消息的 Telegram 会话数字 ID 或 `@频道名` |
+| `WEBHOOK_URL` | 空 | 通用自定义 Webhook HTTPS 接口地址（禁止私网/回环 IP；**只写不读**） |
+| `WEBHOOK_SECRET` | 空 | 通用 Webhook 可选签名密钥（开启后附带 `X-Webhook-Timestamp` 与 `X-Webhook-Signature` HMAC-SHA256 请求头；**只写不读**） |
 
 ## X 名人帖子
 
@@ -120,7 +139,7 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 
 | 变量 | 示例值 | 说明 |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | `skxxx` | OpenAI SDK 兼容服务的密钥 |
+| `OPENAI_API_KEY` | `skxxx` | OpenAI SDK 兼容服务的密钥。后台覆盖时**只写不读**，页面只显示是否已配置 |
 | `OPENAI_API_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容 API Base URL。启动值绑定 `OPENAI_API_KEY` 的协议、主机和端口，留空使用 SDK 默认地址。可在「运行时配置 → 共用模型」提交同源覆盖 |
 | `AI_MODEL` | `deepseek-v4-flash` | 简报生成模型名 |
 | `TAVILY_API_KEY` | `tvly-dev-xxx` | Tavily Search API Key |

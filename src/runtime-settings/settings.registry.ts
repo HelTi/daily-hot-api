@@ -1,4 +1,9 @@
 import { ConfigService } from '@nestjs/config';
+import {
+  isValidEmailAddress,
+  parseEmailRecipients,
+  parseSmtpHost,
+} from '../notifications/channels/email-smtp.config';
 import { NEWS_CATEGORY_PROFILES } from '../news-brief/categories/news-category.registry';
 import type {
   AdminSettingField,
@@ -39,11 +44,24 @@ export interface EditableSettings {
   NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY: number;
   AI_MODEL: string;
   OPENAI_API_BASE_URL: string;
+  OPENAI_API_KEY: string;
   AI_MAX_RETRIES: number;
   X_POSTS_ENABLED: boolean;
   SOCIALDATA_API_KEY: string;
   SOCIALDATA_TIMEOUT_MS: number;
   X_POSTS_DAILY_REQUEST_LIMIT: number;
+  EMAIL_SMTP_HOST: string;
+  EMAIL_USER: string;
+  EMAIL_PASS: string;
+  EMAIL_TO: string;
+  FEISHU_WEBHOOK_URL: string;
+  FEISHU_WEBHOOK_SECRET: string;
+  DINGTALK_WEBHOOK_URL: string;
+  DINGTALK_WEBHOOK_SECRET: string;
+  TELEGRAM_BOT_TOKEN: string;
+  TELEGRAM_CHAT_ID: string;
+  WEBHOOK_URL: string;
+  WEBHOOK_SECRET: string;
 }
 
 export type EditableSettingKey = keyof EditableSettings;
@@ -67,8 +85,8 @@ export interface SettingDefinition {
   ordered: boolean;
   /** 是否允许空列表；字符串字段为空时表示「使用默认值」。 */
   allowEmpty: boolean;
-  /** 字符串格式约束：url 只接受 http/https 且不含用户名/密码。 */
-  format?: 'url';
+  /** 字符串格式约束：url / email / email-list / smtp-host。 */
+  format?: 'url' | 'email' | 'email-list' | 'smtp-host';
   /** 列表型字段的可选值来源。 */
   optionDomain?: SettingOptionDomain;
   /** 生效时机。 */
@@ -105,13 +123,19 @@ export const SETTING_GROUPS: readonly AdminSettingGroupInfo[] = [
     group: 'model',
     label: '共用模型',
     description:
-      '每日简报与新闻简报共用的模型标识、接口地址与 SDK 重试次数。在线修改模型地址时，协议、主机和端口须与启动配置一致。',
+      '每日简报、新闻简报、实时热点 AI 解读与简报工作流共用的模型标识、接口地址、API Key 与 SDK 重试次数。在线修改模型地址时，协议、主机和端口须与启动配置一致。',
   },
   {
     group: 'x-posts',
     label: 'X 帖子',
     description:
       'X 监控账号的采集开关、SocialData 凭据与请求额度。保存后对之后的访客请求和同步扫描生效；账号名单与同步间隔仍在「X 帖子 → 监控配置」中管理。',
+  },
+  {
+    group: 'notifications',
+    label: '消息通知',
+    description:
+      '定时任务失败告警与自定义报告的多渠道推送配置：支持邮箱（SMTP）、飞书、钉钉、Telegram 与自定义 Webhook。',
   },
 ];
 
@@ -255,6 +279,20 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
       '可以修改接口路径。留空使用 SDK 默认地址，且该地址须与启动配置同源；选择「继承启动配置」可恢复启动地址。',
   },
   {
+    key: 'OPENAI_API_KEY',
+    group: 'model',
+    label: '模型 API Key',
+    type: 'string',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn:
+      '下一次模型请求（每日简报、新闻简报、实时热点 AI 解读与简报工作流）',
+    description:
+      '只写不读：保存后页面只显示是否已配置，不展示原文。留空不能保存；恢复继承会回到启动配置（.env）中的值。',
+  },
+  {
     key: 'AI_MAX_RETRIES',
     group: 'model',
     label: 'SDK HTTP 重试次数',
@@ -315,6 +353,163 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     ordered: false,
     allowEmpty: false,
     appliesOn: '下一次付费请求的额度判断；按上海时区自然日零点重置',
+  },
+  {
+    key: 'EMAIL_SMTP_HOST',
+    group: 'notifications',
+    label: 'SMTP 服务器地址',
+    type: 'string',
+    format: 'smtp-host',
+    maxLength: 255,
+    ordered: false,
+    allowEmpty: true,
+    appliesOn: '下一次定时任务失败告警或测试邮件',
+    description:
+      '填写主机名（默认 465 端口 SSL/TLS）或 主机:端口（如 smtp.gmail.com:587，非 465 端口使用 STARTTLS）；留空则关闭邮件推送。',
+  },
+  {
+    key: 'EMAIL_USER',
+    group: 'notifications',
+    label: '发件邮箱账号',
+    type: 'string',
+    format: 'email',
+    maxLength: 254,
+    ordered: false,
+    allowEmpty: true,
+    appliesOn: '下一次定时任务失败告警或测试邮件',
+    description: '仅用于 SMTP 登录认证与发件人地址；留空则关闭邮件推送。',
+  },
+  {
+    key: 'EMAIL_PASS',
+    group: 'notifications',
+    label: '邮箱密码 / 授权码',
+    type: 'string',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或测试邮件',
+    description:
+      'QQ / 163 等邮箱请填写 SMTP 授权码。只写不读：保存后页面只显示是否已配置，不展示原文；恢复继承会回到启动配置（.env）中的值。',
+  },
+  {
+    key: 'EMAIL_TO',
+    group: 'notifications',
+    label: '管理员收件邮箱',
+    type: 'string',
+    format: 'email-list',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: true,
+    appliesOn: '下一次定时任务失败告警或测试邮件',
+    description:
+      '指定接收告警与测试邮件的管理员邮箱；支持单个邮箱或英文逗号分隔的多个邮箱（最多 20 个）；留空则关闭邮件推送。',
+  },
+  {
+    key: 'FEISHU_WEBHOOK_URL',
+    group: 'notifications',
+    label: '飞书机器人 Webhook 地址',
+    type: 'string',
+    format: 'url',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      '飞书自定义机器人 Webhook 地址（仅允许 https://，只写不读；恢复继承可清回启动配置）。',
+  },
+  {
+    key: 'FEISHU_WEBHOOK_SECRET',
+    group: 'notifications',
+    label: '飞书签名密钥（可选）',
+    type: 'string',
+    maxLength: 256,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次飞书机器人推送',
+    description:
+      '如飞书机器人开启了「签名校验」，填写对应密钥；未开启则保持未配置。',
+  },
+  {
+    key: 'DINGTALK_WEBHOOK_URL',
+    group: 'notifications',
+    label: '钉钉机器人 Webhook 地址',
+    type: 'string',
+    format: 'url',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      '钉钉自定义机器人 Webhook 地址（仅允许 https://，只写不读；恢复继承可清回启动配置）。',
+  },
+  {
+    key: 'DINGTALK_WEBHOOK_SECRET',
+    group: 'notifications',
+    label: '钉钉加签密钥（可选）',
+    type: 'string',
+    maxLength: 256,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次钉钉机器人推送',
+    description:
+      '如钉钉机器人开启了「加签（SEC...）」，填写对应密钥；未开启则保持未配置。',
+  },
+  {
+    key: 'TELEGRAM_BOT_TOKEN',
+    group: 'notifications',
+    label: 'Telegram Bot Token',
+    type: 'string',
+    maxLength: 256,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      'Telegram BotFather 生成的 Bot Token（格式 <数字>:<密钥>，只写不读）。',
+  },
+  {
+    key: 'TELEGRAM_CHAT_ID',
+    group: 'notifications',
+    label: 'Telegram Chat ID',
+    type: 'string',
+    maxLength: 128,
+    ordered: false,
+    allowEmpty: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      '接收消息的个人/群组数字 ID 或公开频道名（如 -1001234567890 或 @channel）；留空关闭 Telegram 推送。',
+  },
+  {
+    key: 'WEBHOOK_URL',
+    group: 'notifications',
+    label: '自定义 Webhook 地址',
+    type: 'string',
+    format: 'url',
+    maxLength: 512,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次定时任务失败告警或自定义任务推送',
+    description:
+      '接收统一 JSON 推送的 HTTPS 接口地址（禁止内网/回环 IP，只写不读）。',
+  },
+  {
+    key: 'WEBHOOK_SECRET',
+    group: 'notifications',
+    label: '自定义 Webhook 签名密钥（可选）',
+    type: 'string',
+    maxLength: 256,
+    ordered: false,
+    allowEmpty: false,
+    secret: true,
+    appliesOn: '下一次自定义 Webhook 推送',
+    description:
+      '配置后请求头将附带 X-Webhook-Timestamp 与 X-Webhook-Signature（HMAC-SHA256）。',
   },
 ];
 
@@ -405,6 +600,7 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
     ),
     AI_MODEL: config.getOrThrow<string>('AI_MODEL'),
     OPENAI_API_BASE_URL: config.getOrThrow<string>('OPENAI_API_BASE_URL'),
+    OPENAI_API_KEY: config.getOrThrow<string>('OPENAI_API_KEY').trim(),
     AI_MAX_RETRIES: config.getOrThrow<number>('AI_MAX_RETRIES'),
     X_POSTS_ENABLED: config.getOrThrow<boolean>('X_POSTS_ENABLED'),
     SOCIALDATA_API_KEY: config.getOrThrow<string>('SOCIALDATA_API_KEY'),
@@ -412,6 +608,24 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
     X_POSTS_DAILY_REQUEST_LIMIT: config.getOrThrow<number>(
       'X_POSTS_DAILY_REQUEST_LIMIT',
     ),
+    EMAIL_SMTP_HOST: config.getOrThrow<string>('EMAIL_SMTP_HOST').trim(),
+    EMAIL_USER: config.getOrThrow<string>('EMAIL_USER').trim(),
+    EMAIL_PASS: config.getOrThrow<string>('EMAIL_PASS').trim(),
+    EMAIL_TO: config.getOrThrow<string>('EMAIL_TO').trim(),
+    FEISHU_WEBHOOK_URL: config.getOrThrow<string>('FEISHU_WEBHOOK_URL').trim(),
+    FEISHU_WEBHOOK_SECRET: config
+      .getOrThrow<string>('FEISHU_WEBHOOK_SECRET')
+      .trim(),
+    DINGTALK_WEBHOOK_URL: config
+      .getOrThrow<string>('DINGTALK_WEBHOOK_URL')
+      .trim(),
+    DINGTALK_WEBHOOK_SECRET: config
+      .getOrThrow<string>('DINGTALK_WEBHOOK_SECRET')
+      .trim(),
+    TELEGRAM_BOT_TOKEN: config.getOrThrow<string>('TELEGRAM_BOT_TOKEN').trim(),
+    TELEGRAM_CHAT_ID: config.getOrThrow<string>('TELEGRAM_CHAT_ID').trim(),
+    WEBHOOK_URL: config.getOrThrow<string>('WEBHOOK_URL').trim(),
+    WEBHOOK_SECRET: config.getOrThrow<string>('WEBHOOK_SECRET').trim(),
   };
 }
 
@@ -437,6 +651,21 @@ function validateUrlValue(value: string): string | null {
     return '地址不能包含用户名或密码';
   }
   return null;
+}
+
+function validateSmtpHostValue(value: string): string | null {
+  return parseSmtpHost(value)
+    ? null
+    : '必须是合法的 SMTP 主机名或 主机:端口（例如 smtp.qq.com 或 smtp.gmail.com:587）';
+}
+
+function validateEmailValue(value: string): string | null {
+  return isValidEmailAddress(value) ? null : '必须是合法的邮箱地址';
+}
+
+function validateEmailListValue(value: string): string | null {
+  const parsed = parseEmailRecipients(value);
+  return parsed.ok ? null : parsed.message;
 }
 
 /**
@@ -494,6 +723,15 @@ export function validateSettingValue(
       }
       if (definition.format === 'url') {
         const error = validateUrlValue(value);
+        if (error) return { ok: false, message: error };
+      } else if (definition.format === 'smtp-host') {
+        const error = validateSmtpHostValue(value);
+        if (error) return { ok: false, message: error };
+      } else if (definition.format === 'email') {
+        const error = validateEmailValue(value);
+        if (error) return { ok: false, message: error };
+      } else if (definition.format === 'email-list') {
+        const error = validateEmailListValue(value);
         if (error) return { ok: false, message: error };
       }
       return { ok: true, value };

@@ -119,4 +119,42 @@ describe('WorkflowsConfigService official sources merge & refresh', () => {
       'https://example.org/news',
     ]);
   });
+
+  it('prefers runtime OPENAI_API_KEY override for openaiConfigured and captureModelSnapshot', () => {
+    const runtimeSettings = {
+      isReady: jest.fn(() => true),
+      getCurrentOverrides: jest.fn(() => ({
+        OPENAI_API_KEY: 'sk-runtime-override',
+      })),
+      get: jest.fn((key: string) => {
+        if (key === 'OPENAI_API_KEY') return 'sk-runtime-override';
+        if (key === 'OPENAI_API_BASE_URL') return '';
+        if (key === 'AI_MODEL') return 'deepseek-v4-flash';
+        return undefined;
+      }),
+      resolveOpenAiBaseUrl: jest.fn(() => 'https://api.deepseek.com/v1'),
+    };
+    const config = new WorkflowsConfigService(
+      makeConfigService({
+        WORKFLOWS_ENABLED: true,
+        ADMIN_MODE: 'manage',
+        WORKFLOWS_OFFICIAL_SOURCES: '{}',
+        OPENAI_API_KEY: '',
+        AI_TIMEOUT_MS: 60000,
+      }) as never,
+      runtimeSettings as never,
+      { findAll: jest.fn() } as never,
+    );
+
+    expect(config.openaiConfigured).toBe(true);
+    expect(config.captureModelSnapshot()).toEqual({
+      apiKey: 'sk-runtime-override',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-flash',
+      timeoutMs: 60000,
+    });
+
+    runtimeSettings.isReady.mockReturnValue(false);
+    expect(config.openaiConfigured).toBe(false);
+  });
 });

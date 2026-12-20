@@ -446,10 +446,12 @@ describe('Workflow Canvas T1: immutable preview snapshots & window pinning', () 
       spec: WorkflowSpecV1;
       windowStart: Date;
       asOf: Date;
+      bypassSearchCache?: boolean;
     };
     expect(execCall.spec).toEqual(stored.specSnapshot);
     expect(execCall.windowStart).toEqual(stored.windowStart);
     expect(execCall.asOf).toEqual(stored.asOf);
+    expect(execCall.bypassSearchCache).toBe(true);
 
     // 即使草稿已改，详情仍按快照的 readerView 渲染
     const dto = await h.service.getPreview(wf._id, enqueued.previewId);

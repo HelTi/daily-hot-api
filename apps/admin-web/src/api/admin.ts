@@ -1,5 +1,10 @@
 import type {
   AdminCommitRequest,
+  AdminCustomTaskQuotePreviewResponse,
+  AdminCustomTaskRunsResponse,
+  AdminCustomTasksCapabilitiesResponse,
+  AdminCustomTasksListResponse,
+  AdminCustomTaskTriggerResponse,
   AdminDashboardResponse,
   AdminDeploymentCommitRequest,
   AdminDeploymentSettingsResponse,
@@ -9,6 +14,13 @@ import type {
   AdminErrorCode,
   AdminFieldError,
   AdminHistoryResponse,
+  AdminHotListInterpretRequest,
+  AdminHotListInterpretResponse,
+  AdminHotListResponse,
+  AdminHotListSourcesResponse,
+  AdminNotificationChannelId,
+  AdminNotificationTestChannelResponse,
+  AdminNotificationTestEmailResponse,
   AdminSessionInfo,
   AdminSettingsResponse,
   AdminTaskKey,
@@ -44,6 +56,10 @@ import type {
   AdminWorkflowSummary,
   AdminWorkflowValidateResponse,
   AdminWorkflowVersionItem,
+  CustomTaskDetail,
+  CustomTaskPayload,
+  CustomTaskPortfolioHolding,
+  CustomTaskRunDetail,
   WorkflowDeliveryMode,
   WorkflowEditorDraft,
   WorkflowEditorLayout,
@@ -431,6 +447,26 @@ export function getHistory(limit = 20): Promise<AdminHistoryResponse> {
   return request<AdminHistoryResponse>(`/settings/history?limit=${safeLimit}`);
 }
 
+export function sendTestEmail(): Promise<AdminNotificationTestEmailResponse> {
+  return request<AdminNotificationTestEmailResponse>(
+    '/notifications/test-email',
+    {
+      method: 'POST',
+      timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
+    },
+  );
+}
+
+export function sendTestNotificationChannel(
+  channelId: AdminNotificationChannelId,
+): Promise<AdminNotificationTestChannelResponse> {
+  return request<AdminNotificationTestChannelResponse>('/notifications/test', {
+    method: 'POST',
+    body: { channelId },
+    timeoutMs: CONNECTION_TEST_TIMEOUT_MS,
+  });
+}
+
 /**
  * 部署配置：MongoDB / Redis 连接参数。
  *
@@ -515,6 +551,93 @@ export function getTaskRuns(
   const search = params.toString();
   return request<AdminTaskRunsResponse>(
     `/tasks/runs${search ? `?${search}` : ''}`,
+  );
+}
+
+/** 自定义定时任务（AI 定时助手）。 */
+export function getCustomTasksCapabilities(): Promise<AdminCustomTasksCapabilitiesResponse> {
+  return request<AdminCustomTasksCapabilitiesResponse>(
+    '/custom-tasks/capabilities',
+  );
+}
+
+export function listCustomTasks(): Promise<AdminCustomTasksListResponse> {
+  return request<AdminCustomTasksListResponse>('/custom-tasks');
+}
+
+export function getCustomTask(id: string): Promise<CustomTaskDetail> {
+  return request<CustomTaskDetail>(`/custom-tasks/${encodeURIComponent(id)}`);
+}
+
+export function createCustomTask(
+  payload: CustomTaskPayload,
+): Promise<CustomTaskDetail> {
+  return request<CustomTaskDetail>('/custom-tasks', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateCustomTask(
+  id: string,
+  payload: CustomTaskPayload & { baseRevision: number },
+): Promise<CustomTaskDetail> {
+  return request<CustomTaskDetail>(`/custom-tasks/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function deleteCustomTask(id: string): Promise<void> {
+  return request<void>(`/custom-tasks/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function runCustomTask(
+  id: string,
+): Promise<AdminCustomTaskTriggerResponse> {
+  return request<AdminCustomTaskTriggerResponse>(
+    `/custom-tasks/${encodeURIComponent(id)}/run`,
+    { method: 'POST', body: {} },
+  );
+}
+
+export function previewCustomTask(
+  id: string,
+): Promise<AdminCustomTaskTriggerResponse> {
+  return request<AdminCustomTaskTriggerResponse>(
+    `/custom-tasks/${encodeURIComponent(id)}/preview`,
+    { method: 'POST', body: {} },
+  );
+}
+
+export function listCustomTaskRuns(
+  id: string,
+  page = 1,
+  limit = 20,
+): Promise<AdminCustomTaskRunsResponse> {
+  return request<AdminCustomTaskRunsResponse>(
+    `/custom-tasks/${encodeURIComponent(id)}/runs?page=${page}&limit=${limit}`,
+  );
+}
+
+export function getCustomTaskRunDetail(
+  id: string,
+  runId: string,
+): Promise<CustomTaskRunDetail> {
+  return request<CustomTaskRunDetail>(
+    `/custom-tasks/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`,
+  );
+}
+
+export function previewCustomTaskQuotes(body: {
+  holdings: CustomTaskPortfolioHolding[];
+  cashBalance?: number;
+}): Promise<AdminCustomTaskQuotePreviewResponse> {
+  return request<AdminCustomTaskQuotePreviewResponse>(
+    '/custom-tasks/quotes/preview',
+    { method: 'POST', body },
   );
 }
 
@@ -1017,4 +1140,40 @@ export function confirmWorkflowCorrection(
     `${workflowPath(id)}/runs/${encodeURIComponent(runId)}/confirm-correction`,
     { method: 'POST', body },
   );
+}
+
+/* ==================== 实时热点 ==================== */
+
+export function getAdminHotListSources(): Promise<AdminHotListSourcesResponse> {
+  return request<AdminHotListSourcesResponse>('/hot-lists/sources');
+}
+
+export function getAdminHotList(
+  source: string,
+  params: Record<string, string | boolean | undefined> = {},
+  signal?: AbortSignal,
+): Promise<AdminHotListResponse> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') {
+      query.set(key, String(value));
+    }
+  }
+  const qs = query.toString();
+  return request<AdminHotListResponse>(
+    `/hot-lists/${encodeURIComponent(source)}${qs ? `?${qs}` : ''}`,
+    { signal },
+  );
+}
+
+export function interpretAdminHotListItem(
+  payload: AdminHotListInterpretRequest,
+  signal?: AbortSignal,
+): Promise<AdminHotListInterpretResponse> {
+  return request<AdminHotListInterpretResponse>('/hot-lists/interpret', {
+    method: 'POST',
+    body: payload,
+    signal,
+    timeoutMs: AI_COMPILE_TIMEOUT_MS,
+  });
 }

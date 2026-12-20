@@ -218,7 +218,15 @@ export class WorkflowsConfigService implements OnModuleInit, OnModuleDestroy {
   }
 
   get openaiConfigured(): boolean {
-    return Boolean(this.configService.getOrThrow<string>('OPENAI_API_KEY'));
+    if (this.runtimeSettings.isReady()) {
+      const overrides = this.runtimeSettings.getCurrentOverrides();
+      if (Object.prototype.hasOwnProperty.call(overrides, 'OPENAI_API_KEY')) {
+        return Boolean(overrides.OPENAI_API_KEY?.trim());
+      }
+    }
+    return Boolean(
+      this.configService.getOrThrow<string>('OPENAI_API_KEY').trim(),
+    );
   }
 
   /**
@@ -226,7 +234,7 @@ export class WorkflowsConfigService implements OnModuleInit, OnModuleDestroy {
    * OPENAI_API_BASE_URL 与启动配置同源。
    */
   captureModelSnapshot(): WorkflowRuntimeModelSnapshot {
-    const apiKey = this.configService.getOrThrow<string>('OPENAI_API_KEY');
+    const apiKey = this.runtimeSettings.get('OPENAI_API_KEY');
     const rawBaseUrl = this.runtimeSettings.get('OPENAI_API_BASE_URL');
     const baseUrl = this.runtimeSettings.resolveOpenAiBaseUrl(rawBaseUrl);
     const model = this.runtimeSettings.get('AI_MODEL');

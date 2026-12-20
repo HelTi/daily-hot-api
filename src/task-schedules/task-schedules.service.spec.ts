@@ -252,11 +252,23 @@ describe('TaskSchedulesService', () => {
         enabled: false,
         cronExpression: '0 9,17 * * *',
         timezone: 'Asia/Shanghai',
+        notifications: {
+          onSuccess: false,
+          onFailure: true,
+          channels: [],
+          includeManual: false,
+        },
       });
       expect(saved).toEqual({
         enabled: false,
         cronExpression: '0 9,17 * * *',
         timezone: 'Asia/Shanghai',
+        notifications: {
+          onSuccess: false,
+          onFailure: true,
+          channels: [],
+          includeManual: false,
+        },
         revision: 4,
       });
       expect(registry.doesExist('cron', 'hot-data-fetch')).toBe(false);
@@ -281,6 +293,12 @@ describe('TaskSchedulesService', () => {
         enabled: true,
         cronExpression: '30 8 * * 1,3,5',
         timezone: null,
+        notifications: {
+          onSuccess: false,
+          onFailure: true,
+          channels: [],
+          includeManual: false,
+        },
       });
       expect(saved.revision).toBe(1);
       expect(registry.getCronJob('hot-data-fetch').cronTime.source).toBe(
@@ -313,6 +331,12 @@ describe('TaskSchedulesService', () => {
         enabled: true,
         cronExpression: '0 8 * * *',
         timezone: null,
+        notifications: {
+          onSuccess: false,
+          onFailure: true,
+          channels: [],
+          includeManual: false,
+        },
       });
       expect(registry.getCronJob('hot-data-fetch').cronTime.source).toBe(
         '0 8 * * *',
@@ -381,6 +405,80 @@ describe('TaskSchedulesService', () => {
       expect(() =>
         service.preview({ frequency: 'minutes', interval: 7 }),
       ).toThrow(BadRequestException);
+    });
+
+    it('支持单独更新通知策略、保留原计划与时区并校验非法渠道参数', async () => {
+      const { service, repository } = buildService();
+      repository.list.mockResolvedValue([
+        record('hot-data-fetch', 2, {
+          cronExpression: '0 9 * * *',
+          timezone: 'Asia/Shanghai',
+        }),
+      ]);
+      const nextNotifications = {
+        onSuccess: true,
+        onFailure: true,
+        channels: ['feishu', 'email'] as Array<'feishu' | 'email'>,
+        includeManual: true,
+      };
+      repository.save.mockResolvedValue(
+        record('hot-data-fetch', 3, {
+          cronExpression: '0 9 * * *',
+          timezone: 'Asia/Shanghai',
+          notifications: nextNotifications,
+        }),
+      );
+      await service.onApplicationBootstrap();
+
+      // 旧记录缺少 notifications 字段时自动补齐默认值
+      expect(service.getNotificationSettings('hot-data-fetch')).toEqual({
+        onSuccess: false,
+        onFailure: true,
+        channels: [],
+        includeManual: false,
+      });
+
+      const saved = await service.update('hot-data-fetch', {
+        baseRevision: 2,
+        enabled: true,
+        notifications: {
+          onSuccess: true,
+          onFailure: true,
+          channels: ['feishu', 'email', 'feishu'],
+          includeManual: true,
+        },
+      });
+
+      expect(repository.save).toHaveBeenCalledWith('hot-data-fetch', 2, {
+        enabled: true,
+        cronExpression: '0 9 * * *',
+        timezone: 'Asia/Shanghai',
+        notifications: nextNotifications,
+      });
+      expect(saved.notifications).toEqual(nextNotifications);
+      expect(service.getNotificationSettings('hot-data-fetch')).toEqual(
+        nextNotifications,
+      );
+
+      // 返回副本，外部修改不污染内部状态
+      const copy = service.getNotificationSettings('hot-data-fetch');
+      copy.channels.push('webhook');
+      expect(
+        service.getNotificationSettings('hot-data-fetch').channels,
+      ).toEqual(['feishu', 'email']);
+
+      await expect(
+        service.update('hot-data-fetch', {
+          baseRevision: 3,
+          enabled: true,
+          notifications: {
+            onSuccess: true,
+            onFailure: true,
+            channels: ['invalid-channel' as never],
+            includeManual: false,
+          },
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 

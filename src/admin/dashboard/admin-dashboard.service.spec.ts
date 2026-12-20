@@ -18,6 +18,12 @@ function makeTaskSummary(
     timezone: 'Asia/Shanghai',
     schedulePlan: { frequency: 'minutes', interval: 30 },
     nextRunAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    notifications: {
+      onSuccess: false,
+      onFailure: true,
+      channels: [],
+      includeManual: false,
+    },
     lastRun: null,
     ...overrides,
   };
@@ -291,10 +297,12 @@ function createHarness(opts?: {
     getBaseline: jest.fn().mockReturnValue({
       CACHE_TTL: 1800,
       AI_MODEL: 'gpt-4o-mini',
+      OPENAI_API_KEY: 'sk-SECRET-OPENAI-KEY-12345',
     }),
     get: jest.fn((key: string) => {
       if (key === 'CACHE_TTL') return 900;
       if (key === 'AI_MODEL') return 'deepseek-v4-flash';
+      if (key === 'OPENAI_API_KEY') return 'sk-SECRET-OPENAI-KEY-12345';
       return undefined;
     }),
   };

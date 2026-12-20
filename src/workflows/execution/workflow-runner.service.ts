@@ -513,6 +513,7 @@ export class WorkflowRunnerService
         timezone: workflow.timezone,
         dailyLimits: workflow.dailyLimits,
         saveEvidenceSnapshot: true,
+        bypassSearchCache: true,
         signal: this.shutdownController.signal,
         now: nowFn,
         trace,

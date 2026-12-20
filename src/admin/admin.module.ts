@@ -31,6 +31,13 @@ import { AdminDeploymentSettingsService } from './deployment-settings/admin-depl
 import { DeploymentConnectionTester } from './deployment-settings/deployment-connection.tester';
 import { AdminDashboardController } from './dashboard/admin-dashboard.controller';
 import { AdminDashboardService } from './dashboard/admin-dashboard.service';
+import { AdminHotListsController } from './hot-lists/admin-hot-lists.controller';
+import { AdminHotListsService } from './hot-lists/admin-hot-lists.service';
+import { AdminNotificationsController } from './notifications/admin-notifications.controller';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { CustomTasksModule } from '../custom-tasks/custom-tasks.module';
+import { AdminCustomTasksController } from './custom-tasks/admin-custom-tasks.controller';
+import { AdminCustomTasksService } from './custom-tasks/admin-custom-tasks.service';
 
 /**
  * 管理后台。
@@ -51,25 +58,32 @@ import { AdminDashboardService } from './dashboard/admin-dashboard.service';
     NewsBriefModule,
     XPostsModule,
     WorkflowsModule,
+    NotificationsModule,
+    CustomTasksModule,
   ],
   controllers: [
     AdminAuthController,
     AdminDashboardController,
+    AdminHotListsController,
     AdminSettingsController,
     AdminTasksController,
     AdminXPostsController,
     AdminWorkflowsController,
     AdminDeploymentSettingsController,
+    AdminNotificationsController,
+    AdminCustomTasksController,
   ],
   providers: [
     AdminCredentialsService,
     AdminSessionService,
     AdminDashboardService,
+    AdminHotListsService,
     AdminSettingsService,
     AdminDeploymentSettingsService,
     DeploymentConnectionTester,
     AdminTasksService,
     AdminWorkflowsService,
+    AdminCustomTasksService,
     AdminModeGuard,
     AdminOriginGuard,
     AdminSessionGuard,

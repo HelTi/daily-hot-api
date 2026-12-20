@@ -14,15 +14,23 @@ import {
 } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type {
+  AdminNotificationChannelId,
+  AdminNotificationTestChannelResponse,
   AdminSettingField,
   AdminSettingGroup,
   AdminSettingGroupView,
 } from '@contracts';
+import {
+  describeAdminError,
+  sendTestNotificationChannel,
+} from '../../api/admin';
 import { ErrorState } from '../../components/Feedback';
 import { useLeaveGuard } from '../../hooks/useLeaveGuard';
 import { useSettingsDraft } from '../../hooks/useSettingsDraft';
 import { navigate, routeQuery, useRouteLocation } from '../../router';
+import { NotificationsSettingsPanel } from './NotificationsSettingsPanel';
 import { SettingsGroupPanel } from './SettingsGroupPanel';
+import type { NotificationPlatformId } from './notificationPlatforms';
 
 /** 服务端没给 groups 时的兜底：按 groupLabel 首次出现顺序切分字段。 */
 function fallbackGroups(fields: AdminSettingField[]): AdminSettingGroupView[] {
@@ -58,6 +66,13 @@ export function SettingsPage() {
   const { message, modal } = AntdApp.useApp();
   const location = useRouteLocation();
   const [savingGroup, setSavingGroup] = useState<string | null>(null);
+  const [testingChannel, setTestingChannel] =
+    useState<AdminNotificationChannelId | null>(null);
+  const [testChannelResult, setTestChannelResult] = useState<
+    | AdminNotificationTestChannelResponse
+    | { channelId: AdminNotificationChannelId; ok: false; message: string }
+    | null
+  >(null);
 
   // guard 只注册一次，用 ref 读取最新草稿状态，避免每次编辑都重新登记。
   const dirtyCountRef = useRef(draft.dirtyCount);
@@ -117,8 +132,10 @@ export function SettingsPage() {
     [groups, dirtyKeySet],
   );
 
-  // 当前标签页记在 hash 查询串里，刷新或从其他页面返回时保持原来的分组。
-  const tabParam = routeQuery(location).get('tab');
+  // 当前标签页与通知子平台记在 hash 查询串里，刷新或从其他页面返回时保持原来的分组。
+  const queryParams = routeQuery(location);
+  const tabParam = queryParams.get('tab');
+  const channelParam = queryParams.get('channel');
   const defaultGroup = groups[0]?.group;
   const activeGroup = groups.some((group) => group.group === tabParam)
     ? (tabParam as string)
@@ -128,6 +145,20 @@ export function SettingsPage() {
     const params = routeQuery(location);
     if (key === defaultGroup) params.delete('tab');
     else params.set('tab', key);
+    if (key !== 'notifications') params.delete('channel');
+    const base = location.split('?', 1)[0] || '/settings';
+    const query = params.toString();
+    navigate(query ? `${base}?${query}` : base);
+  };
+
+  const handleNotificationPlatformChange = (
+    platformId: NotificationPlatformId,
+  ) => {
+    const params = routeQuery(location);
+    if ('notifications' === defaultGroup) params.delete('tab');
+    else params.set('tab', 'notifications');
+    if (platformId === 'email') params.delete('channel');
+    else params.set('channel', platformId);
     const base = location.split('?', 1)[0] || '/settings';
     const query = params.toString();
     navigate(query ? `${base}?${query}` : base);
@@ -135,6 +166,7 @@ export function SettingsPage() {
 
   const handleReload = () => {
     if (draft.dirtyCount === 0) {
+      setTestChannelResult(null);
       draft.load();
       return;
     }
@@ -144,12 +176,16 @@ export function SettingsPage() {
       okText: '丢弃并重新加载',
       cancelText: '取消',
       okButtonProps: { danger: true },
-      onOk: () => draft.load(),
+      onOk: () => {
+        setTestChannelResult(null);
+        draft.load();
+      },
     });
   };
 
   const handleSaveGroup = async (group: AdminSettingGroupView) => {
     setSavingGroup(group.group);
+    if (group.group === 'notifications') setTestChannelResult(null);
     try {
       await draft.save({
         keys: group.fields.map((field) => field.key),
@@ -157,6 +193,23 @@ export function SettingsPage() {
       });
     } finally {
       setSavingGroup(null);
+    }
+  };
+
+  const handleTestChannel = async (channelId: AdminNotificationChannelId) => {
+    setTestingChannel(channelId);
+    setTestChannelResult(null);
+    try {
+      const result = await sendTestNotificationChannel(channelId);
+      setTestChannelResult(result);
+    } catch (error) {
+      setTestChannelResult({
+        channelId,
+        ok: false,
+        message: describeAdminError(error),
+      });
+    } finally {
+      setTestingChannel(null);
     }
   };
 
@@ -315,24 +368,48 @@ export function SettingsPage() {
                   )}
                 </span>
               ),
-              children: (
-                <SettingsGroupPanel
-                  group={group}
-                  entries={draft.entries}
-                  dirtyKeys={dirtyKeySet}
-                  validationErrors={draft.validationErrors}
-                  fieldErrors={draft.fieldErrors}
-                  conflict={draft.conflict}
-                  disabled={disabled}
-                  saving={savingGroup === group.group}
-                  onSave={() => void handleSaveGroup(group)}
-                  onDiscard={() =>
-                    draft.discard(group.fields.map((field) => field.key))
-                  }
-                  onModeChange={draft.setMode}
-                  onValueChange={draft.setRaw}
-                />
-              ),
+              children:
+                group.group === 'notifications' ? (
+                  <NotificationsSettingsPanel
+                    group={group}
+                    entries={draft.entries}
+                    dirtyKeys={dirtyKeySet}
+                    validationErrors={draft.validationErrors}
+                    fieldErrors={draft.fieldErrors}
+                    conflict={draft.conflict}
+                    disabled={disabled}
+                    saving={savingGroup === group.group}
+                    activePlatformId={channelParam}
+                    onPlatformChange={handleNotificationPlatformChange}
+                    testingChannel={testingChannel}
+                    testChannelResult={testChannelResult}
+                    onTestChannel={(id) => void handleTestChannel(id)}
+                    onClearTestResult={() => setTestChannelResult(null)}
+                    onSave={() => void handleSaveGroup(group)}
+                    onDiscard={() =>
+                      draft.discard(group.fields.map((field) => field.key))
+                    }
+                    onModeChange={draft.setMode}
+                    onValueChange={draft.setRaw}
+                  />
+                ) : (
+                  <SettingsGroupPanel
+                    group={group}
+                    entries={draft.entries}
+                    dirtyKeys={dirtyKeySet}
+                    validationErrors={draft.validationErrors}
+                    fieldErrors={draft.fieldErrors}
+                    conflict={draft.conflict}
+                    disabled={disabled}
+                    saving={savingGroup === group.group}
+                    onSave={() => void handleSaveGroup(group)}
+                    onDiscard={() =>
+                      draft.discard(group.fields.map((field) => field.key))
+                    }
+                    onModeChange={draft.setMode}
+                    onValueChange={draft.setRaw}
+                  />
+                ),
             };
           })}
         />

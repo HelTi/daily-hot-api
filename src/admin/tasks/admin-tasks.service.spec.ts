@@ -18,6 +18,15 @@ describe('AdminTasksService', () => {
   const taskSchedules = { getStatus: jest.fn(), serverTimezone: 'UTC' };
   const dailyBriefService = { generateBrief: jest.fn() };
   const newsBriefService = { generate: jest.fn() };
+  const notifications = {
+    getChannelStatuses: jest.fn().mockReturnValue({
+      email: true,
+      feishu: true,
+      dingtalk: false,
+      telegram: false,
+      webhook: false,
+    }),
+  };
 
   const service = new AdminTasksService(
     taskRuns as never,
@@ -26,6 +35,8 @@ describe('AdminTasksService', () => {
     newsBriefService as never,
     { enabled: false } as never,
     taskSchedules as never,
+    undefined,
+    notifications as never,
   );
 
   const buildRun = (overrides: Partial<TaskRunRecord> = {}): TaskRunRecord => ({
@@ -126,6 +137,13 @@ describe('AdminTasksService', () => {
       const response = await service.getTasks();
 
       expect(response.serverTimezone).toBe('UTC');
+      expect(response.notificationChannels).toEqual({
+        email: true,
+        feishu: true,
+        dingtalk: false,
+        telegram: false,
+        webhook: false,
+      });
       expect(taskRuns.findLatestByTaskKeys).toHaveBeenCalledWith([
         'hot-data-fetch',
         'daily-brief',
@@ -148,6 +166,12 @@ describe('AdminTasksService', () => {
         schedulePlan: { frequency: 'hours', interval: 12, minute: 0 },
         // 热榜调度器使用进程时区，没有独立 timezone 配置
         timezone: null,
+        notifications: {
+          onSuccess: false,
+          onFailure: true,
+          channels: [],
+          includeManual: false,
+        },
       });
       expect(hot.lastRun).toMatchObject({
         id: 'run-hot',

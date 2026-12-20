@@ -137,6 +137,7 @@ describe('DailyBriefService generateBrief', () => {
     maxTopics: number;
     aiModel: string;
     openaiBaseUrl: string;
+    openaiApiKey: string;
     aiMaxRetries: number;
   };
   let service: DailyBriefService;
@@ -160,6 +161,7 @@ describe('DailyBriefService generateBrief', () => {
       maxTopics: 12,
       aiModel: 'snapshot-model',
       openaiBaseUrl: 'https://api.openai.com/snapshot/v1',
+      openaiApiKey: 'sk-snapshot',
       aiMaxRetries: 1,
     };
     config = {
@@ -242,6 +244,7 @@ describe('DailyBriefService generateBrief', () => {
     expect(analyzeDailyBrief.mock.calls[0][1]).toEqual({
       model: 'snapshot-model',
       baseUrl: 'https://api.openai.com/snapshot/v1',
+      apiKey: 'sk-snapshot',
       maxRetries: 1,
     });
   });
@@ -425,6 +428,7 @@ describe('DailyBriefService generateBrief', () => {
     expect(analyzeDailyBrief.mock.calls[0][1]).toEqual({
       model: 'snapshot-model',
       baseUrl: 'https://api.openai.com/snapshot/v1',
+      apiKey: 'sk-snapshot',
       maxRetries: 0,
     });
     expect(markSuccess).toHaveBeenCalledWith(

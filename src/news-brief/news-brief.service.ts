@@ -508,6 +508,7 @@ export class NewsBriefService {
       {
         model: run.runtime.aiModel,
         baseUrl: run.runtime.openaiBaseUrl,
+        apiKey: run.runtime.openaiApiKey,
         maxRetries: run.runtime.aiMaxRetries,
       },
     );

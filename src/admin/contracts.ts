@@ -81,13 +81,51 @@ export type {
   WorkflowWindowBasis,
   WorkflowWindowSpec,
 } from '../workflows/workflow.types';
+export type {
+  AShareExchange,
+  AShareQuote,
+  AShareQuoteProviderName,
+  AdminCustomTaskQuotePreviewResponse,
+  AdminCustomTaskRunsResponse,
+  AdminCustomTasksCapabilitiesResponse,
+  AdminCustomTasksListResponse,
+  AdminCustomTaskTriggerResponse,
+  CustomTaskAiConfig,
+  CustomTaskDelivery,
+  CustomTaskDeliveryChannel,
+  CustomTaskDeliveryResult,
+  CustomTaskDetail,
+  CustomTaskEvidenceBrief,
+  CustomTaskFrequency,
+  CustomTaskHotSourceOption,
+  CustomTaskHotSourcesInput,
+  CustomTaskInputs,
+  CustomTaskPayload,
+  CustomTaskPortfolioHolding,
+  CustomTaskPortfolioHoldingSnapshot,
+  CustomTaskPortfolioInput,
+  CustomTaskPortfolioSnapshot,
+  CustomTaskPreviousSummaryRef,
+  CustomTaskRunDetail,
+  CustomTaskRunItem,
+  CustomTaskRunStatus,
+  CustomTaskRunTrigger,
+  CustomTaskRunUsage,
+  CustomTaskSchedule,
+  CustomTaskSchedulePlan,
+  CustomTaskSearchProvider,
+  CustomTaskSearchTimeRange,
+  CustomTaskSummary,
+  CustomTaskTemplate,
+  CustomTaskWebSearchInput,
+} from '../custom-tasks/custom-tasks.types';
 
 /** 管理模式。与 `ADMIN_MODE` 的取值一一对应。 */
 export type AdminMode = 'off' | 'read' | 'manage';
 
 /** 设置分组，决定设置页的标签页。 */
 export type AdminSettingGroup =
-  'hot' | 'daily-brief' | 'news-brief' | 'model' | 'x-posts';
+  'hot' | 'daily-brief' | 'news-brief' | 'model' | 'x-posts' | 'notifications';
 
 /** 设置控件类型。 */
 export type AdminSettingType = 'integer' | 'boolean' | 'string' | 'list';
@@ -121,8 +159,8 @@ export interface AdminSettingField {
   ordered: boolean;
   /** true 表示允许空列表；字符串字段为空时表示「使用默认值」。 */
   allowEmpty: boolean;
-  /** 字符串字段的格式约束：url 只接受 http/https 且不含用户名密码。 */
-  format?: 'url';
+  /** 字符串字段的格式约束：url / email / email-list / smtp-host。 */
+  format?: 'url' | 'email' | 'email-list' | 'smtp-host';
   /** 多选项与列表的可选值；整数字段没有。 */
   options?: AdminSettingOption[];
   /** 进程启动时由环境变量 / 配置文件解析出的值。 */
@@ -162,6 +200,25 @@ export interface AdminSettingsResponse {
   revision: number;
   fields: AdminSettingField[];
   groups: AdminSettingGroupView[];
+}
+
+/** 通知推送渠道 ID。 */
+export type AdminNotificationChannelId =
+  'email' | 'feishu' | 'dingtalk' | 'telegram' | 'webhook';
+
+/** `POST /api/admin/notifications/test-email` 的响应体。 */
+export interface AdminNotificationTestEmailResponse {
+  ok: boolean;
+  recipient: string;
+  message: string;
+}
+
+/** `POST /api/admin/notifications/test` 的响应体。 */
+export interface AdminNotificationTestChannelResponse {
+  channelId: AdminNotificationChannelId;
+  ok: boolean;
+  target: string;
+  message: string;
 }
 
 /** 登录成功、会话恢复返回的信息。 */
@@ -216,7 +273,8 @@ export type AdminErrorCode =
   | 'unavailable'
   | 'internal_error'
   | `x_${string}`
-  | `workflow_${string}`;
+  | `workflow_${string}`
+  | `custom_task_${string}`;
 
 /** 字段级错误，客户端据此定位表单行。 */
 export interface AdminFieldError {
@@ -251,8 +309,9 @@ export type AdminTaskRunStatus = 'running' | 'success' | 'failed';
 /** 触发方式：Cron 自动调度，或管理员手动触发。 */
 export type AdminTaskRunTrigger = 'cron' | 'manual';
 
-/** 任务执行记录中的任务键（系统定时任务或单栏目工作流审计键）。 */
-export type AdminTaskRunKey = AdminTaskKey | `workflow/${string}`;
+/** 任务执行记录中的任务键（系统定时任务、单栏目工作流或自定义任务审计键）。 */
+export type AdminTaskRunKey =
+  AdminTaskKey | `workflow/${string}` | `custom-task/${string}`;
 
 /** 一次任务执行记录。 */
 export interface AdminTaskRun {
@@ -272,15 +331,28 @@ export interface AdminTaskRun {
   error?: string;
 }
 
+export interface TaskScheduleNotifications {
+  /** 执行成功时发送通知（默认 false）。 */
+  onSuccess: boolean;
+  /** 执行失败时发送通知（默认 true）。 */
+  onFailure: boolean;
+  /** 指定推送渠道；为空数组时向全部已配置渠道推送。 */
+  channels: AdminNotificationChannelId[];
+  /** 管理员手动触发完成时是否同样推送（默认 false，仅 cron 自动调度）。 */
+  includeManual: boolean;
+}
+
 export interface TaskScheduleSettings {
   enabled: boolean;
   cronExpression: string;
   /** null 表示使用调度进程的时区。 */
   timezone: string | null;
+  notifications?: TaskScheduleNotifications;
 }
 
 export interface AdminTaskSchedule extends TaskScheduleSettings {
   revision: number;
+  notifications: TaskScheduleNotifications;
 }
 
 export type TaskSchedulePlan =
@@ -293,8 +365,10 @@ export type TaskSchedulePlan =
 export interface AdminTaskSchedulePatch {
   baseRevision: number;
   enabled: boolean;
-  /** 省略时只切换启停。提供计划时按服务器时间执行。 */
+  /** 省略时只切换启停或更新通知策略。提供计划时按服务器时间执行。 */
   plan?: TaskSchedulePlan;
+  /** 省略时保留现有通知策略。 */
+  notifications?: TaskScheduleNotifications;
 }
 
 export interface AdminTaskSchedulePreview {
@@ -319,6 +393,8 @@ export interface AdminTaskSummary {
   schedulePlan: TaskSchedulePlan | null;
   /** 下一次自动执行时间（ISO），没有可运行的调度时为 null。 */
   nextRunAt: string | null;
+  /** 该任务的消息通知策略。 */
+  notifications: TaskScheduleNotifications;
   lastRun: AdminTaskRun | null;
 }
 
@@ -326,6 +402,7 @@ export interface AdminTaskSummary {
 export interface AdminTasksResponse {
   serverTimezone: string;
   tasks: AdminTaskSummary[];
+  notificationChannels?: Record<AdminNotificationChannelId, boolean>;
 }
 
 /** 执行记录列表的查询参数。 */
@@ -1049,4 +1126,87 @@ export interface AdminDashboardResponse {
   system: DashboardSystemHealth;
   quotas: DashboardQuotasSnapshot;
   recentActivity: DashboardActivityItem[];
+}
+
+/* ==================== 实时热点 ==================== */
+
+export interface AdminHotListSourceInfo {
+  name: string;
+  title: string;
+  type: string;
+  link?: string;
+  description?: string;
+  refreshBlocked: boolean;
+}
+
+export interface AdminHotListSourcesResponse {
+  sources: AdminHotListSourceInfo[];
+  aiInterpret: {
+    available: boolean;
+    model: string;
+    searchAvailable: boolean;
+  };
+}
+
+export interface AdminHotListItem {
+  id: string | number;
+  title: string;
+  desc?: string;
+  cover?: string;
+  author?: string;
+  hot?: number | string;
+  timestamp?: number;
+  url: string;
+  mobileUrl?: string;
+}
+
+export interface AdminHotListParamGroup {
+  name: string;
+  options: Record<string, string>;
+}
+
+export interface AdminHotListResponse {
+  name: string;
+  title: string;
+  type: string;
+  description?: string;
+  link?: string;
+  total: number;
+  fromCache: boolean;
+  refreshBlocked: boolean;
+  updateTime: string;
+  message?: string;
+  params?: Record<string, AdminHotListParamGroup>;
+  data: AdminHotListItem[];
+}
+
+export interface AdminHotListInterpretRequest {
+  source: string;
+  title: string;
+  desc?: string;
+  url?: string;
+  author?: string;
+  hot?: string;
+  forceRefresh?: boolean;
+}
+
+export interface AdminHotListInterpretReference {
+  title: string;
+  url: string;
+}
+
+export interface AdminHotListInterpretResponse {
+  source: string;
+  sourceTitle: string;
+  title: string;
+  summary: string;
+  background: string;
+  keyPoints: string[];
+  impact: string;
+  tags: string[];
+  references: AdminHotListInterpretReference[];
+  model: string;
+  searchProvider: string | null;
+  fromCache: boolean;
+  generatedAt: string;
 }

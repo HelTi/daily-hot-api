@@ -42,7 +42,7 @@ export interface FinishTaskRunInput {
 
 export interface UpsertTerminalAuditInput {
   id: string;
-  taskKey: `workflow/${string}`;
+  taskKey: `workflow/${string}` | `custom-task/${string}`;
   trigger: TaskRunTrigger;
   status: 'success' | 'failed';
   startedAt: Date;
