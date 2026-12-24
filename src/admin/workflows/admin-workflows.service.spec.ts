@@ -42,6 +42,7 @@ function createService(
   };
   const aiClient = {
     compileDraft: jest.fn(),
+    assistNodeParams: jest.fn(),
     ...overrides.aiClient,
   };
   const service = new AdminWorkflowsService(
@@ -475,6 +476,94 @@ describe('AdminWorkflowsService 请求体校验与错误映射', () => {
         404,
         'not_found',
       );
+    });
+  });
+
+  describe('assistNodeParams 节点级 AI 修饰校验与额度保护', () => {
+    it('拒绝不支持的节点类型、空需求或同时关闭 fields 与 instruction（400）', async () => {
+      const { service, quotaLedger } = createService();
+
+      await expectHttpError(
+        () =>
+          service.assistNodeParams('wf-1', {
+            nodeKind: 'hot.list' as never,
+            prompt: '生成热榜',
+            currentParams: {},
+          }),
+        400,
+        'invalid_request',
+      );
+
+      await expectHttpError(
+        () =>
+          service.assistNodeParams('wf-1', {
+            nodeKind: 'ai.extract',
+            prompt: '   ',
+            currentParams: {},
+          }),
+        400,
+        'invalid_request',
+      );
+
+      await expectHttpError(
+        () =>
+          service.assistNodeParams('wf-1', {
+            nodeKind: 'ai.extract',
+            prompt: '生成字段',
+            currentParams: {},
+            targets: { fields: false, instruction: false },
+          }),
+        400,
+        'invalid_request',
+      );
+      expect(quotaLedger.createRunBudget).not.toHaveBeenCalled();
+    });
+
+    it('未配置模型时直接返回 422 且不扣额度，调用失败时归还额度', async () => {
+      const { service: unconfiguredSvc, quotaLedger: unconfiguredQuota } =
+        createService({
+          config: { openaiConfigured: false },
+        });
+      await expectHttpError(
+        () =>
+          unconfiguredSvc.assistNodeParams('wf-1', {
+            nodeKind: 'web.search',
+            prompt: '检索四大指数',
+            currentParams: { queries: [], providers: ['tavily'] },
+          }),
+        422,
+        'workflow_model_unconfigured',
+      );
+      expect(unconfiguredQuota.createRunBudget).not.toHaveBeenCalled();
+
+      const release = jest.fn().mockResolvedValue(undefined);
+      const { service } = createService({
+        quotaLedger: {
+          createRunBudget: jest.fn().mockReturnValue({
+            searchCalls: 0,
+            articleReads: 0,
+            modelCalls: 0,
+            reserve: jest.fn().mockResolvedValue({ allowed: true, release }),
+          }),
+        },
+        aiClient: {
+          assistNodeParams: jest
+            .fn()
+            .mockRejectedValue(new Error('upstream timeout')),
+        },
+      });
+
+      await expectHttpError(
+        () =>
+          service.assistNodeParams('wf-1', {
+            nodeKind: 'ai.extract',
+            prompt: '字段返回：上证指数、深证成指',
+            currentParams: { fields: { a: 'string' }, instruction: '提取' },
+          }),
+        503,
+        'workflow_ai_unavailable',
+      );
+      expect(release).toHaveBeenCalledTimes(1);
     });
   });
 });

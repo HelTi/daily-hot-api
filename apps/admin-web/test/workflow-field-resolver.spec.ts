@@ -19,6 +19,7 @@ import {
   serializeUiExtractFields,
   switchOutputStructureMode,
   syncExtractFieldsToOutput,
+  syncSearchCallsBudget,
   validateFieldReference,
   validateWorkflowFieldKey,
 } from '../src/pages/workflows/utils/workflowFieldResolver';
@@ -474,7 +475,9 @@ describe('workflowFieldResolver', () => {
     expect(
       validateWorkflowFieldKey('shanghai_composite', ['shanghai_composite']),
     ).toContain('同名字段');
-    expect(validateWorkflowFieldKey('shanghai_composite', ['other'])).toBeNull();
+    expect(
+      validateWorkflowFieldKey('shanghai_composite', ['other']),
+    ).toBeNull();
 
     // 2. JSON 样例推导嵌套对象树（含多指数）
     const sampleJson = JSON.stringify({
@@ -617,5 +620,40 @@ describe('workflowFieldResolver', () => {
     expect(
       instantIssues.some((i) => i.code === 'empty_extract_object_field'),
     ).toBe(true);
+
+    // 网页搜索关键词条数超过 limits.searchCalls 时即时告警，syncSearchCallsBudget 自动抬高预算并消除告警
+    const overSearchBudget: WorkflowEditorDraft = {
+      ...synced,
+      limits: { ...synced.limits, searchCalls: 4 },
+      nodes: synced.nodes.map((node) =>
+        node.kind === 'web.search'
+          ? {
+              ...node,
+              params: {
+                ...node.params,
+                queries: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'],
+              },
+            }
+          : node,
+      ),
+    };
+    const searchBudgetIssues = collectInstantDraftIssues(
+      overSearchBudget,
+      null,
+      capabilities,
+    );
+    expect(
+      searchBudgetIssues.some(
+        (i) => i.code === 'limits_search_calls_insufficient',
+      ),
+    ).toBe(true);
+
+    const autoSyncedBudget = syncSearchCallsBudget(overSearchBudget);
+    expect(autoSyncedBudget.limits.searchCalls).toBe(6);
+    expect(
+      collectInstantDraftIssues(autoSyncedBudget, null, capabilities).some(
+        (i) => i.code === 'limits_search_calls_insufficient',
+      ),
+    ).toBe(false);
   });
 });

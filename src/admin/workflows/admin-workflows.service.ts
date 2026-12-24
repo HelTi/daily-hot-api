@@ -41,6 +41,7 @@ import { HotListsService } from '../../host-lists/hot-lists.service';
 import { computeNextRunAt } from '../../task-schedules/cron-next-run';
 import {
   BUILTIN_WORKFLOW_TEMPLATES,
+  WORKFLOW_HARD_LIMITS,
   WORKFLOW_MAX_AI_EXTRACT_NODES,
   WORKFLOW_MAX_DEPTH,
   WORKFLOW_MAX_EDITOR_DRAFT_BYTES,
@@ -88,6 +89,8 @@ import type {
 import { WorkflowsConfigService } from '../../workflows/workflows.config';
 import type {
   AdminFieldError,
+  AdminWorkflowAssistNodeRequest,
+  AdminWorkflowAssistNodeResponse,
   AdminWorkflowAttentionLevel,
   AdminWorkflowCapabilitiesResponse,
   AdminWorkflowDailyUsage,
@@ -1426,6 +1429,189 @@ export class AdminWorkflowsService {
       editorRevision: curEditorRev,
       ...result,
     };
+  }
+
+  async assistNodeParams(
+    id: string,
+    input: AdminWorkflowAssistNodeRequest,
+  ): Promise<AdminWorkflowAssistNodeResponse> {
+    this.assertManageEnabled();
+
+    if (input.nodeKind !== 'ai.extract' && input.nodeKind !== 'web.search') {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '仅支持对 ai.extract 与 web.search 节点使用 AI 修饰',
+        fieldErrors: [
+          {
+            field: 'nodeKind',
+            message: '仅支持 ai.extract 或 web.search',
+          },
+        ],
+      });
+    }
+
+    const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+    if (!prompt) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '请填写希望 AI 生成或修饰的需求描述',
+        fieldErrors: [{ field: 'prompt', message: '不能为空' }],
+      });
+    }
+    if (prompt.length > 2000) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '需求描述不能超过 2000 个字符',
+        fieldErrors: [{ field: 'prompt', message: '不能超过 2000 个字符' }],
+      });
+    }
+
+    if (
+      !input.currentParams ||
+      typeof input.currentParams !== 'object' ||
+      Array.isArray(input.currentParams)
+    ) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'currentParams 必须是对象',
+        fieldErrors: [{ field: 'currentParams', message: '必须是对象' }],
+      });
+    }
+
+    const targetFields = input.targets?.fields !== false;
+    const targetInstruction = input.targets?.instruction !== false;
+    if (
+      input.nodeKind === 'ai.extract' &&
+      !targetFields &&
+      !targetInstruction
+    ) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '请至少选择一项需要优化的内容（提取字段或提取说明）',
+        fieldErrors: [
+          {
+            field: 'targets',
+            message: 'fields 与 instruction 不能同时关闭',
+          },
+        ],
+      });
+    }
+
+    if (!this.config.openaiConfigured) {
+      throw new UnprocessableEntityException({
+        code: 'workflow_model_unconfigured',
+        message:
+          '未配置 OPENAI_API_KEY，无法使用节点 AI 修饰；请前往「配置 → 运行时配置 → 共用模型」或环境变量中配置',
+      });
+    }
+
+    const wf = await this.requireWorkflow(id);
+    if (wf.archivedAt) {
+      throw new ConflictException({
+        code: 'workflow_archived',
+        message: '已归档栏目不支持继续编辑',
+      });
+    }
+
+    const budget = this.quotaLedger.createRunBudget({
+      workflowId: wf._id,
+      runId: `assist-node-${randomUUID()}`,
+      attemptSeq: 1,
+      runLimits: {
+        searchCalls: 0,
+        articleReads: 0,
+        modelCalls: 2,
+        deadlineMs: 60_000,
+      },
+      dailyLimits: wf.dailyLimits,
+      now: () => new Date(),
+    });
+    const reservation = await budget.reserve('model', 1);
+    if (!reservation.allowed) {
+      throw new HttpException(
+        {
+          code: 'workflow_quota_exceeded',
+          message: '栏目当日模型调用额度已耗尽',
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const upstreamQueries = Array.isArray(input.context?.upstreamQueries)
+      ? input.context.upstreamQueries
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .slice(0, 12)
+      : undefined;
+    const outputMode =
+      input.context?.outputMode === 'single_object' ||
+      input.context?.outputMode === 'list'
+        ? input.context.outputMode
+        : undefined;
+    const rawMaxSearchCalls = input.context?.maxSearchCalls;
+    const maxSearchCalls =
+      typeof rawMaxSearchCalls === 'number' &&
+      Number.isInteger(rawMaxSearchCalls) &&
+      rawMaxSearchCalls >= 1 &&
+      rawMaxSearchCalls <= WORKFLOW_HARD_LIMITS.searchCalls
+        ? rawMaxSearchCalls
+        : undefined;
+
+    try {
+      return await this.aiClient.assistNodeParams({
+        nodeKind: input.nodeKind,
+        prompt,
+        currentParams: input.currentParams,
+        ...(input.nodeKind === 'ai.extract'
+          ? {
+              targets: {
+                fields: targetFields,
+                instruction: targetInstruction,
+              },
+            }
+          : {}),
+        workflowMeta: {
+          name: wf.name,
+          purpose: wf.purpose,
+          timezone: wf.timezone,
+        },
+        ...(upstreamQueries?.length || outputMode || maxSearchCalls
+          ? {
+              context: {
+                ...(upstreamQueries?.length ? { upstreamQueries } : {}),
+                ...(outputMode ? { outputMode } : {}),
+                ...(maxSearchCalls ? { maxSearchCalls } : {}),
+              },
+            }
+          : {}),
+        reserveRepairCall: async () => {
+          const extra = await budget.reserve('model', 2);
+          return extra.allowed;
+        },
+      });
+    } catch (error) {
+      await reservation.release();
+      if (
+        error instanceof WorkflowAiOutputError &&
+        error.code === 'ai_not_configured'
+      ) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_model_unconfigured',
+          message: error.message,
+        });
+      }
+      if (error instanceof WorkflowAiOutputError) {
+        throw new UnprocessableEntityException({
+          code: 'workflow_assist_failed',
+          message: `节点 AI 修饰失败：${error.message}`,
+        });
+      }
+      throw new ServiceUnavailableException({
+        code: 'workflow_ai_unavailable',
+        message: '模型服务暂不可用，请稍后重试',
+      });
+    }
   }
 
   async triggerPreview(

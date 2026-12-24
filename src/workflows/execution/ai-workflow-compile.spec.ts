@@ -273,4 +273,154 @@ describe('AiWorkflowClient.compileDraft natural-language compile prompt', () => 
       '时效要求：请严格以当前基准时间为参照',
     );
   });
+
+  it('assistNodeParams generates nested ai.extract fields + instruction, respects targets, and auto-repairs once', async () => {
+    const completeJson = jest
+      .fn()
+      // 第一次返回空 properties，应触发自动修复
+      .mockResolvedValueOnce({
+        content: JSON.stringify({
+          summary: '初次草稿',
+          fields: {
+            shanghai_composite: { type: 'object', properties: {} },
+          },
+          instruction: '提取上证指数。',
+        }),
+        promptTokens: 300,
+        completionTokens: 120,
+      })
+      // 第二次修复后合法
+      .mockResolvedValueOnce({
+        content: JSON.stringify({
+          summary: '已为四大指数生成嵌套行情字段并优化提取提示词',
+          fields: {
+            shanghai_composite: {
+              type: 'object',
+              description: '上证指数',
+              properties: {
+                code: { type: 'string', description: '指数代码' },
+                latest: { type: 'number', description: '最新点位' },
+                change_pct: {
+                  type: 'number',
+                  description: '涨跌幅 (%)',
+                  nullable: true,
+                },
+              },
+            },
+            shenzhen_component: {
+              type: 'object',
+              description: '深证成指',
+              properties: {
+                code: { type: 'string', description: '指数代码' },
+                latest: { type: 'number', description: '最新点位' },
+              },
+            },
+          },
+          instruction:
+            '提取最近一个交易日四大指数收盘行情，汇总输出 1 条记录。',
+        }),
+        promptTokens: 360,
+        completionTokens: 280,
+      });
+    const reserveRepairCall = jest.fn().mockResolvedValue(true);
+    const client = new AiWorkflowClient(CONFIG_STUB as never).withAdapter({
+      completeJson,
+    });
+
+    const result = await client.assistNodeParams({
+      nodeKind: 'ai.extract',
+      prompt: '字段返回：上证指数、深证成指',
+      currentParams: {
+        fields: { NasdaqIndex: 'number' },
+        instruction: '旧提取说明',
+        maxRows: 1,
+      },
+      targets: { fields: true, instruction: true },
+      workflowMeta: { name: 'A股综合指数 API', timezone: 'Asia/Shanghai' },
+      context: {
+        outputMode: 'single_object',
+        upstreamQueries: ['上证指数 {{today}}'],
+      },
+      reserveRepairCall,
+    });
+
+    expect(completeJson).toHaveBeenCalledTimes(2);
+    expect(reserveRepairCall).toHaveBeenCalledTimes(1);
+    expect(result.issues).toEqual([]);
+    expect(result.params).toMatchObject({
+      maxRows: 1,
+      instruction: '提取最近一个交易日四大指数收盘行情，汇总输出 1 条记录。',
+    });
+    expect(
+      (result.params?.fields as Record<string, { type: string }>)
+        .shanghai_composite.type,
+    ).toBe('object');
+    expect(result.promptTokens).toBe(660);
+    expect(result.completionTokens).toBe(400);
+
+    // 仅优化 fields 时保持原 instruction 不变
+    const fieldsOnlyClient = new AiWorkflowClient(
+      CONFIG_STUB as never,
+    ).withAdapter({
+      completeJson: jest.fn().mockResolvedValue({
+        content: JSON.stringify({
+          summary: '仅更新字段',
+          fields: { shanghai: { type: 'number', description: '点位' } },
+          instruction: '这段指令不应覆盖原值',
+        }),
+      }),
+    });
+    const fieldsOnlyRes = await fieldsOnlyClient.assistNodeParams({
+      nodeKind: 'ai.extract',
+      prompt: '只保留 shanghai 字段',
+      currentParams: {
+        fields: { NasdaqIndex: 'number' },
+        instruction: '保持不变的原始提取说明',
+      },
+      targets: { fields: true, instruction: false },
+    });
+    expect(fieldsOnlyRes.params).toEqual({
+      fields: { shanghai: { type: 'number', description: '点位' } },
+      instruction: '保持不变的原始提取说明',
+    });
+  });
+
+  it('assistNodeParams optimizes web.search queries & timeRange while preserving providers and followUp', async () => {
+    const client = new AiWorkflowClient(CONFIG_STUB as never).withAdapter({
+      completeJson: jest.fn().mockResolvedValue({
+        content: JSON.stringify({
+          summary: '已拆分为 2 条带日期变量的指数检索词并建议按周回溯',
+          queries: [
+            '上证指数 深证成指 收盘点位 {{today}} {{yesterday}}',
+            '创业板指 科创50 收盘涨跌幅 {{today}} {{yesterday}}',
+          ],
+          timeRange: 'week',
+        }),
+      }),
+    });
+
+    const result = await client.assistNodeParams({
+      nodeKind: 'web.search',
+      prompt: '检索上证指数、深证成指、创业板指、科创50最新收盘行情',
+      currentParams: {
+        queries: ['A股指数'],
+        providers: ['deepseek'],
+        maxResultsPerQuery: 8,
+        timeRange: 'auto',
+        followUp: { enabled: true, sourcePolicy: 'exchange', maxQueries: 1 },
+      },
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(result.params).toEqual({
+      queries: [
+        '上证指数 深证成指 收盘点位 {{today}} {{yesterday}}',
+        '创业板指 科创50 收盘涨跌幅 {{today}} {{yesterday}}',
+      ],
+      providers: ['deepseek'],
+      maxResultsPerQuery: 8,
+      timeRange: 'week',
+      followUp: { enabled: true, sourcePolicy: 'exchange', maxQueries: 1 },
+    });
+  });
 });

@@ -757,5 +757,22 @@ describe('contract consistency: shape ↔ schema ↔ 节点字段类型（M7 回
     expect(issueCodes(compileWorkflowSpec(mismatchSpec))).toContain(
       'contract_type_mismatch',
     );
+
+    // 6. 编译期拒绝 web.search 关键词数超过 limits.searchCalls
+    const budgetMismatch = clone(spec);
+    budgetMismatch.limits.searchCalls = 4;
+    budgetMismatch.nodes[0].params.queries = [
+      'q1',
+      'q2',
+      'q3',
+      'q4',
+      'q5',
+      'q6',
+    ];
+    expect(issueCodes(compileWorkflowSpec(budgetMismatch))).toContain(
+      'limits_search_calls_insufficient',
+    );
+    budgetMismatch.limits.searchCalls = 6;
+    expect(compileWorkflowSpec(budgetMismatch).ok).toBe(true);
   });
 });

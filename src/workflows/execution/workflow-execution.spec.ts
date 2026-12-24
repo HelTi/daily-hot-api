@@ -20,6 +20,7 @@ import {
   OFFICIAL_EMPTY_PAYLOAD,
   OFFICIAL_SAMPLE_PAYLOAD,
   SEARCH_DISCOVERY_SPEC,
+  SEARCH_METRIC_OBJECT_SPEC,
   compileWorkflowSpec,
   type WorkflowSpecV1,
 } from '../definition';
@@ -1644,6 +1645,46 @@ describe('Workflow Stage 3: config, SSRF, connectors, windows, executor & replay
         'E2',
         'E3',
       ]);
+    });
+
+    it('surfaces explicit budget_exhausted reason in web.search diagnostics when search quota runs out', async () => {
+      const asOf = new Date('2026-12-24T08:00:00.000Z');
+      const windowStart = new Date('2026-12-23T08:00:00.000Z');
+      const deepseekSearch = jest.fn().mockResolvedValue([
+        {
+          title: '上证指数收盘',
+          url: 'https://finance.example.com/sse',
+          content: '上证指数报 3385 点',
+        },
+      ]);
+      const harness = buildHarness({ deepseekSearch });
+      const searchSpec = clone(SEARCH_METRIC_OBJECT_SPEC);
+      searchSpec.limits.searchCalls = 2;
+      searchSpec.nodes[0].params = {
+        queries: ['上证指数', '深证成指'],
+        providers: ['deepseek'],
+        maxResultsPerQuery: 5,
+      };
+
+      // 单次允许 2 次，但当日限额仅剩 1 次，第 2 条触发 budget_exhausted
+      const result = await harness.executor.execute({
+        workflowId: 'wf-search-budget-msg',
+        runId: randomUUID(),
+        attemptSeq: 1,
+        spec: searchSpec,
+        windowStart,
+        asOf,
+        dailyLimits: { searchCalls: 1, articleReads: 0, modelCalls: 5 },
+        bypassSearchCache: true,
+        now: () => asOf,
+      });
+
+      expect(result.state).toBe('failed');
+      expect(result.errorCode).toBe('coverage_incomplete');
+      const searchDiag = result.diagnostics.find((d) => d.nodeId === 'search');
+      expect(searchDiag?.status).toBe('failed');
+      expect(searchDiag?.detail).toContain('超出栏目当日搜索调用配额上限');
+      expect(searchDiag?.detail).toContain('排期、配额与接入设置');
     });
   });
 

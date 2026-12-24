@@ -1174,6 +1174,29 @@
   gap: 6px;
 }
 
+.wf-ai-assist-preview-instruction {
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: #1e293b;
+}
+
+.wf-ai-assist-query-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 12px;
+  color: #0f172a;
+}
+
 .wf-debug-body {
   overflow-wrap: anywhere;
   overscroll-behavior-y: contain;

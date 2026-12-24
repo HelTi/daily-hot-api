@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -6,6 +6,7 @@ import {
   ExclamationCircleOutlined,
   LockOutlined,
   SyncOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -19,6 +20,7 @@ import {
   Space,
   Switch,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type {
@@ -36,6 +38,7 @@ import {
   normalizeUiExtractFields,
   serializeUiExtractFields,
   syncExtractFieldsToOutput,
+  syncSearchCallsBudget,
 } from '../../utils/workflowFieldResolver';
 import {
   cloneJsonValue,
@@ -47,9 +50,11 @@ import { WORKFLOW_UI_HARD_LIMITS } from '../../utils/workflowLabels';
 import { WorkflowExtractFieldTreeEditor } from './WorkflowExtractFieldTreeEditor';
 import { WorkflowFieldPicker } from './WorkflowFieldPicker';
 import { WorkflowKindIcon } from './WorkflowKindIcon';
+import { WorkflowNodeAiAssistModal } from './WorkflowNodeAiAssistModal';
 import { WORKFLOW_PORT_LABELS } from './workflowCanvasHelpers';
 
 export interface WorkflowNodeInspectorProps {
+  workflowId: string;
   nodeId: string;
   draft: WorkflowEditorDraft;
   layout: WorkflowEditorLayout | null;
@@ -80,6 +85,7 @@ function linesToArray(text: string): string[] {
 }
 
 export function WorkflowNodeInspector({
+  workflowId,
   nodeId,
   draft,
   layout,
@@ -93,6 +99,11 @@ export function WorkflowNodeInspector({
   onOpenOfficialSources,
 }: WorkflowNodeInspectorProps) {
   const displayNameId = useId();
+  const [aiAssistOpen, setAiAssistOpen] = useState(false);
+
+  useEffect(() => {
+    setAiAssistOpen(false);
+  }, [nodeId]);
 
   const node = useMemo(
     () => draft.nodes.find((item) => item.id === nodeId) ?? null,
@@ -168,7 +179,9 @@ export function WorkflowNodeInspector({
         ? { ...item, params: updater({ ...item.params }) }
         : item,
     );
-    onApplyDraftAndLayout(nextDraft, currentLayout, {
+    const finalDraft =
+      node.kind === 'web.search' ? syncSearchCallsBudget(nextDraft) : nextDraft;
+    onApplyDraftAndLayout(finalDraft, currentLayout, {
       ...(mergeKey ? { mergeKey } : {}),
     });
   };
@@ -566,10 +579,37 @@ export function WorkflowNodeInspector({
         return (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <div>
-              <Typography.Text strong className="wf-inspector-label">
-                搜索关键词（每行一条，最多 {WORKFLOW_UI_HARD_LIMITS.searchCalls}{' '}
-                条）
-              </Typography.Text>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <Typography.Text strong className="wf-inspector-label">
+                  搜索关键词（每行一条，最多{' '}
+                  {WORKFLOW_UI_HARD_LIMITS.searchCalls} 条）
+                </Typography.Text>
+                <Tooltip
+                  title={
+                    providers.openaiConfigured
+                      ? '用一句话生成或优化检索词与时效范围'
+                      : '请先在运行时配置或环境变量中配置 OPENAI_API_KEY'
+                  }
+                >
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<ThunderboltOutlined />}
+                    disabled={!providers.openaiConfigured}
+                    style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                    onClick={() => setAiAssistOpen(true)}
+                  >
+                    AI 生成 / 修饰
+                  </Button>
+                </Tooltip>
+              </div>
               <Input.TextArea
                 rows={3}
                 size="small"
@@ -979,6 +1019,13 @@ export function WorkflowNodeInspector({
                 mergeKeyPrefix={`node:${currentNode.id}:field`}
                 onChange={commitFieldsMap}
                 onImportAndSync={handleImportAndSync}
+                onOpenAiAssist={() => setAiAssistOpen(true)}
+                aiAssistDisabled={!providers.openaiConfigured}
+                aiAssistTooltip={
+                  providers.openaiConfigured
+                    ? '用一句话自动生成或增量修饰提取字段与提示词'
+                    : '请先在运行时配置或环境变量中配置 OPENAI_API_KEY'
+                }
               />
 
               {syncDrift?.hasDrift ? (
@@ -1298,6 +1345,42 @@ export function WorkflowNodeInspector({
       ) : (
         renderSpecializedBody(node)
       )}
+
+      {!isUnknownOrLegacy &&
+      (node.kind === 'ai.extract' || node.kind === 'web.search') ? (
+        <WorkflowNodeAiAssistModal
+          open={aiAssistOpen}
+          workflowId={workflowId}
+          nodeKind={node.kind as 'ai.extract' | 'web.search'}
+          currentParams={node.params}
+          context={
+            node.kind === 'ai.extract'
+              ? {
+                  outputMode: inspectEditableOutputBindings(draft)?.mode,
+                  upstreamQueries: draft.nodes
+                    .filter((item) => item.kind === 'web.search')
+                    .flatMap((item) => asStringArray(item.params.queries)),
+                }
+              : {
+                  maxSearchCalls: draft.limits.searchCalls,
+                }
+          }
+          onClose={() => setAiAssistOpen(false)}
+          onApply={(nextParams, opts) => {
+            const nextDraft = cloneJsonValue(draft);
+            nextDraft.nodes = nextDraft.nodes.map((item) =>
+              item.id === node.id ? { ...item, params: nextParams } : item,
+            );
+            const finalDraft =
+              node.kind === 'ai.extract' && opts?.syncToOutput
+                ? syncExtractFieldsToOutput(nextDraft)
+                : node.kind === 'web.search'
+                  ? syncSearchCallsBudget(nextDraft)
+                  : nextDraft;
+            onApplyDraftAndLayout(finalDraft, currentLayout);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

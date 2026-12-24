@@ -6,6 +6,7 @@ import {
   DeleteOutlined,
   FolderOutlined,
   PlusOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -17,6 +18,7 @@ import {
   Space,
   Switch,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type { WorkflowExtractFieldType } from '@contracts';
@@ -529,6 +531,10 @@ export interface WorkflowExtractFieldTreeEditorProps {
   onImportAndSync?: (
     nextFields: Record<string, NormalizedUiExtractField>,
   ) => void;
+  /** 可选：打开节点级 AI 生成 / 修饰弹窗。 */
+  onOpenAiAssist?: () => void;
+  aiAssistDisabled?: boolean;
+  aiAssistTooltip?: string;
 }
 
 export function WorkflowExtractFieldTreeEditor({
@@ -537,6 +543,9 @@ export function WorkflowExtractFieldTreeEditor({
   mergeKeyPrefix = 'extract',
   onChange,
   onImportAndSync,
+  onOpenAiAssist,
+  aiAssistDisabled,
+  aiAssistTooltip,
 }: WorkflowExtractFieldTreeEditorProps) {
   const [importOpen, setImportOpen] = useState(false);
   const [sampleText, setSampleText] = useState('');
@@ -583,16 +592,32 @@ export function WorkflowExtractFieldTreeEditor({
           个字段（支持最多 {WORKFLOW_UI_HARD_LIMITS.maxExtractDepth}{' '}
           层嵌套对象）
         </Typography.Text>
-        <Button
-          size="small"
-          type="link"
-          disabled={disabled}
-          icon={<CodeOutlined />}
-          style={{ padding: 0, height: 'auto', fontSize: 12 }}
-          onClick={() => setImportOpen(true)}
-        >
-          从 JSON 样例导入
-        </Button>
+        <Space size={8} wrap>
+          {onOpenAiAssist ? (
+            <Tooltip title={aiAssistTooltip}>
+              <Button
+                size="small"
+                type="link"
+                disabled={disabled || aiAssistDisabled}
+                icon={<ThunderboltOutlined />}
+                style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                onClick={onOpenAiAssist}
+              >
+                AI 生成 / 修饰
+              </Button>
+            </Tooltip>
+          ) : null}
+          <Button
+            size="small"
+            type="link"
+            disabled={disabled}
+            icon={<CodeOutlined />}
+            style={{ padding: 0, height: 'auto', fontSize: 12 }}
+            onClick={() => setImportOpen(true)}
+          >
+            从 JSON 样例导入
+          </Button>
+        </Space>
       </div>
 
       <FieldLevelEditor

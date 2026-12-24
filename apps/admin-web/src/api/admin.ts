@@ -44,6 +44,8 @@ import type {
   AdminXPostFilters,
   AdminXPostPreview,
   AdminUpsertOfficialSourceRequest,
+  AdminWorkflowAssistNodeRequest,
+  AdminWorkflowAssistNodeResponse,
   AdminWorkflowCapabilitiesResponse,
   AdminWorkflowDetail,
   AdminWorkflowOfficialSourcesResponse,
@@ -943,6 +945,20 @@ export function compileWorkflowDraft(
     body,
     timeoutMs: AI_COMPILE_TIMEOUT_MS,
   });
+}
+
+export function assistWorkflowNode(
+  id: string,
+  body: AdminWorkflowAssistNodeRequest,
+): Promise<AdminWorkflowAssistNodeResponse> {
+  return request<AdminWorkflowAssistNodeResponse>(
+    `${workflowPath(id)}/assist-node`,
+    {
+      method: 'POST',
+      body,
+      timeoutMs: AI_COMPILE_TIMEOUT_MS,
+    },
+  );
 }
 
 export function triggerWorkflowPreview(

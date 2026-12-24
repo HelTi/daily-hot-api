@@ -11,9 +11,14 @@ import {
   Space,
   Switch,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
-import { RollbackOutlined, SyncOutlined } from '@ant-design/icons';
+import {
+  RollbackOutlined,
+  SyncOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
 import type {
   AdminWorkflowCapabilitiesResponse,
   TaskSchedulePlan,
@@ -35,6 +40,7 @@ import {
   serializeUiExtractFields,
   switchOutputStructureMode,
   syncExtractFieldsToOutput,
+  syncSearchCallsBudget,
 } from '../utils/workflowFieldResolver';
 import { toWorkflowEditorDraft } from '../utils/workflowGraphAdapter';
 import {
@@ -43,6 +49,7 @@ import {
 } from '../utils/workflowLabels';
 import { validateRawWorkflowSpec } from '../utils/workflowSpecValidation';
 import { WorkflowExtractFieldTreeEditor } from './canvas/WorkflowExtractFieldTreeEditor';
+import { WorkflowNodeAiAssistModal } from './canvas/WorkflowNodeAiAssistModal';
 
 function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
@@ -187,6 +194,10 @@ export function WorkflowSpecEditor({
 
   const [rawJsonText, setRawJsonText] = useState<string | null>(null);
   const [rawJsonError, setRawJsonError] = useState<string | null>(null);
+  const [assistTarget, setAssistTarget] = useState<{
+    nodeId: string;
+    nodeKind: 'ai.extract' | 'web.search';
+  } | null>(null);
 
   const policyOptions = useMemo(
     () =>
@@ -313,7 +324,14 @@ export function WorkflowSpecEditor({
         ? { ...node, params: { ...node.params, ...patch } }
         : node,
     );
-    onChange({ ...spec, nodes, output: nextOutput });
+    let nextLimits = spec.limits;
+    if (targetNode?.kind === 'web.search' && Array.isArray(patch.queries)) {
+      const synced = syncSearchCallsBudget(
+        toWorkflowEditorDraft({ ...spec, nodes, output: nextOutput }),
+      );
+      nextLimits = synced.limits;
+    }
+    onChange({ ...spec, limits: nextLimits, nodes, output: nextOutput });
   };
 
   const syncHotSourcesAcrossNodes = (sources: string[]) => {
@@ -805,9 +823,37 @@ export function WorkflowSpecEditor({
                 {node.kind === 'web.search' && (
                   <Flex vertical gap={10}>
                     <Flex vertical gap={4}>
-                      <Typography.Text strong>
-                        搜索关键词（每行一条查询词）
-                      </Typography.Text>
+                      <Flex justify="space-between" align="center" gap={8}>
+                        <Typography.Text strong>
+                          搜索关键词（每行一条查询词）
+                        </Typography.Text>
+                        <Tooltip
+                          title={
+                            capabilities?.providers.openaiConfigured
+                              ? '用一句话生成或优化检索词与时效范围'
+                              : '请先配置 OPENAI_API_KEY'
+                          }
+                        >
+                          <Button
+                            size="small"
+                            type="link"
+                            icon={<ThunderboltOutlined />}
+                            disabled={
+                              disabled ||
+                              !capabilities?.providers.openaiConfigured
+                            }
+                            style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                            onClick={() =>
+                              setAssistTarget({
+                                nodeId: node.id,
+                                nodeKind: 'web.search',
+                              })
+                            }
+                          >
+                            AI 生成 / 修饰
+                          </Button>
+                        </Tooltip>
+                      </Flex>
                       <Input.TextArea
                         aria-label="搜索关键词"
                         rows={2}
@@ -1079,6 +1125,18 @@ export function WorkflowSpecEditor({
               onChange={(nextFields) => handleCommitExtractTree(nextFields)}
               onImportAndSync={(nextFields) =>
                 handleCommitExtractTree(nextFields)
+              }
+              onOpenAiAssist={() =>
+                setAssistTarget({
+                  nodeId: editableOutput.extractNodeId,
+                  nodeKind: 'ai.extract',
+                })
+              }
+              aiAssistDisabled={!capabilities?.providers.openaiConfigured}
+              aiAssistTooltip={
+                capabilities?.providers.openaiConfigured
+                  ? '用一句话自动生成或增量修饰提取字段与提示词'
+                  : '请先配置 OPENAI_API_KEY'
               }
             />
 
@@ -1441,6 +1499,65 @@ export function WorkflowSpecEditor({
           </Flex>
         </Flex>
       </Card>
+      {assistTarget
+        ? (() => {
+            const targetNode = spec.nodes.find(
+              (n) => n.id === assistTarget.nodeId,
+            );
+            if (!targetNode) return null;
+            return (
+              <WorkflowNodeAiAssistModal
+                open
+                workflowId={workflowId}
+                nodeKind={assistTarget.nodeKind}
+                currentParams={targetNode.params}
+                context={
+                  assistTarget.nodeKind === 'ai.extract'
+                    ? {
+                        outputMode: editableOutput?.mode,
+                        upstreamQueries: spec.nodes
+                          .filter((n) => n.kind === 'web.search')
+                          .flatMap((n) =>
+                            Array.isArray(n.params.queries)
+                              ? n.params.queries.map(String)
+                              : [],
+                          ),
+                      }
+                    : {
+                        maxSearchCalls: spec.limits.searchCalls,
+                      }
+                }
+                onClose={() => setAssistTarget(null)}
+                onApply={(nextParams, opts) => {
+                  const draft = toWorkflowEditorDraft(spec);
+                  draft.nodes = draft.nodes.map((n) =>
+                    n.id === assistTarget.nodeId
+                      ? { ...n, params: nextParams }
+                      : n,
+                  );
+                  const synced =
+                    assistTarget.nodeKind === 'ai.extract' && opts?.syncToOutput
+                      ? syncExtractFieldsToOutput(draft, {
+                          targetMode: editableOutput?.mode,
+                        })
+                      : assistTarget.nodeKind === 'web.search'
+                        ? syncSearchCallsBudget(draft)
+                        : draft;
+                  onChange({
+                    ...spec,
+                    limits: synced.limits,
+                    coverage: synced.coverage,
+                    nodes: synced.nodes as WorkflowNodeSpec[],
+                    output: {
+                      ...synced.output,
+                      rows: spec.output.rows,
+                    },
+                  });
+                }}
+              />
+            );
+          })()
+        : null}
     </Flex>
   );
 }

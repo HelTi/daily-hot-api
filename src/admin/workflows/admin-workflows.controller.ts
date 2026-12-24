@@ -282,6 +282,34 @@ export class AdminWorkflowsController {
     return this.service.compileNaturalLanguage(id, body);
   }
 
+  @Post(':id/assist-node')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  assistNode(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      nodeKind: 'ai.extract' | 'web.search';
+      prompt: string;
+      currentParams: Record<string, unknown>;
+      targets?: {
+        fields?: boolean;
+        instruction?: boolean;
+      };
+      context?: {
+        upstreamQueries?: string[];
+        outputMode?: 'list' | 'single_object';
+      };
+    },
+  ) {
+    return this.service.assistNodeParams(id, body);
+  }
+
   @Post(':id/previews')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(

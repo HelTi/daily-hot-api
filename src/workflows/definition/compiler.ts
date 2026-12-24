@@ -555,6 +555,36 @@ export function compileWorkflowSpec(
     }
   }
 
+  // 校验可达网页搜索节点的关键词总数不超过单次运行搜索预算上限
+  let totalReachableSearchQueries = 0;
+  let firstReachableSearchNodeId: string | undefined;
+  for (const node of normalizedNodes) {
+    if (node.kind !== 'web.search' || !reachableFromOutput.has(node.id)) {
+      continue;
+    }
+    if (!firstReachableSearchNodeId) {
+      firstReachableSearchNodeId = node.id;
+    }
+    const queries = Array.isArray(node.params.queries)
+      ? node.params.queries
+      : [];
+    totalReachableSearchQueries += queries.length;
+  }
+  if (totalReachableSearchQueries > parsed.limits.searchCalls) {
+    const overHardLimit =
+      totalReachableSearchQueries > WORKFLOW_HARD_LIMITS.searchCalls;
+    issues.push({
+      path: '/limits/searchCalls',
+      code: 'limits_search_calls_insufficient',
+      message: overHardLimit
+        ? `可达网页搜索节点共配置了 ${totalReachableSearchQueries} 条关键词，超出平台单次搜索上限（最多 ${WORKFLOW_HARD_LIMITS.searchCalls} 次）；请精简搜索关键词总数`
+        : `可达网页搜索节点共配置了 ${totalReachableSearchQueries} 条关键词，超出单次运行搜索预算上限（当前 ${parsed.limits.searchCalls} 次）；请精简关键词或在「流程设置」中将搜索调用上限调至至少 ${totalReachableSearchQueries}`,
+      ...(firstReachableSearchNodeId
+        ? { nodeId: firstReachableSearchNodeId }
+        : {}),
+    });
+  }
+
   // 按拓扑序传播行字段集合，并校验 rows.select 字段引用
   const rowFieldsByNode = new Map<string, Set<string>>();
   for (const nodeId of topologicalOrder) {

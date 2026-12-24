@@ -521,7 +521,7 @@ export class WorkflowExecutorService {
           reserveSearchCall: async () => {
             searchCallSeq += 1;
             const res = await budget.reserve('search', searchCallSeq);
-            if (!res.allowed) return { allowed: false };
+            if (!res.allowed) return { allowed: false, scope: res.scope };
             return { allowed: true, release: res.release };
           },
         });
@@ -550,13 +550,53 @@ export class WorkflowExecutorService {
               .map((a) => a.provider),
           ),
         ];
-        const searchDetail = input.bypassSearchCache
+        const baseSearchDetail = input.bypassSearchCache
           ? usedProviders.length > 0
             ? `实时检索（已绕过缓存，命中 ${usedProviders.join(' / ')}）`
             : '实时检索（已绕过缓存）'
           : searchOut.cacheHits > 0
             ? `命中搜索缓存 ${searchOut.cacheHits} 次`
             : undefined;
+        const failureReasons: string[] = [];
+        if (!searchOut.available) {
+          const budgetExhaustedAttempts = searchOut.attempts.filter(
+            (a) => a.status === 'budget_exhausted',
+          );
+          if (budgetExhaustedAttempts.length > 0) {
+            const dailyCount = budgetExhaustedAttempts.filter(
+              (a) => a.budgetScope === 'daily_limit',
+            ).length;
+            const runCount = budgetExhaustedAttempts.length - dailyCount;
+            if (dailyCount > 0) {
+              failureReasons.push(
+                `有 ${dailyCount} 条搜索词超出栏目当日搜索调用配额上限（当日上限 ${input.dailyLimits.searchCalls} 次，请前往「排期、配额与接入设置」调高每日搜索上限）`,
+              );
+            }
+            if (runCount > 0) {
+              failureReasons.push(
+                `有 ${runCount} 条搜索词超出单次运行搜索预算上限（单次上限 ${compiled.spec.limits.searchCalls} 次，请前往「流程设置」调高或精简关键词）`,
+              );
+            }
+          }
+          const failedAttempts = searchOut.attempts.filter(
+            (a) => a.status === 'failed',
+          );
+          if (failedAttempts.length > 0) {
+            const firstErr = failedAttempts.find((a) => a.error)?.error;
+            failureReasons.push(
+              `搜索供应商调用失败 ${failedAttempts.length} 次${firstErr ? `（${firstErr}）` : ''}`,
+            );
+          }
+          if (
+            failureReasons.length === 0 &&
+            searchOut.attempts.some((a) => a.status === 'unconfigured')
+          ) {
+            failureReasons.push('所选搜索供应商均未配置 API 密钥');
+          }
+        }
+        const searchDetail =
+          [...failureReasons, baseSearchDetail].filter(Boolean).join('；') ||
+          undefined;
         recordAcquisition(searchOut.items, {
           nodeId,
           kind: node.kind,

@@ -756,6 +756,53 @@ function collectEmptyOutputObjectPaths(
   return emptyPaths;
 }
 
+function countWebSearchQueries(nodes: readonly WorkflowEditorNodeSpec[]): {
+  totalQueries: number;
+  firstSearchNodeId?: string;
+} {
+  let totalQueries = 0;
+  let firstSearchNodeId: string | undefined;
+  for (const node of nodes) {
+    if (node.kind !== 'web.search') continue;
+    if (!firstSearchNodeId) firstSearchNodeId = node.id;
+    const queries = Array.isArray(node.params?.queries)
+      ? node.params.queries.filter(
+          (item): item is string =>
+            typeof item === 'string' && item.trim().length > 0,
+        )
+      : [];
+    totalQueries += queries.length;
+  }
+  return { totalQueries, firstSearchNodeId };
+}
+
+/**
+ * 当网页搜索关键词总数超过当前 `limits.searchCalls` 时，自动抬高单次搜索预算上限（最高至平台硬上限），
+ * 避免用户新增关键词或通过 AI 生成搜索词后试跑触发 `budget_exhausted` / `coverage_incomplete`。
+ */
+export function syncSearchCallsBudget(
+  draft: WorkflowEditorDraft,
+): WorkflowEditorDraft {
+  const { totalQueries } = countWebSearchQueries(draft.nodes);
+  if (totalQueries <= draft.limits.searchCalls) {
+    return draft;
+  }
+  const nextSearchCalls = Math.min(
+    totalQueries,
+    WORKFLOW_UI_HARD_LIMITS.searchCalls,
+  );
+  if (nextSearchCalls === draft.limits.searchCalls) {
+    return draft;
+  }
+  return {
+    ...draft,
+    limits: {
+      ...draft.limits,
+      searchCalls: nextSearchCalls,
+    },
+  };
+}
+
 /**
  * 前端即时草稿校验（与后端校验互补，用于断开上游、删除节点或字段改名后立即高亮失效引用）。
  */
@@ -907,6 +954,23 @@ export function collectInstantDraftIssues(
         nodeId: WORKFLOW_OUTPUT_NODE_ID,
       });
     }
+  }
+
+  const nodesForSearchCheck = draft.output.rows
+    ? collectReachableUpstreamNodes(draft, WORKFLOW_OUTPUT_NODE_ID)
+    : draft.nodes;
+  const { totalQueries, firstSearchNodeId } =
+    countWebSearchQueries(nodesForSearchCheck);
+  if (totalQueries > draft.limits.searchCalls) {
+    const overHardLimit = totalQueries > WORKFLOW_UI_HARD_LIMITS.searchCalls;
+    issues.push({
+      path: '/limits/searchCalls',
+      code: 'limits_search_calls_insufficient',
+      message: overHardLimit
+        ? `可达网页搜索节点共配置了 ${totalQueries} 条关键词，超出平台单次搜索上限（最多 ${WORKFLOW_UI_HARD_LIMITS.searchCalls} 次）；请精简搜索关键词总数`
+        : `可达网页搜索节点共配置了 ${totalQueries} 条关键词，超出单次运行搜索预算上限（当前 ${draft.limits.searchCalls} 次）；请精简关键词或在「流程设置」中将搜索调用上限调至至少 ${totalQueries}`,
+      ...(firstSearchNodeId ? { nodeId: firstSearchNodeId } : {}),
+    });
   }
 
   return issues;
