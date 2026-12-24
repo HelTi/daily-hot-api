@@ -21,6 +21,7 @@ import {
   WORKFLOW_LAYOUT_ZOOM_MIN,
   WORKFLOW_MAX_EDITOR_DRAFT_BYTES,
   WORKFLOW_MAX_EDITOR_LAYOUT_BYTES,
+  WORKFLOW_MAX_EXTRACT_DEPTH,
   WORKFLOW_MAX_NODES,
   WORKFLOW_MAX_SCHEMA_BYTES,
   WORKFLOW_NODE_ID_PATTERN,
@@ -99,6 +100,7 @@ const EXTRACT_FIELD_CONFIG_KEYS = new Set([
   'description',
   'nullable',
   'enum',
+  'properties',
 ]);
 const OUTPUT_KEYS = new Set([
   'rows',
@@ -198,6 +200,53 @@ export function pruneEditorLayout(
     nodes: prunedNodes,
     ...(layout.viewport ? { viewport: { ...layout.viewport } } : {}),
   };
+}
+
+function validateDraftExtractFieldsMap(
+  rawFields: unknown,
+  basePath: string,
+  depth: number,
+  errors: EditorStructureFieldError[],
+): void {
+  if (depth > WORKFLOW_MAX_EXTRACT_DEPTH) {
+    errors.push({
+      field: basePath,
+      message: `提取字段嵌套深度不能超过 ${WORKFLOW_MAX_EXTRACT_DEPTH} 层`,
+    });
+    return;
+  }
+  if (!isPlainRecord(rawFields)) {
+    errors.push({
+      field: basePath,
+      message: 'fields / properties 必须是对象',
+    });
+    return;
+  }
+  for (const [fieldKey, fieldVal] of Object.entries(rawFields)) {
+    const fieldPath = `${basePath}/${fieldKey}`;
+    if (isPlainRecord(fieldVal)) {
+      checkAllowedKeys(fieldVal, EXTRACT_FIELD_CONFIG_KEYS, fieldPath, errors);
+      if (fieldVal.enum !== undefined && !Array.isArray(fieldVal.enum)) {
+        errors.push({
+          field: `${fieldPath}/enum`,
+          message: 'enum 必须是数组',
+        });
+      }
+      if (fieldVal.properties !== undefined) {
+        validateDraftExtractFieldsMap(
+          fieldVal.properties,
+          `${fieldPath}/properties`,
+          depth + 1,
+          errors,
+        );
+      }
+    } else if (typeof fieldVal !== 'string') {
+      errors.push({
+        field: fieldPath,
+        message: '提取字段声明须为类型字符串或字段配置对象',
+      });
+    }
+  }
 }
 
 function checkAllowedKeys(
@@ -640,39 +689,12 @@ export function validateEditorDraftStructure(
             rawNode.kind === 'ai.extract' &&
             rawNode.params.fields !== undefined
           ) {
-            if (!isPlainRecord(rawNode.params.fields)) {
-              errors.push({
-                field: `/nodes/${i}/params/fields`,
-                message: 'fields 必须是对象',
-              });
-            } else {
-              for (const [fieldKey, fieldVal] of Object.entries(
-                rawNode.params.fields,
-              )) {
-                if (isPlainRecord(fieldVal)) {
-                  checkAllowedKeys(
-                    fieldVal,
-                    EXTRACT_FIELD_CONFIG_KEYS,
-                    `/nodes/${i}/params/fields/${fieldKey}`,
-                    errors,
-                  );
-                  if (
-                    fieldVal.enum !== undefined &&
-                    !Array.isArray(fieldVal.enum)
-                  ) {
-                    errors.push({
-                      field: `/nodes/${i}/params/fields/${fieldKey}/enum`,
-                      message: 'enum 必须是数组',
-                    });
-                  }
-                } else if (typeof fieldVal !== 'string') {
-                  errors.push({
-                    field: `/nodes/${i}/params/fields/${fieldKey}`,
-                    message: '提取字段声明须为类型字符串或字段配置对象',
-                  });
-                }
-              }
-            }
+            validateDraftExtractFieldsMap(
+              rawNode.params.fields,
+              `/nodes/${i}/params/fields`,
+              1,
+              errors,
+            );
           }
         } else {
           // 未知种类或不同版本：仅允许与库内已有节点逐字一致地原样只读透传

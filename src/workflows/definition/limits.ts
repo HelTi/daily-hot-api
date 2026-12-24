@@ -5,8 +5,9 @@
 export const WORKFLOW_OUTPUT_NODE_ID = '__output__';
 
 export const WORKFLOW_MAX_NODES = 16;
-export const WORKFLOW_MAX_FIELDS = 64;
-export const WORKFLOW_MAX_DEPTH = 6;
+export const WORKFLOW_MAX_FIELDS = 128;
+export const WORKFLOW_MAX_DEPTH = 8;
+export const WORKFLOW_MAX_EXTRACT_DEPTH = 4;
 export const WORKFLOW_MAX_AI_EXTRACT_NODES = 1;
 export const WORKFLOW_MAX_SCHEMA_BYTES = 32 * 1024;
 export const WORKFLOW_MAX_PAYLOAD_BYTES = 256 * 1024;
@@ -76,6 +77,16 @@ export function isSafePropertyName(key: string): boolean {
     !FORBIDDEN_PROPERTY_NAMES.has(key) &&
     WORKFLOW_FIELD_NAME_PATTERN.test(key)
   );
+}
+
+export function isSafeFieldPath(
+  path: string,
+  maxDepth = WORKFLOW_MAX_EXTRACT_DEPTH,
+): boolean {
+  if (!path) return false;
+  const segments = path.split('.');
+  if (segments.length === 0 || segments.length > maxDepth) return false;
+  return segments.every((seg) => isSafePropertyName(seg));
 }
 
 export function isValidWorkflowSlug(slug: string): boolean {

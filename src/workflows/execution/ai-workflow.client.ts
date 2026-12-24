@@ -2,16 +2,22 @@ import { Injectable } from '@nestjs/common';
 import OpenAI from 'openai';
 import { fetchOpenAi } from '../../daily-brief/clients/openai-fetch';
 import {
+  type NormalizedExtractFieldSpec,
+  WORKFLOW_HARD_LIMITS,
+  WORKFLOW_MAX_EXTRACT_DEPTH,
+  WORKFLOW_MAX_FIELDS,
   compileWorkflowSpec,
+  getNodeDefinition,
   listNodeCapabilities,
   normalizeExtractFieldsMap,
 } from '../definition';
 import type {
   WorkflowEvidenceItem,
   WorkflowExtractFieldsMap,
-  WorkflowExtractFieldType,
+  WorkflowExtractScalarFieldType,
   WorkflowExtractedRow,
   WorkflowParamDescriptor,
+  WorkflowRowFieldValue,
   WorkflowRowScalarValue,
   WorkflowSpecV1,
   WorkflowValidationIssue,
@@ -52,6 +58,41 @@ export interface CompileDraftResult {
     plan: Record<string, unknown>;
     timezone: string;
   } | null;
+  issues: WorkflowValidationIssue[];
+  model: string;
+  promptTokens?: number;
+  completionTokens?: number;
+}
+
+export type WorkflowAssistNodeKind = 'ai.extract' | 'web.search';
+
+export interface AssistNodeParamsInput {
+  nodeKind: WorkflowAssistNodeKind;
+  prompt: string;
+  currentParams: Record<string, unknown>;
+  targets?: {
+    fields?: boolean;
+    instruction?: boolean;
+  };
+  workflowMeta?: {
+    name?: string;
+    purpose?: string;
+    timezone?: string;
+  };
+  context?: {
+    upstreamQueries?: string[];
+    outputMode?: 'list' | 'single_object';
+    maxSearchCalls?: number;
+  };
+  reserveRepairCall?: () => Promise<boolean>;
+  signal?: AbortSignal;
+  modelSnapshot?: WorkflowRuntimeModelSnapshot;
+}
+
+export interface AssistNodeParamsResult {
+  nodeKind: WorkflowAssistNodeKind;
+  summary: string;
+  params: Record<string, unknown> | null;
   issues: WorkflowValidationIssue[];
   model: string;
   promptTokens?: number;
@@ -149,7 +190,7 @@ function parseModelJson(raw: string): {
 
 function validateScalarValue(
   value: unknown,
-  expectedType: WorkflowExtractFieldType,
+  expectedType: WorkflowExtractScalarFieldType,
   nullable = false,
 ): WorkflowRowScalarValue | undefined {
   if (value === null) return nullable ? null : undefined;
@@ -170,6 +211,123 @@ function validateScalarValue(
       : undefined;
   }
   return undefined;
+}
+
+function validateExtractedFieldRecord(
+  fieldRecord: Record<string, unknown>,
+  fieldSpecs: Record<string, NormalizedExtractFieldSpec>,
+  pathPrefix: string,
+): Record<string, WorkflowRowFieldValue> {
+  const normalized: Record<string, WorkflowRowFieldValue> = {};
+  for (const [fieldName, fieldSpec] of Object.entries(fieldSpecs)) {
+    const fieldPath = `${pathPrefix}.${fieldName}`;
+    if (!Object.prototype.hasOwnProperty.call(fieldRecord, fieldName)) {
+      throw new WorkflowAiOutputError(
+        'ai_invalid_field_types',
+        `${fieldPath} 缺失`,
+        true,
+      );
+    }
+    const rawVal = fieldRecord[fieldName];
+    if (fieldSpec.type === 'object') {
+      if (!rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) {
+        throw new WorkflowAiOutputError(
+          'ai_invalid_field_types',
+          `${fieldPath} 类型不匹配，期望 JSON 对象`,
+          true,
+        );
+      }
+      normalized[fieldName] = validateExtractedFieldRecord(
+        rawVal as Record<string, unknown>,
+        fieldSpec.properties,
+        fieldPath,
+      );
+      continue;
+    }
+
+    const checked = validateScalarValue(
+      rawVal,
+      fieldSpec.type,
+      fieldSpec.nullable,
+    );
+    if (checked === undefined) {
+      const reason =
+        rawVal === null && !fieldSpec.nullable
+          ? `不允许为 null，期望非空的 ${fieldSpec.type}`
+          : `类型不匹配，期望 ${fieldSpec.type}${fieldSpec.nullable ? ' 或 null' : ''}`;
+      throw new WorkflowAiOutputError(
+        'ai_invalid_field_types',
+        `${fieldPath} ${reason}`,
+        true,
+      );
+    }
+    if (
+      checked !== null &&
+      fieldSpec.enum &&
+      fieldSpec.enum.length > 0 &&
+      !fieldSpec.enum.includes(checked as string | number)
+    ) {
+      throw new WorkflowAiOutputError(
+        'ai_invalid_field_types',
+        `${fieldPath} 不在允许的枚举范围内，仅允许 ${fieldSpec.enum.map((v) => JSON.stringify(v)).join(', ')}`,
+        true,
+      );
+    }
+    normalized[fieldName] = checked;
+  }
+  return normalized;
+}
+
+function formatExtractFieldsPrompt(
+  fieldSpecs: Record<string, NormalizedExtractFieldSpec>,
+  indent = '',
+): string {
+  const lines: string[] = [];
+  for (const [name, spec] of Object.entries(fieldSpecs)) {
+    if (spec.type === 'object') {
+      const header = spec.description
+        ? `${indent}- ${name} [object（必填对象，必须包含下方全部子字段）]: ${spec.description}`
+        : `${indent}- ${name} [object（必填对象，必须包含下方全部子字段）]`;
+      lines.push(header);
+      lines.push(formatExtractFieldsPrompt(spec.properties, `${indent}  `));
+    } else {
+      const typeConstraint = spec.nullable
+        ? `${spec.type} | null（若所有材料均未提及可填 null）`
+        : `${spec.type}（必填，禁止为 null）`;
+      const enumConstraint =
+        spec.enum && spec.enum.length > 0
+          ? `；仅允许取值：${spec.enum.map((v) => JSON.stringify(v)).join(' | ')}`
+          : '';
+      lines.push(
+        spec.description
+          ? `${indent}- ${name} [${typeConstraint}${enumConstraint}]: ${spec.description}`
+          : `${indent}- ${name} [${typeConstraint}${enumConstraint}]`,
+      );
+    }
+  }
+  return lines.join('\n');
+}
+
+function buildExtractFieldsSkeleton(
+  fieldSpecs: Record<string, NormalizedExtractFieldSpec>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, spec] of Object.entries(fieldSpecs)) {
+    if (spec.type === 'object') {
+      out[name] = buildExtractFieldsSkeleton(spec.properties);
+    } else if (spec.enum && spec.enum.length > 0) {
+      out[name] = spec.enum[0];
+    } else if (spec.type === 'number') {
+      out[name] = 0;
+    } else if (spec.type === 'integer') {
+      out[name] = 0;
+    } else if (spec.type === 'boolean') {
+      out[name] = true;
+    } else {
+      out[name] = '<string>';
+    }
+  }
+  return out;
 }
 
 /**
@@ -268,48 +426,12 @@ export function parseAndVerifyExtractedRows(
       );
     }
     const fieldRecord = rawFields as Record<string, unknown>;
-    const normalizedFields: Record<string, WorkflowRowScalarValue> = {};
     const fieldSpecs = normalizeExtractFieldsMap(fields);
-
-    for (const [fieldName, fieldSpec] of Object.entries(fieldSpecs)) {
-      if (!Object.prototype.hasOwnProperty.call(fieldRecord, fieldName)) {
-        throw new WorkflowAiOutputError(
-          'ai_invalid_field_types',
-          `rows[${i}].fields.${fieldName} 缺失`,
-          true,
-        );
-      }
-      const rawVal = fieldRecord[fieldName];
-      const checked = validateScalarValue(
-        rawVal,
-        fieldSpec.type,
-        fieldSpec.nullable,
-      );
-      if (checked === undefined) {
-        const reason =
-          rawVal === null && !fieldSpec.nullable
-            ? `不允许为 null，期望非空的 ${fieldSpec.type}`
-            : `类型不匹配，期望 ${fieldSpec.type}${fieldSpec.nullable ? ' 或 null' : ''}`;
-        throw new WorkflowAiOutputError(
-          'ai_invalid_field_types',
-          `rows[${i}].fields.${fieldName} ${reason}`,
-          true,
-        );
-      }
-      if (
-        checked !== null &&
-        fieldSpec.enum &&
-        fieldSpec.enum.length > 0 &&
-        !fieldSpec.enum.includes(checked as string | number)
-      ) {
-        throw new WorkflowAiOutputError(
-          'ai_invalid_field_types',
-          `rows[${i}].fields.${fieldName} 不在允许的枚举范围内，仅允许 ${fieldSpec.enum.map((v) => JSON.stringify(v)).join(', ')}`,
-          true,
-        );
-      }
-      normalizedFields[fieldName] = checked;
-    }
+    const normalizedFields = validateExtractedFieldRecord(
+      fieldRecord,
+      fieldSpecs,
+      `rows[${i}].fields`,
+    );
 
     verified.push({
       primaryRef,
@@ -371,7 +493,7 @@ const PARAM_CONTROL_TYPE_HINT: Record<string, string> = {
   multi_select: 'string[]',
   string_list: 'string[]',
   field_map:
-    'Record<字段名, "string"|"number"|"integer"|"boolean" | {type:"string"|"number"|"integer"|"boolean", description?:string, nullable?:boolean}>',
+    'Record<字段名, "string"|"number"|"integer"|"boolean" | {type:"string"|"number"|"integer"|"boolean", description?:string, nullable?:boolean, enum?:Array<string|number>} | {type:"object", description?:string, properties:Record<子字段名, ...>}>',
 };
 
 function describeNodeParams(uiSchema: WorkflowParamDescriptor[]): string {
@@ -553,9 +675,9 @@ const COMPILE_SYSTEM_PROMPT = [
   '2. spec.window 为 {"hours":24,"basis":"observedAt"|"publishedAt"} 或 {"mode":"previous_slot","basis":"observedAt"|"publishedAt","initialHours":24,"maxHours":168}（maxHours <= 336）；',
   '3. spec.limits: searchCalls(0..6)、articleReads(0..12)、modelCalls(0..3，使用 ai.extract 时至少 2)、maxEvidence(1..40)、deadlineMs(5000..180000)；',
   '4. spec.nodes 每项含 id、kind、version:1、inputs:string[]、params:{}。若无已授权官网策略，优先使用 hot.list + history.read + evidence.select + ai.extract + rows.select（需要发现站外动态时用 web.search 替代或补充 hot.list/history.read，不要使用 official.read）；每个节点的 params 只能使用下方节点目录里 params 字段列出的参数名，required 参数一个都不能少，禁止编造参数；',
-  '   - params 类型：string 字符串、number 整数、boolean 布尔、enum 取列出的枚举值、string[] 字符串数组、field_map 是 {"字段名":"string"|"number"|"integer"|"boolean"} 或带逐字段说明的 {"字段名":{"type":"number","description":"提取规则与单位说明","nullable":false,"enum":["open","closed"]}}（优先为业务指标/自定义字段填写清晰的 description，分类字段可设 enum）；',
+  '   - params 类型：string 字符串、number 整数、boolean 布尔、enum 取列出的枚举值、string[] 字符串数组、field_map 支持平铺标量字段（{"字段名":"string"|"number"|"integer"|"boolean"} 或 {"字段名":{"type":"number","description":"提取规则与单位说明","nullable":false,"enum":["open","closed"]}}），也支持嵌套对象字段（{"shanghai_composite":{"type":"object","description":"上证指数","properties":{"code":{"type":"string"},"latest":{"type":"number"}}}}，最多 4 层嵌套）；',
   '   - web.search.params.queries 支持动态日期变量（{{today}}、{{yesterday}}、{{year}}、{{month}}、{{windowStart}}），params.timeRange 支持 "auto"|"day"|"week"|"month"|"year"|"none"（需要最新实效数据时推荐设为 "auto" 或 "day"/"week"）；',
-  '   - ai.extract.params.fields 声明后续 row.* 可引用的字段；rows.select.params.orderBy / distinctBy 必须写成 "row.<已声明字段>" 或 "evidence.<证据元数据>"（元数据仅限 ref、source、sourceName、url、canonicalUrl、title、excerpt、observedAt、publishedAt）；',
+  '   - ai.extract.params.fields 声明后续 row.* 可引用的字段（嵌套子字段用点路径 row.<父字段>.<子字段> 引用）；rows.select.params.orderBy / distinctBy 必须写成 "row.<已声明标量字段路径>" 或 "evidence.<证据元数据>"（元数据仅限 ref、source、sourceName、url、canonicalUrl、title、excerpt、observedAt、publishedAt）；',
   '   - hot.list / history.read 的 params.sources 是热榜来源代码数组（如 cls、36kr），不是中文名称；',
   '5. spec.coverage 含 requiredInputs:string[]（必须是 nodes 中真实存在、且能到达 output.rows 的节点 id）、onIncomplete:"publish_verified"|"retain_previous"、onEmpty:"publish"|"retain_previous"（当使用 first 单对象输出且字段非可空时，onEmpty 必须设为 "retain_previous"）；',
   '6. spec.output 是 spec 内的必填字段（不是响应顶层字段），只允许 rows、deliveryMode、readerView、shape、schema、fieldSemantics 六个字段，结构固定：',
@@ -570,6 +692,32 @@ const COMPILE_SYSTEM_PROMPT = [
   '7. 严禁输出未登记节点、未声明字段或不存在的数组层级。',
   '下面是完整 spec 示例（已通过静态编译，覆盖热榜+历史+去重+AI 提炼+排序主链路；仅演示节点参数写法与 output 结构，节点 id、来源、字段名、条数必须按本次需求替换，不要原样照抄；示例里的 "final" 只是示范，output.rows 必须等于你自己 spec.nodes 中真实存在的节点 id）：',
   COMPILE_SPEC_STRUCTURE_EXAMPLE,
+].join('\n');
+
+const AI_EXTRACT_ASSIST_SYSTEM_PROMPT = [
+  '你是自定义简报工作流的「AI 结构化提取（ai.extract）」节点配置助手。',
+  '根据管理员的一句话需求与当前已有节点参数，生成或增量修饰合法的 fields 与/或 instruction，只返回单个 JSON 对象：',
+  '{"summary":"一句中文概括本次生成或修改内容","fields":{...},"instruction":"..."}',
+  '严格约束：',
+  '1. fields 是对象映射（键为英文标识符，须匹配 /^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/，禁止 __proto__/constructor/prototype）；',
+  '2. 每个标量字段可写成类型字符串或对象 {"type":"string"|"number"|"integer"|"boolean","description":"清晰中文提取口径与单位说明","nullable":false,"enum":[...]}（boolean 不支持 enum；建议为每个业务字段写出简明清晰的 description）；',
+  `3. 支持多层嵌套对象字段：{"type":"object","description":"中文对象说明","properties":{...}}，最多 ${WORKFLOW_MAX_EXTRACT_DEPTH} 层嵌套，object 必须含至少 1 个子字段，且 object 本身禁止设置 nullable:true 或 enum（可空请设在内部标量字段上）；整棵字段树总字段数不超过 ${WORKFLOW_MAX_FIELDS} 个；`,
+  '4. 当管理员列举多个同类实体但未展开子属性（例如“上证指数、深证成指、创业板指、科创50”），请为每个实体建一个语义清晰的英文嵌套 object（如 shanghai_composite、shenzhen_component、chinext_index、star50_index），并在内部使用结构统一、贴合业务常识的子字段（例如 code、name、latest、change、change_pct、open、high、low、prev_close、timestamp 等），同时在 summary 中说明；',
+  '5. 若管理员是在现有字段上做局部补充或调整（如“加一个成交额字段”“把涨跌幅改为可空”），请保留未提及的既有字段及描述，仅做增量修改；',
+  '6. instruction 须为简洁明确的中文提取规则（1–2000 字），贴合字段口径与输出形态（单对象时强调汇总提取最新 1 条记录，列表时强调筛选高价值条目并避免重复）；',
+  '7. 严禁输出 URL 提取字段（原文链接由系统按证据引用自动回填）；严禁返回字段列表以外的多余顶层键。',
+].join('\n');
+
+const WEB_SEARCH_ASSIST_SYSTEM_PROMPT = [
+  '你是自定义简报工作流的「网页搜索（web.search）」节点配置助手。',
+  '根据管理员的需求与当前搜索参数，生成或优化高质量搜索关键词列表与时效范围，只返回单个 JSON 对象：',
+  '{"summary":"一句中文概括本次优化思路","queries":["关键词1","关键词2"],"timeRange":"auto"|"day"|"week"|"month"|"year"|"none"}',
+  '严格约束：',
+  `1. queries 必须是 1..${WORKFLOW_HARD_LIMITS.searchCalls} 条非空字符串数组，单条不超过 200 字；`,
+  '2. 多主题/多指标需求请合理拆分成多条聚焦检索词（避免把所有目标堆在一条长句里），且不要重复；',
+  '3. 需要最新当日/近期行情或动态时，善用动态日期模板变量：{{today}}、{{yesterday}}、{{year}}、{{month}}、{{windowStart}}；',
+  '4. timeRange 仅允许 "auto"、"day"、"week"、"month"、"year"、"none"；若涉及股市收盘等存在周末/节假日休市的最新指标，优先建议 "week" 或 "auto" 以避免休市日无结果；',
+  '5. 若管理员是在现有关键词基础上微调，请保留合理部分并按要求增删优化。',
 ].join('\n');
 
 @Injectable()
@@ -600,20 +748,25 @@ export class AiWorkflowClient {
 
     const validRefs = new Set(request.evidence.map((e) => e.ref));
     const fieldSpecs = normalizeExtractFieldsMap(request.fields);
-    const fieldsDesc = Object.entries(fieldSpecs)
-      .map(([name, spec]) => {
-        const typeConstraint = spec.nullable
-          ? `${spec.type} | null（若所有材料均未提及可填 null）`
-          : `${spec.type}（必填，禁止为 null）`;
-        const enumConstraint =
-          spec.enum && spec.enum.length > 0
-            ? `；仅允许取值：${spec.enum.map((v) => JSON.stringify(v)).join(' | ')}`
-            : '';
-        return spec.description
-          ? `- ${name} [${typeConstraint}${enumConstraint}]: ${spec.description}`
-          : `- ${name} [${typeConstraint}${enumConstraint}]`;
-      })
-      .join('\n');
+    const fieldsDesc = formatExtractFieldsPrompt(fieldSpecs);
+    const hasNestedObject = Object.values(fieldSpecs).some(
+      (spec) => spec.type === 'object',
+    );
+    const nestedSkeletonHint = hasNestedObject
+      ? `注意：fields 包含嵌套对象结构，请严格按以下 JSON 层级输出：\n${JSON.stringify(
+          {
+            rows: [
+              {
+                primaryRef: 'E1',
+                refs: ['E1'],
+                fields: buildExtractFieldsSkeleton(fieldSpecs),
+              },
+            ],
+          },
+          null,
+          2,
+        )}`
+      : '';
 
     const evidenceBlocks = request.evidence
       .map(
@@ -660,6 +813,7 @@ export class AiWorkflowClient {
       timeContextBlock,
       `任务指令：\n${request.instruction}`,
       `必须提取的字段、类型约束与提取说明：\n${fieldsDesc}`,
+      nestedSkeletonHint,
       maxRowsHint,
       request.repairFeedback
         ? `上一次输出未通过校验，请严格修复以下问题后重新输出完整 JSON：\n${request.repairFeedback}`
@@ -840,6 +994,233 @@ export class AiWorkflowClient {
           path: '/',
           code: 'compile_repair_exhausted',
           message: repairFeedback || '编译失败',
+        },
+      ],
+      model: snapshot.model,
+      promptTokens: totalPromptTokens || undefined,
+      completionTokens: totalCompletionTokens || undefined,
+    };
+  }
+
+  /**
+   * 节点级 AI 生成 / 修饰：仅针对 `ai.extract` 与 `web.search` 生成或增量优化参数，
+   * 输出严格经过节点注册表 `paramsSchema` 校验，不合法时在预算允许范围内自动修复 1 次。
+   */
+  async assistNodeParams(
+    input: AssistNodeParamsInput,
+  ): Promise<AssistNodeParamsResult> {
+    const snapshot = input.modelSnapshot ?? this.config.captureModelSnapshot();
+    if (!snapshot.apiKey) {
+      throw new WorkflowAiOutputError(
+        'ai_not_configured',
+        'OPENAI_API_KEY 未配置',
+        false,
+      );
+    }
+
+    const def = getNodeDefinition(input.nodeKind);
+    const updateFields =
+      input.nodeKind === 'ai.extract' ? input.targets?.fields !== false : false;
+    const updateInstruction =
+      input.nodeKind === 'ai.extract'
+        ? input.targets?.instruction !== false
+        : false;
+
+    const systemPrompt =
+      input.nodeKind === 'ai.extract'
+        ? AI_EXTRACT_ASSIST_SYSTEM_PROMPT
+        : WEB_SEARCH_ASSIST_SYSTEM_PROMPT;
+
+    const metaLines: string[] = [];
+    if (input.workflowMeta?.name) {
+      metaLines.push(`所属栏目名称：${input.workflowMeta.name}`);
+    }
+    if (input.workflowMeta?.purpose) {
+      metaLines.push(`栏目简介：${input.workflowMeta.purpose}`);
+    }
+    if (input.workflowMeta?.timezone) {
+      metaLines.push(`栏目时区：${input.workflowMeta.timezone}`);
+    }
+    if (input.context?.outputMode) {
+      metaLines.push(
+        `当前输出形态：${input.context.outputMode === 'single_object' ? '单对象 JSON API（单条记录，支持嵌套对象）' : '列表数组（多条记录）'}`,
+      );
+    }
+    if (input.context?.upstreamQueries?.length) {
+      metaLines.push(
+        `上游搜索关键词参考：${input.context.upstreamQueries.join('；')}`,
+      );
+    }
+    if (
+      input.nodeKind === 'web.search' &&
+      typeof input.context?.maxSearchCalls === 'number' &&
+      input.context.maxSearchCalls > 0
+    ) {
+      metaLines.push(
+        `当前流程单次搜索预算上限（limits.searchCalls）：${input.context.maxSearchCalls} 次（平台上限 ${WORKFLOW_HARD_LIMITS.searchCalls} 次，优先控制在当前预算内，必要时最多拆至 ${WORKFLOW_HARD_LIMITS.searchCalls} 条）`,
+      );
+    }
+
+    const targetHint =
+      input.nodeKind === 'ai.extract'
+        ? `本次修饰范围：${[
+            updateFields ? '生成/优化 fields 字段声明' : null,
+            updateInstruction ? '生成/优化 instruction 提取说明' : null,
+          ]
+            .filter(Boolean)
+            .join(' + ')}`
+        : '本次修饰范围：生成/优化 queries 搜索关键词列表与 timeRange 搜索时效范围';
+
+    const baseUserParts = [
+      metaLines.length > 0 ? metaLines.join('\n') : '',
+      targetHint,
+      `当前节点已有参数（供增量修饰或风格参考）：\n${JSON.stringify(input.currentParams, null, 2)}`,
+      `管理员需求描述：\n${input.prompt}`,
+    ].filter(Boolean);
+
+    let totalPromptTokens = 0;
+    let totalCompletionTokens = 0;
+    let repairFeedback = '';
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (attempt === 1) {
+        if (!input.reserveRepairCall || !(await input.reserveRepairCall())) {
+          break;
+        }
+      }
+
+      const userPrompt = repairFeedback
+        ? `${baseUserParts.join('\n\n')}\n\n上一次生成结果未通过节点参数校验，请逐条修复后重新输出完整 JSON：\n${repairFeedback}`
+        : baseUserParts.join('\n\n');
+
+      const completion = await this.adapter.completeJson({
+        snapshot,
+        systemPrompt,
+        userPrompt,
+        signal: input.signal,
+      });
+      if (completion.promptTokens) totalPromptTokens += completion.promptTokens;
+      if (completion.completionTokens) {
+        totalCompletionTokens += completion.completionTokens;
+      }
+
+      const parsedResult = parseModelJson(completion.content);
+      const parsedValue = parsedResult.value;
+      if (
+        parsedResult.error !== undefined ||
+        typeof parsedValue !== 'object' ||
+        parsedValue === null ||
+        Array.isArray(parsedValue)
+      ) {
+        const errMsg =
+          parsedResult.error ?? '模型输出必须是 JSON 对象（收到 null 或数组）';
+        if (attempt === 0 && input.reserveRepairCall) {
+          repairFeedback = `/: JSON 解析失败 (${errMsg})`;
+          continue;
+        }
+        return {
+          nodeKind: input.nodeKind,
+          summary: '模型输出无法解析为合法 JSON',
+          params: null,
+          issues: [
+            {
+              path: '/',
+              code: 'assist_invalid_json',
+              message: errMsg,
+            },
+          ],
+          model: snapshot.model,
+          promptTokens: totalPromptTokens || undefined,
+          completionTokens: totalCompletionTokens || undefined,
+        };
+      }
+
+      const parsed = parsedValue as Record<string, unknown>;
+      const summary =
+        typeof parsed.summary === 'string' && parsed.summary.trim()
+          ? parsed.summary.trim()
+          : '已按你的描述生成建议参数';
+
+      let candidateParams: Record<string, unknown>;
+      if (input.nodeKind === 'ai.extract') {
+        candidateParams = {
+          fields: updateFields ? parsed.fields : input.currentParams.fields,
+          instruction: updateInstruction
+            ? parsed.instruction
+            : input.currentParams.instruction,
+          ...(typeof input.currentParams.maxRows === 'number'
+            ? { maxRows: input.currentParams.maxRows }
+            : {}),
+        };
+      } else {
+        const providers =
+          Array.isArray(input.currentParams.providers) &&
+          input.currentParams.providers.length > 0
+            ? input.currentParams.providers
+            : ['tavily', 'deepseek'];
+        candidateParams = {
+          queries: parsed.queries,
+          providers,
+          ...(typeof input.currentParams.maxResultsPerQuery === 'number'
+            ? { maxResultsPerQuery: input.currentParams.maxResultsPerQuery }
+            : {}),
+          ...(parsed.timeRange !== undefined
+            ? { timeRange: parsed.timeRange }
+            : typeof input.currentParams.timeRange === 'string'
+              ? { timeRange: input.currentParams.timeRange }
+              : {}),
+          ...(input.currentParams.followUp !== undefined
+            ? { followUp: input.currentParams.followUp }
+            : {}),
+        };
+      }
+
+      const checked = def.paramsSchema.safeParse(candidateParams);
+      if (!checked.success) {
+        const issues: WorkflowValidationIssue[] = checked.error.issues.map(
+          (issue) => ({
+            path: `/${issue.path.map(String).join('/')}`,
+            code: `assist_${issue.code}`,
+            message: issue.message,
+          }),
+        );
+        if (attempt === 0 && input.reserveRepairCall) {
+          repairFeedback = issues
+            .map((i) => `${i.path} [${i.code}]: ${i.message}`)
+            .join('\n');
+          continue;
+        }
+        return {
+          nodeKind: input.nodeKind,
+          summary,
+          params: null,
+          issues,
+          model: snapshot.model,
+          promptTokens: totalPromptTokens || undefined,
+          completionTokens: totalCompletionTokens || undefined,
+        };
+      }
+
+      return {
+        nodeKind: input.nodeKind,
+        summary,
+        params: checked.data as Record<string, unknown>,
+        issues: [],
+        model: snapshot.model,
+        promptTokens: totalPromptTokens || undefined,
+        completionTokens: totalCompletionTokens || undefined,
+      };
+    }
+
+    return {
+      nodeKind: input.nodeKind,
+      summary: '节点参数 AI 修饰未通过校验',
+      params: null,
+      issues: [
+        {
+          path: '/',
+          code: 'assist_repair_exhausted',
+          message: repairFeedback || '生成结果未通过校验',
         },
       ],
       model: snapshot.model,

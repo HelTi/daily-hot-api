@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type {
-  WorkflowExtractFieldType,
+  WorkflowExtractFieldEntry,
+  WorkflowExtractScalarFieldType,
   WorkflowLimitsSpec,
   WorkflowNodeCapabilityInfo,
   WorkflowNodeCategory,
@@ -12,7 +13,9 @@ import type {
 import {
   WORKFLOW_FIELD_NAME_PATTERN,
   WORKFLOW_HARD_LIMITS,
+  WORKFLOW_MAX_EXTRACT_DEPTH,
   WORKFLOW_MAX_FIELDS,
+  isSafeFieldPath,
   isSafePropertyName,
 } from './limits';
 
@@ -153,98 +156,152 @@ const evidenceSelectParamsSchema = z
   })
   .strict();
 
-const extractFieldTypeSchema = z.enum([
+const extractScalarFieldTypeSchema = z.enum([
   'string',
   'number',
   'integer',
   'boolean',
 ]);
 
-const extractFieldConfigSchema = z
-  .object({
-    type: extractFieldTypeSchema,
-    description: z
-      .string()
-      .trim()
-      .max(400, '单字段提取描述最多 400 字')
-      .optional(),
-    nullable: z.boolean().optional(),
-    enum: z
-      .array(
-        z.union([
-          z
-            .string()
-            .trim()
-            .min(1, '枚举项不能为空')
-            .max(100, '单个枚举项最多 100 字'),
-          z.number().finite(),
-        ]),
-      )
-      .min(1, '枚举值列表至少需要 1 项')
-      .max(32, '枚举值列表最多支持 32 项')
-      .optional(),
-  })
-  .strict()
-  .superRefine((val, ctx) => {
-    if (val.enum === undefined) return;
-    if (val.type === 'boolean') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['enum'],
-        message: 'boolean 类型不支持配置枚举值',
-      });
-      return;
-    }
-    for (let idx = 0; idx < val.enum.length; idx += 1) {
-      const item = val.enum[idx];
-      if (val.type === 'string' && typeof item !== 'string') {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['enum', idx],
-          message: 'string 字段的枚举值必须全部为字符串',
-        });
-      } else if (
-        val.type === 'integer' &&
-        (typeof item !== 'number' || !Number.isInteger(item))
-      ) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['enum', idx],
-          message: 'integer 字段的枚举值必须全部为整数',
-        });
-      } else if (
-        val.type === 'number' &&
-        (typeof item !== 'number' || !Number.isFinite(item))
-      ) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['enum', idx],
-          message: 'number 字段的枚举值必须全部为有限数字',
-        });
-      }
-    }
-    if (new Set(val.enum).size !== val.enum.length) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['enum'],
-        message: '枚举值列表不能包含重复项',
-      });
-    }
-  });
-
-const extractFieldEntrySchema = z.union([
-  extractFieldTypeSchema,
-  extractFieldConfigSchema,
+const extractFieldTypeSchema = z.enum([
+  'string',
+  'number',
+  'integer',
+  'boolean',
+  'object',
 ]);
 
-export interface NormalizedExtractFieldSpec {
-  type: WorkflowExtractFieldType;
+const extractFieldEntrySchema: z.ZodType<WorkflowExtractFieldEntry> = z.lazy(
+  () =>
+    z.union([
+      extractScalarFieldTypeSchema,
+      z
+        .object({
+          type: extractFieldTypeSchema,
+          description: z
+            .string()
+            .trim()
+            .max(400, '单字段提取描述最多 400 字')
+            .optional(),
+          nullable: z.boolean().optional(),
+          enum: z
+            .array(
+              z.union([
+                z
+                  .string()
+                  .trim()
+                  .min(1, '枚举项不能为空')
+                  .max(100, '单个枚举项最多 100 字'),
+                z.number().finite(),
+              ]),
+            )
+            .min(1, '枚举值列表至少需要 1 项')
+            .max(32, '枚举值列表最多支持 32 项')
+            .optional(),
+          properties: z.record(z.string(), extractFieldEntrySchema).optional(),
+        })
+        .strict()
+        .superRefine((val, ctx) => {
+          if (val.type === 'object') {
+            if (val.nullable === true) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['nullable'],
+                message:
+                  'object 容器字段不支持设为可空，请对内部标量字段单独设置可空',
+              });
+            }
+            if (val.enum !== undefined) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['enum'],
+                message: 'object 类型不支持配置枚举值',
+              });
+            }
+            if (!val.properties || Object.keys(val.properties).length === 0) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['properties'],
+                message: 'object 类型字段必须声明至少 1 个子字段（properties）',
+              });
+            }
+            return;
+          }
+
+          if (val.properties !== undefined) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['properties'],
+              message: `${val.type} 标量类型不支持声明 properties`,
+            });
+          }
+
+          if (val.enum === undefined) return;
+          if (val.type === 'boolean') {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['enum'],
+              message: 'boolean 类型不支持配置枚举值',
+            });
+            return;
+          }
+          for (let idx = 0; idx < val.enum.length; idx += 1) {
+            const item = val.enum[idx];
+            if (val.type === 'string' && typeof item !== 'string') {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['enum', idx],
+                message: 'string 字段的枚举值必须全部为字符串',
+              });
+            } else if (
+              val.type === 'integer' &&
+              (typeof item !== 'number' || !Number.isInteger(item))
+            ) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['enum', idx],
+                message: 'integer 字段的枚举值必须全部为整数',
+              });
+            } else if (
+              val.type === 'number' &&
+              (typeof item !== 'number' || !Number.isFinite(item))
+            ) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['enum', idx],
+                message: 'number 字段的枚举值必须全部为有限数字',
+              });
+            }
+          }
+          if (new Set(val.enum).size !== val.enum.length) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['enum'],
+              message: '枚举值列表不能包含重复项',
+            });
+          }
+        }),
+    ]),
+);
+
+export interface NormalizedExtractScalarFieldSpec {
+  type: WorkflowExtractScalarFieldType;
   description?: string;
   nullable: boolean;
   enum?: Array<string | number>;
 }
 
-const VALID_EXTRACT_TYPES = new Set<WorkflowExtractFieldType>([
+export interface NormalizedExtractObjectFieldSpec {
+  type: 'object';
+  description?: string;
+  nullable: false;
+  properties: Record<string, NormalizedExtractFieldSpec>;
+}
+
+export type NormalizedExtractFieldSpec =
+  NormalizedExtractScalarFieldSpec | NormalizedExtractObjectFieldSpec;
+
+const VALID_SCALAR_EXTRACT_TYPES = new Set<WorkflowExtractScalarFieldType>([
   'string',
   'number',
   'integer',
@@ -253,27 +310,40 @@ const VALID_EXTRACT_TYPES = new Set<WorkflowExtractFieldType>([
 
 export function normalizeExtractFieldEntry(
   raw: unknown,
+  depth = 1,
 ): NormalizedExtractFieldSpec | null {
+  if (depth > WORKFLOW_MAX_EXTRACT_DEPTH) {
+    return null;
+  }
   if (
     typeof raw === 'string' &&
-    VALID_EXTRACT_TYPES.has(raw as WorkflowExtractFieldType)
+    VALID_SCALAR_EXTRACT_TYPES.has(raw as WorkflowExtractScalarFieldType)
   ) {
     return {
-      type: raw as WorkflowExtractFieldType,
+      type: raw as WorkflowExtractScalarFieldType,
       nullable: false,
     };
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const rec = raw as Record<string, unknown>;
+    const desc =
+      typeof rec.description === 'string' && rec.description.trim()
+        ? rec.description.trim()
+        : undefined;
+    if (rec.type === 'object') {
+      const props = normalizeExtractFieldsMap(rec.properties, depth + 1);
+      return {
+        type: 'object',
+        ...(desc ? { description: desc } : {}),
+        nullable: false,
+        properties: props,
+      };
+    }
     if (
       typeof rec.type === 'string' &&
-      VALID_EXTRACT_TYPES.has(rec.type as WorkflowExtractFieldType)
+      VALID_SCALAR_EXTRACT_TYPES.has(rec.type as WorkflowExtractScalarFieldType)
     ) {
-      const fieldType = rec.type as WorkflowExtractFieldType;
-      const desc =
-        typeof rec.description === 'string' && rec.description.trim()
-          ? rec.description.trim()
-          : undefined;
+      const fieldType = rec.type as WorkflowExtractScalarFieldType;
       const normalizedEnum: Array<string | number> = [];
       if (fieldType !== 'boolean' && Array.isArray(rec.enum)) {
         const seen = new Set<string | number>();
@@ -315,19 +385,101 @@ export function normalizeExtractFieldEntry(
 
 export function normalizeExtractFieldsMap(
   raw: unknown,
+  depth = 1,
 ): Record<string, NormalizedExtractFieldSpec> {
   const result: Record<string, NormalizedExtractFieldSpec> = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (
+    depth > WORKFLOW_MAX_EXTRACT_DEPTH ||
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw)
+  ) {
     return result;
   }
   for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
     if (!isSafePropertyName(key)) continue;
-    const normalized = normalizeExtractFieldEntry(entry);
+    const normalized = normalizeExtractFieldEntry(entry, depth);
     if (normalized) {
       result[key] = normalized;
     }
   }
   return result;
+}
+
+/**
+ * 递归展开所有标量叶子提取字段，键为点分路径（例如 `NasdaqIndex` 或 `shanghai_composite.latest`）。
+ */
+export function collectExtractScalarFieldMap(
+  raw: unknown,
+): Record<string, NormalizedExtractScalarFieldSpec> {
+  const out: Record<string, NormalizedExtractScalarFieldSpec> = {};
+  const walk = (
+    map: Record<string, NormalizedExtractFieldSpec>,
+    prefix: string,
+  ): void => {
+    for (const [key, spec] of Object.entries(map)) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      if (spec.type === 'object') {
+        walk(spec.properties, path);
+      } else {
+        out[path] = spec;
+      }
+    }
+  };
+  walk(normalizeExtractFieldsMap(raw), '');
+  return out;
+}
+
+function validateExtractFieldsTree(
+  fields: Record<string, WorkflowExtractFieldEntry>,
+  basePath: Array<string | number>,
+  depth: number,
+  state: { count: number },
+  ctx: z.RefinementCtx,
+): void {
+  const entries = Object.entries(fields);
+  if (depth > WORKFLOW_MAX_EXTRACT_DEPTH) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: basePath,
+      message: `提取字段嵌套深度不能超过 ${WORKFLOW_MAX_EXTRACT_DEPTH} 层`,
+    });
+    return;
+  }
+
+  for (const [key, entry] of entries) {
+    if (!isSafePropertyName(key) || !WORKFLOW_FIELD_NAME_PATTERN.test(key)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...basePath, key],
+        message: '提取字段名须为合法标识符且不能使用保留属性名',
+      });
+      continue;
+    }
+    state.count += 1;
+    if (state.count > WORKFLOW_MAX_FIELDS) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...basePath, key],
+        message: `提取字段总数不能超过 ${WORKFLOW_MAX_FIELDS}`,
+      });
+      return;
+    }
+    if (
+      typeof entry === 'object' &&
+      entry !== null &&
+      entry.type === 'object' &&
+      entry.properties
+    ) {
+      validateExtractFieldsTree(
+        entry.properties,
+        [...basePath, key, 'properties'],
+        depth + 1,
+        state,
+        ctx,
+      );
+    }
+  }
 }
 
 const aiExtractParamsSchema = z
@@ -337,19 +489,9 @@ const aiExtractParamsSchema = z
       .refine((record) => Object.keys(record).length >= 1, {
         message: '至少需要声明一个提取字段',
       })
-      .refine((record) => Object.keys(record).length <= WORKFLOW_MAX_FIELDS, {
-        message: `提取字段数量不能超过 ${WORKFLOW_MAX_FIELDS}`,
-      })
-      .refine(
-        (record) =>
-          Object.keys(record).every(
-            (key) =>
-              isSafePropertyName(key) && WORKFLOW_FIELD_NAME_PATTERN.test(key),
-          ),
-        {
-          message: '提取字段名须为合法标识符且不能使用保留属性名',
-        },
-      ),
+      .superRefine((fields, ctx) => {
+        validateExtractFieldsTree(fields, [], 1, { count: 0 }, ctx);
+      }),
     instruction: z
       .string()
       .trim()
@@ -368,9 +510,15 @@ const rowsSelectFieldRefSchema = z
   .string()
   .trim()
   .refine(
-    (value) =>
-      /^row\.[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(value) ||
-      /^evidence\.[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(value),
+    (value) => {
+      if (value.startsWith('row.')) {
+        return isSafeFieldPath(value.slice(4), WORKFLOW_MAX_EXTRACT_DEPTH);
+      }
+      if (value.startsWith('evidence.')) {
+        return /^evidence\.[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(value);
+      }
+      return false;
+    },
     {
       message: '字段引用必须以 row. 或 evidence. 开头',
     },
@@ -701,12 +849,20 @@ const NODE_MAP = new Map<WorkflowNodeKind, WorkflowNodeDefinition>(
   WORKFLOW_NODE_DEFINITIONS.map((def) => [def.kind, def]),
 );
 
+function unwrapZodObjectSchema(
+  schema: z.ZodTypeAny,
+): z.ZodObject<z.ZodRawShape> | null {
+  let current: z.ZodTypeAny = schema;
+  while (current instanceof z.ZodEffects) {
+    current = current.innerType();
+  }
+  return current instanceof z.ZodObject ? current : null;
+}
+
 const ALLOWED_PARAM_KEYS_MAP = new Map<WorkflowNodeKind, ReadonlySet<string>>(
   WORKFLOW_NODE_DEFINITIONS.map((def) => {
-    const shape =
-      def.paramsSchema instanceof z.ZodObject
-        ? (def.paramsSchema.shape as Record<string, unknown>)
-        : {};
+    const obj = unwrapZodObjectSchema(def.paramsSchema);
+    const shape = obj ? (obj.shape as Record<string, unknown>) : {};
     return [def.kind, new Set(Object.keys(shape))];
   }),
 );

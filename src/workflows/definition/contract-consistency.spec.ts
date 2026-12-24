@@ -2,12 +2,14 @@ import {
   BUILTIN_WORKFLOW_TEMPLATES,
   OFFICIAL_ANNOUNCEMENTS_SPEC,
   SEARCH_DISCOVERY_SPEC,
+  WORKFLOW_MAX_EXTRACT_DEPTH,
   compileWorkflowSpec,
   projectOutput,
   validateEditorDraftStructure,
   type WorkflowSpecV1,
   type WorkflowValidationIssue,
 } from './index';
+import { parseAndVerifyExtractedRows } from '../execution/ai-workflow.client';
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -473,5 +475,304 @@ describe('contract consistency: shape ↔ schema ↔ 节点字段类型（M7 回
     const emptyIssue = findIssue(emptyRes, 'empty_output_schema_mismatch');
     expect(emptyIssue).toBeDefined();
     expect(emptyIssue?.message).toContain('retain_previous');
+  });
+
+  it('支持多层嵌套对象字段（ai.extract → rows.select → shape → schema → AI 提取解析与投影）', () => {
+    const spec: WorkflowSpecV1 = {
+      formatVersion: 1,
+      window: { hours: 24, basis: 'observedAt' },
+      coverage: {
+        requiredInputs: ['search'],
+        onEmpty: 'retain_previous',
+        onIncomplete: 'publish_verified',
+      },
+      limits: {
+        searchCalls: 4,
+        articleReads: 0,
+        modelCalls: 2,
+        maxEvidence: 15,
+        deadlineMs: 120_000,
+      },
+      nodes: [
+        {
+          id: 'search',
+          kind: 'web.search',
+          inputs: [],
+          params: {
+            queries: ['上证指数 深证成指 收盘行情 {{today}}'],
+            providers: ['tavily', 'deepseek'],
+            maxResultsPerQuery: 5,
+          },
+        },
+        {
+          id: 'selected',
+          kind: 'evidence.select',
+          inputs: ['search'],
+          params: {
+            dedupeBy: 'canonicalUrl',
+            maxItems: 10,
+          },
+        },
+        {
+          id: 'rows',
+          kind: 'ai.extract',
+          inputs: ['selected'],
+          params: {
+            fields: {
+              shanghai_composite: {
+                type: 'object',
+                description: '上证综合指数行情',
+                properties: {
+                  code: { type: 'string', description: '指数代码' },
+                  name: { type: 'string', description: '指数名称' },
+                  latest: { type: 'number', description: '最新点位' },
+                  change: { type: 'number', nullable: true },
+                  change_pct: { type: 'number', nullable: true },
+                  timestamp: { type: 'string' },
+                },
+              },
+              shenzhen_component: {
+                type: 'object',
+                description: '深证成指行情',
+                properties: {
+                  code: 'string',
+                  name: 'string',
+                  latest: 'number',
+                },
+              },
+            },
+            instruction: '提取上证指数与深证成指当日行情，组装为单个嵌套对象。',
+            maxRows: 1,
+          },
+        },
+        {
+          id: 'final',
+          kind: 'rows.select',
+          inputs: ['rows'],
+          params: {
+            orderBy: 'row.shanghai_composite.latest',
+            descending: true,
+            take: 1,
+          },
+        },
+      ],
+      output: {
+        rows: 'final',
+        deliveryMode: 'api_only',
+        readerView: null,
+        shape: {
+          first: {
+            object: {
+              shanghai_composite: {
+                object: {
+                  code: { field: 'row.shanghai_composite.code' },
+                  name: { field: 'row.shanghai_composite.name' },
+                  latest: { field: 'row.shanghai_composite.latest' },
+                  change: { field: 'row.shanghai_composite.change' },
+                  change_pct: { field: 'row.shanghai_composite.change_pct' },
+                  timestamp: { field: 'row.shanghai_composite.timestamp' },
+                },
+              },
+              shenzhen_component: {
+                object: {
+                  code: { field: 'row.shenzhen_component.code' },
+                  name: { field: 'row.shenzhen_component.name' },
+                  latest: { field: 'row.shenzhen_component.latest' },
+                },
+              },
+            },
+          },
+        },
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['shanghai_composite', 'shenzhen_component'],
+          properties: {
+            shanghai_composite: {
+              type: 'object',
+              additionalProperties: false,
+              required: [
+                'code',
+                'name',
+                'latest',
+                'change',
+                'change_pct',
+                'timestamp',
+              ],
+              properties: {
+                code: { type: 'string', minLength: 1 },
+                name: { type: 'string', minLength: 1 },
+                latest: { type: 'number' },
+                change: { type: ['number', 'null'] },
+                change_pct: { type: ['number', 'null'] },
+                timestamp: { type: 'string', minLength: 1 },
+              },
+            },
+            shenzhen_component: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['code', 'name', 'latest'],
+              properties: {
+                code: { type: 'string', minLength: 1 },
+                name: { type: 'string', minLength: 1 },
+                latest: { type: 'number' },
+              },
+            },
+          },
+        },
+        fieldSemantics: {
+          '/shanghai_composite/latest': { label: '上证最新点位' },
+          '/shanghai_composite/change_pct': { label: '涨跌幅', unit: '%' },
+        },
+      },
+    };
+
+    expect(validateEditorDraftStructure(spec).ok).toBe(true);
+
+    const compiled = compileWorkflowSpec(spec);
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) return;
+
+    const aiFields = spec.nodes[2].params.fields as Record<string, unknown>;
+    const rawAiJson = JSON.stringify({
+      rows: [
+        {
+          primaryRef: 'E1',
+          refs: ['E1', 'E2'],
+          fields: {
+            shanghai_composite: {
+              code: '000001.SH',
+              name: '上证指数',
+              latest: 3385.12,
+              change: 12.34,
+              change_pct: 0.37,
+              timestamp: '2026-12-24T15:00:00+08:00',
+            },
+            shenzhen_component: {
+              code: '399001.SZ',
+              name: '深证成指',
+              latest: 10650.45,
+            },
+          },
+        },
+      ],
+    });
+    const verifiedRows = parseAndVerifyExtractedRows(
+      rawAiJson,
+      new Set(['E1', 'E2']),
+      aiFields as never,
+      1,
+    );
+    expect(verifiedRows).toHaveLength(1);
+
+    const projected = projectOutput(spec.output.shape, verifiedRows, {});
+    expect(projected.payload).toEqual({
+      shanghai_composite: {
+        code: '000001.SH',
+        name: '上证指数',
+        latest: 3385.12,
+        change: 12.34,
+        change_pct: 0.37,
+        timestamp: '2026-12-24T15:00:00+08:00',
+      },
+      shenzhen_component: {
+        code: '399001.SZ',
+        name: '深证成指',
+        latest: 10650.45,
+      },
+    });
+    expect(projected.provenance['/shanghai_composite/latest']).toEqual([
+      'E1',
+      'E2',
+    ]);
+    expect(compiled.compiled.validatePayload(projected.payload)).toEqual([]);
+
+    // 1. 解析器拒绝子字段类型不匹配并精确指出点分路径
+    const badAiJson = JSON.stringify({
+      rows: [
+        {
+          primaryRef: 'E1',
+          refs: ['E1'],
+          fields: {
+            shanghai_composite: {
+              code: '000001.SH',
+              name: '上证指数',
+              latest: '3385.12',
+              change: null,
+              change_pct: null,
+              timestamp: '2026-12-24T15:00:00+08:00',
+            },
+            shenzhen_component: {
+              code: '399001.SZ',
+              name: '深证成指',
+              latest: 10650.45,
+            },
+          },
+        },
+      ],
+    });
+    expect(() =>
+      parseAndVerifyExtractedRows(
+        badAiJson,
+        new Set(['E1']),
+        aiFields as never,
+      ),
+    ).toThrow('rows[0].fields.shanghai_composite.latest');
+
+    // 2. 编译期拒绝空 object.properties
+    const emptyObjSpec = clone(spec);
+    (
+      emptyObjSpec.nodes[2].params.fields as Record<string, unknown>
+    ).empty_group = {
+      type: 'object',
+      properties: {},
+    };
+    expect(compileWorkflowSpec(emptyObjSpec).ok).toBe(false);
+
+    // 3. 编译期拒绝超过最大嵌套深度
+    let deepField: Record<string, unknown> = { type: 'string' };
+    for (let d = 0; d < WORKFLOW_MAX_EXTRACT_DEPTH; d += 1) {
+      deepField = { type: 'object', properties: { child: deepField } };
+    }
+    const tooDeepSpec = clone(spec);
+    (tooDeepSpec.nodes[2].params.fields as Record<string, unknown>).too_deep =
+      deepField;
+    expect(compileWorkflowSpec(tooDeepSpec).ok).toBe(false);
+
+    // 4. 编译期拒绝绑定到非叶子对象路径
+    const bindObjectSpec = clone(spec);
+    (
+      bindObjectSpec.output.shape as {
+        first: { object: Record<string, unknown> };
+      }
+    ).first.object.shanghai_composite = { field: 'row.shanghai_composite' };
+    expect(issueCodes(compileWorkflowSpec(bindObjectSpec))).toContain(
+      'shape_undeclared_row_field',
+    );
+
+    // 5. 编译期拒绝子字段类型与 schema 不一致
+    const mismatchSpec = clone(spec);
+    mismatchSpec.output.schema.properties!.shanghai_composite.properties!.latest =
+      { type: 'string' };
+    expect(issueCodes(compileWorkflowSpec(mismatchSpec))).toContain(
+      'contract_type_mismatch',
+    );
+
+    // 6. 编译期拒绝 web.search 关键词数超过 limits.searchCalls
+    const budgetMismatch = clone(spec);
+    budgetMismatch.limits.searchCalls = 4;
+    budgetMismatch.nodes[0].params.queries = [
+      'q1',
+      'q2',
+      'q3',
+      'q4',
+      'q5',
+      'q6',
+    ];
+    expect(issueCodes(compileWorkflowSpec(budgetMismatch))).toContain(
+      'limits_search_calls_insufficient',
+    );
+    budgetMismatch.limits.searchCalls = 6;
+    expect(compileWorkflowSpec(budgetMismatch).ok).toBe(true);
   });
 });

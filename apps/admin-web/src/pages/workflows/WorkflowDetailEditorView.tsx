@@ -1141,6 +1141,7 @@ export function WorkflowDetailEditorView({
                       />
                     ) : canvasSelectedNodeId ? (
                       <WorkflowNodeInspector
+                        workflowId={workflowId}
                         nodeId={canvasSelectedNodeId}
                         draft={currentDraft}
                         layout={editor.layout}

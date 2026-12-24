@@ -44,6 +44,7 @@ export type {
   WorkflowExtractFieldEntry,
   WorkflowExtractFieldsMap,
   WorkflowExtractFieldType,
+  WorkflowExtractScalarFieldType,
   WorkflowExtractedRow,
   WorkflowFieldSemanticSpec,
   WorkflowFixedWindowSpec,
@@ -68,6 +69,7 @@ export type {
   WorkflowReaderGroup,
   WorkflowReaderView,
   WorkflowReaderViewModel,
+  WorkflowRowFieldValue,
   WorkflowRowScalarValue,
   WorkflowShapeNode,
   WorkflowSpecV1,
@@ -710,6 +712,33 @@ export interface AdminWorkflowDetail extends AdminWorkflowSummary {
 export interface AdminWorkflowValidateResponse {
   valid: boolean;
   issues: WorkflowValidationIssue[];
+}
+
+export type AdminWorkflowAssistNodeKind = 'ai.extract' | 'web.search';
+
+export interface AdminWorkflowAssistNodeRequest {
+  nodeKind: AdminWorkflowAssistNodeKind;
+  prompt: string;
+  currentParams: Record<string, unknown>;
+  targets?: {
+    fields?: boolean;
+    instruction?: boolean;
+  };
+  context?: {
+    upstreamQueries?: string[];
+    outputMode?: 'list' | 'single_object';
+    maxSearchCalls?: number;
+  };
+}
+
+export interface AdminWorkflowAssistNodeResponse {
+  nodeKind: AdminWorkflowAssistNodeKind;
+  summary: string;
+  params: Record<string, unknown> | null;
+  issues: WorkflowValidationIssue[];
+  model: string;
+  promptTokens?: number;
+  completionTokens?: number;
 }
 
 export interface AdminWorkflowSaveEditorDraftResponse {

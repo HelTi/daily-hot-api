@@ -23,6 +23,7 @@ export interface SearchAttemptRecord {
   provider: SearchProviderName;
   status:
     'ok' | 'empty' | 'cached' | 'unconfigured' | 'failed' | 'budget_exhausted';
+  budgetScope?: 'run_limit' | 'daily_limit';
   resultCount: number;
   filteredCount: number;
   error?: string;
@@ -43,6 +44,7 @@ export interface WorkflowSearchInput {
   signal?: AbortSignal;
   reserveSearchCall: (callIndex: number) => Promise<{
     allowed: boolean;
+    scope?: 'run_limit' | 'daily_limit';
     release?: () => Promise<void>;
   }>;
 }
@@ -148,6 +150,7 @@ export class WorkflowSearchConnector {
             query,
             provider: providerName,
             status: 'budget_exhausted',
+            ...(reservation.scope ? { budgetScope: reservation.scope } : {}),
             resultCount: 0,
             filteredCount: 0,
           });
