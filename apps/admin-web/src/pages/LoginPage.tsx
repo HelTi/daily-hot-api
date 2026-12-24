@@ -79,6 +79,18 @@ export function LoginPage() {
           gap={2}
           style={{ marginBottom: 24, textAlign: 'center' }}
         >
+          <img
+            src={`${import.meta.env.BASE_URL}logo.png`}
+            alt="Daily Hot API"
+            width={48}
+            height={48}
+            style={{
+              width: 48,
+              height: 48,
+              display: 'block',
+              marginBottom: 8,
+            }}
+          />
           <Typography.Title level={3} style={{ margin: 0 }}>
             Daily Hot API
           </Typography.Title>

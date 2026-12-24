@@ -9,8 +9,10 @@ export default defineConfig({
   head: [
     ['meta', { name: 'theme-color', content: '#e85d3f' }],
     ['meta', { name: 'referrer', content: 'no-referrer-when-downgrade' }],
+    ['link', { rel: 'icon', type: 'image/png', href: '/daily-hot-api/logo.png' }],
   ],
   themeConfig: {
+    logo: '/logo.png',
     nav: [
       { text: '使用指南', link: '/guide/getting-started' },
       { text: 'API 参考', link: '/reference/api' },

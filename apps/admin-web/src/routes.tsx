@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import {
   App as AntdApp,
-  Avatar,
   Breadcrumb,
   Button,
   Dropdown,
@@ -311,17 +310,18 @@ function AppLayout({ children }: { children: ReactNode }) {
               borderBottom: `1px solid ${token.colorBorderSecondary}`,
             }}
           >
-            <Avatar
-              shape="square"
-              size={32}
+            <img
+              src={`${import.meta.env.BASE_URL}logo.png`}
+              alt="Daily Hot API"
+              width={32}
+              height={32}
               style={{
+                width: 32,
+                height: 32,
                 flexShrink: 0,
-                background: token.colorPrimary,
-                fontWeight: 600,
+                display: 'block',
               }}
-            >
-              DH
-            </Avatar>
+            />
             {!collapsed && (
               <div style={{ minWidth: 0, lineHeight: 1.25 }}>
                 <Typography.Text strong ellipsis style={{ display: 'block' }}>

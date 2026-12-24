@@ -43,7 +43,7 @@ for (const chunk of ['WorkflowCanvas', 'WorkflowsPage']) {
   );
 }
 for (const path of paths) {
-  assert.match(path, /^(bin\/|dist\/|views\/|\.env\.example$|package\.json$|README\.md$|LICENSE$)/);
+  assert.match(path, /^(bin\/|dist\/|views\/|\.env\.example$|package\.json$|README(\.[^/]+)?\.md$|LICENSE$)/);
   assert.doesNotMatch(path, /(^|\/)(node_modules|\.env)(\/|$)|\.spec\./);
 }
 process.stdout.write(pack.filename);

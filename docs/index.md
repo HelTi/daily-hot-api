@@ -5,6 +5,9 @@ hero:
   name: Daily Hot API
   text: 每日热榜聚合与智能简报服务
   tagline: 聚合多平台热点，保存历史数据，并通过 AI 生成每日产业简报。
+  image:
+    src: /logo.png
+    alt: Daily Hot API
   actions:
     - theme: brand
       text: 快速开始
