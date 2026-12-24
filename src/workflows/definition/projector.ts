@@ -8,6 +8,7 @@ import {
   EVIDENCE_META_FIELDS,
   FORBIDDEN_PROPERTY_NAMES,
   WORKFLOW_MAX_DEPTH,
+  WORKFLOW_MAX_EXTRACT_DEPTH,
   WORKFLOW_MAX_FIELDS,
   isSafePropertyName,
 } from './limits';
@@ -67,7 +68,7 @@ function validateFieldReference(
   }
 
   const parts = refPath.split('.');
-  if (parts.length !== 2) {
+  if (parts.length < 2) {
     issues.push({
       path: specPath,
       code: 'shape_invalid_field_ref',
@@ -76,9 +77,9 @@ function validateFieldReference(
     return;
   }
 
-  const [root, member] = parts;
+  const root = parts[0];
   if (root === 'group') {
-    if (!scope.inGroup || member !== 'key') {
+    if (parts.length !== 2 || !scope.inGroup || parts[1] !== 'key') {
       issues.push({
         path: specPath,
         code: 'shape_invalid_group_ref',
@@ -89,6 +90,14 @@ function validateFieldReference(
   }
 
   if (root === 'row') {
+    if (parts.length > WORKFLOW_MAX_EXTRACT_DEPTH + 1) {
+      issues.push({
+        path: specPath,
+        code: 'shape_invalid_field_ref',
+        message: `行字段路径 "${refPath}" 嵌套层数超出上限（最多 ${WORKFLOW_MAX_EXTRACT_DEPTH} 层）`,
+      });
+      return;
+    }
     if (!scope.inEach && !scope.inFirst && !allowRowOrEvidenceWithoutEach) {
       issues.push({
         path: specPath,
@@ -97,7 +106,8 @@ function validateFieldReference(
       });
       return;
     }
-    if (!declaredRowFields.has(member)) {
+    const memberPath = parts.slice(1).join('.');
+    if (!declaredRowFields.has(memberPath)) {
       issues.push({
         path: specPath,
         code: 'shape_undeclared_row_field',
@@ -108,6 +118,15 @@ function validateFieldReference(
   }
 
   if (root === 'evidence') {
+    if (parts.length !== 2) {
+      issues.push({
+        path: specPath,
+        code: 'shape_invalid_field_ref',
+        message: `不支持的字段路径 "${refPath}"，需为 row.<字段>、evidence.<元数据> 或 group.key`,
+      });
+      return;
+    }
+    const member = parts[1];
     if (!scope.inEach && !scope.inFirst && !allowRowOrEvidenceWithoutEach) {
       issues.push({
         path: specPath,
@@ -436,20 +455,33 @@ function readFieldValue(
   evidenceByRef: Readonly<Record<string, WorkflowEvidenceItem>>,
   groupKey?: string | number | boolean | null,
 ): { value: unknown; refs: string[] } {
-  const [root, member] = refPath.split('.');
-  if (root === 'group' && member === 'key') {
+  const parts = refPath.split('.');
+  const root = parts[0];
+  if (root === 'group' && parts.length === 2 && parts[1] === 'key') {
     return { value: groupKey ?? null, refs: [] };
   }
-  if (root === 'row') {
-    const value = Object.prototype.hasOwnProperty.call(row.fields, member)
-      ? row.fields[member]
-      : null;
+  if (root === 'row' && parts.length >= 2) {
+    let current: unknown = row.fields;
+    for (let idx = 1; idx < parts.length; idx += 1) {
+      const seg = parts[idx];
+      if (
+        !current ||
+        typeof current !== 'object' ||
+        Array.isArray(current) ||
+        !Object.prototype.hasOwnProperty.call(current, seg)
+      ) {
+        current = null;
+        break;
+      }
+      current = (current as Record<string, unknown>)[seg];
+    }
     return {
-      value,
+      value: current === undefined ? null : current,
       refs: uniqueRefs([row.primaryRef, ...row.refs]),
     };
   }
-  if (root === 'evidence') {
+  if (root === 'evidence' && parts.length === 2) {
+    const member = parts[1];
     const evidence = Object.prototype.hasOwnProperty.call(
       evidenceByRef,
       row.primaryRef,

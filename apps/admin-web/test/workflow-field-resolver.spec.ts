@@ -11,6 +11,7 @@ import {
   collectInstantDraftIssues,
   collectReachableUpstreamNodes,
   detectExtractOutputSyncDrift,
+  inferExtractFieldsFromSampleJson,
   inspectEditableOutputBindings,
   normalizeUiExtractFields,
   parseEnumValuesForType,
@@ -19,6 +20,7 @@ import {
   switchOutputStructureMode,
   syncExtractFieldsToOutput,
   validateFieldReference,
+  validateWorkflowFieldKey,
 } from '../src/pages/workflows/utils/workflowFieldResolver';
 import {
   WORKFLOW_OUTPUT_NODE_ID,
@@ -461,5 +463,159 @@ describe('workflowFieldResolver', () => {
     const afterEnumChange = detectExtractOutputSyncDrift(edited);
     expect(afterEnumChange?.hasDrift).toBe(true);
     expect(afterEnumChange?.mismatchedFields).toEqual(['MarketStatus']);
+  });
+
+  it('supports recursive nested object fields, JSON sample import, tree sync, drift detection, and key validation', () => {
+    // 1. 字段名校验：给出明确错误提示（尤其是点号嵌套误用）
+    expect(validateWorkflowFieldKey('shanghai_composite.code')).toContain(
+      '点号',
+    );
+    expect(validateWorkflowFieldKey('123bad')).toContain('字母或下划线开头');
+    expect(
+      validateWorkflowFieldKey('shanghai_composite', ['shanghai_composite']),
+    ).toContain('同名字段');
+    expect(validateWorkflowFieldKey('shanghai_composite', ['other'])).toBeNull();
+
+    // 2. JSON 样例推导嵌套对象树（含多指数）
+    const sampleJson = JSON.stringify({
+      shanghai_composite: {
+        code: '000001.SH',
+        name: '上证指数',
+        latest: 3385.12,
+        change: 12.34,
+        change_pct: 0.37,
+        open: 3370.01,
+        high: 3390.22,
+        low: 3368.45,
+        prev_close: 3372.78,
+        timestamp: '2026-12-24T15:00:00+08:00',
+      },
+      shenzhen_component: {
+        code: '399001.SZ',
+        name: '深证成指',
+        latest: 10650.45,
+        note: null,
+      },
+    });
+    const imported = inferExtractFieldsFromSampleJson(sampleJson);
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+    expect(imported.fieldCount).toBe(16);
+    expect(imported.fields.shanghai_composite.type).toBe('object');
+    expect(imported.fields.shanghai_composite.properties?.latest.type).toBe(
+      'number',
+    );
+    expect(imported.fields.shenzhen_component.properties?.note).toMatchObject({
+      type: 'string',
+      nullable: true,
+    });
+    expect(imported.warnings).toHaveLength(1);
+
+    // 拒绝嵌套数组样例
+    const nestedArrayRes = inferExtractFieldsFromSampleJson(
+      JSON.stringify({ shanghai: { tags: ['a', 'b'] } }),
+    );
+    expect(nestedArrayRes.ok).toBe(false);
+
+    // 3. 写入 ai.extract → 解析上游点分路径 → 同步至单对象嵌套输出 → 编译通过
+    const tpl = getWorkflowTemplate('search-metric-object')!;
+    const draft = toWorkflowEditorDraft(tpl.spec);
+    draft.nodes = draft.nodes.map((node) =>
+      node.kind === 'ai.extract'
+        ? {
+            ...node,
+            params: {
+              ...node.params,
+              fields: serializeUiExtractFields(imported.fields),
+            },
+          }
+        : node,
+    );
+
+    const upstreamFields = resolveAvailableUpstreamFields(
+      draft,
+      null,
+      capabilities,
+      WORKFLOW_OUTPUT_NODE_ID,
+    );
+    expect(
+      upstreamFields.some((f) => f.ref === 'row.shanghai_composite.latest'),
+    ).toBe(true);
+    expect(
+      upstreamFields.some((f) => f.ref === 'row.shenzhen_component.note'),
+    ).toBe(true);
+
+    const synced = syncExtractFieldsToOutput(draft, {
+      targetMode: 'single_object',
+    });
+    expect(detectExtractOutputSyncDrift(synced)?.hasDrift).toBe(false);
+
+    // 可视化编辑器不会因嵌套对象而降级为 null
+    const inspected = inspectEditableOutputBindings(synced);
+    expect(inspected).not.toBeNull();
+    expect(inspected?.mode).toBe('single_object');
+    expect(inspected?.rows).toHaveLength(2);
+    expect(inspected?.rows[0]).toMatchObject({
+      outputKey: 'shanghai_composite',
+      schemaType: 'object',
+    });
+    expect(inspected?.rows[0].children).toHaveLength(10);
+    expect(inspected?.rows[0].children?.[2]).toMatchObject({
+      outputKey: 'latest',
+      sourceRef: 'row.shanghai_composite.latest',
+      schemaType: 'number',
+    });
+
+    // 同步后的完整草稿必须直接通过后端静态编译器
+    const compiled = compileWorkflowSpec({
+      ...synced,
+      output: {
+        ...synced.output,
+        rows: synced.output.rows!,
+      },
+    });
+    expect(compiled.ok).toBe(true);
+
+    // 切换到列表模式后依然保留嵌套对象结构并通过静态编译
+    const asList = switchOutputStructureMode(synced, 'list');
+    expect(inspectEditableOutputBindings(asList)?.rows[0].schemaType).toBe(
+      'object',
+    );
+    expect(
+      compileWorkflowSpec({
+        ...asList,
+        output: {
+          ...asList.output,
+          rows: asList.output.rows!,
+        },
+      }).ok,
+    ).toBe(true);
+
+    // 空对象字段会被即时草稿校验高亮提醒
+    const withEmptyObj: WorkflowEditorDraft = {
+      ...synced,
+      nodes: synced.nodes.map((node) =>
+        node.kind === 'ai.extract'
+          ? {
+              ...node,
+              params: {
+                ...node.params,
+                fields: {
+                  ...serializeUiExtractFields(imported.fields),
+                  chinext: { type: 'object', properties: {} },
+                },
+              },
+            }
+          : node,
+      ),
+    };
+    const instantIssues = collectInstantDraftIssues(
+      withEmptyObj,
+      null,
+      capabilities,
+    );
+    expect(
+      instantIssues.some((i) => i.code === 'empty_extract_object_field'),
+    ).toBe(true);
   });
 });

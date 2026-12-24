@@ -117,16 +117,28 @@ function readRowOrEvidenceValue(
   row: WorkflowExtractedRow,
   evidenceByRef: Readonly<Record<string, WorkflowEvidenceItem>>,
 ): unknown {
-  const [root, member] = refPath.split('.');
-  if (root === 'row') {
-    return Object.prototype.hasOwnProperty.call(row.fields, member)
-      ? row.fields[member]
-      : null;
+  const parts = refPath.split('.');
+  const root = parts[0];
+  if (root === 'row' && parts.length >= 2) {
+    let current: unknown = row.fields;
+    for (let idx = 1; idx < parts.length; idx += 1) {
+      const seg = parts[idx];
+      if (
+        !current ||
+        typeof current !== 'object' ||
+        Array.isArray(current) ||
+        !Object.prototype.hasOwnProperty.call(current, seg)
+      ) {
+        return null;
+      }
+      current = (current as Record<string, unknown>)[seg];
+    }
+    return current ?? null;
   }
-  if (root === 'evidence') {
+  if (root === 'evidence' && parts.length === 2) {
     const ev = evidenceByRef[row.primaryRef];
     if (!ev) return null;
-    return (ev as unknown as Record<string, unknown>)[member] ?? null;
+    return (ev as unknown as Record<string, unknown>)[parts[1]] ?? null;
   }
   return null;
 }

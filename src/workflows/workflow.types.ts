@@ -58,21 +58,26 @@ export interface WorkflowLimitsSpec {
   deadlineMs: number;
 }
 
-export type WorkflowExtractFieldType =
+export type WorkflowExtractScalarFieldType =
   'string' | 'number' | 'integer' | 'boolean';
+
+export type WorkflowExtractFieldType =
+  WorkflowExtractScalarFieldType | 'object';
 
 export interface WorkflowExtractFieldConfig {
   type: WorkflowExtractFieldType;
   /** 可选：该字段的提取规则与口径描述，会逐字段拼入 AI 提取提示词。 */
   description?: string;
-  /** 可选：证据未提及时是否允许模型返回 null（默认 false，必填）。 */
+  /** 可选：证据未提及时是否允许模型返回 null（默认 false，仅用于标量字段）。 */
   nullable?: boolean;
   /** 可选：限定该字段仅可取给定枚举值（支持 string / number / integer，最多 32 项）。 */
   enum?: Array<string | number>;
+  /** 当 type === 'object' 时，声明嵌套子字段映射（最多支持 4 层递归）。 */
+  properties?: WorkflowExtractFieldsMap;
 }
 
 export type WorkflowExtractFieldEntry =
-  WorkflowExtractFieldType | WorkflowExtractFieldConfig;
+  WorkflowExtractScalarFieldType | WorkflowExtractFieldConfig;
 
 export type WorkflowExtractFieldsMap = Record<
   string,
@@ -234,10 +239,13 @@ export interface WorkflowEvidenceItem {
 
 export type WorkflowRowScalarValue = string | number | boolean | null;
 
+export type WorkflowRowFieldValue =
+  WorkflowRowScalarValue | { [key: string]: WorkflowRowFieldValue };
+
 export interface WorkflowExtractedRow {
   primaryRef: string;
   refs: string[];
-  fields: Record<string, WorkflowRowScalarValue>;
+  fields: Record<string, WorkflowRowFieldValue>;
 }
 
 export type WorkflowStepArtifact =

@@ -13,18 +13,12 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import {
-  DeleteOutlined,
-  PlusOutlined,
-  RollbackOutlined,
-  SyncOutlined,
-} from '@ant-design/icons';
+import { RollbackOutlined, SyncOutlined } from '@ant-design/icons';
 import type {
   AdminWorkflowCapabilitiesResponse,
   TaskSchedulePlan,
   WorkflowDeliveryMode,
   WorkflowEmptyPolicy,
-  WorkflowExtractFieldType,
   WorkflowIncompletePolicy,
   WorkflowJsonSchema,
   WorkflowNodeSpec,
@@ -36,9 +30,11 @@ import { compileWorkflowDraft, describeAdminError } from '../../../api/admin';
 import {
   type EditableOutputStructureMode,
   type NormalizedUiExtractField,
+  flattenUiExtractScalarFields,
   normalizeUiExtractFields,
   serializeUiExtractFields,
   switchOutputStructureMode,
+  syncExtractFieldsToOutput,
 } from '../utils/workflowFieldResolver';
 import { toWorkflowEditorDraft } from '../utils/workflowGraphAdapter';
 import {
@@ -46,8 +42,7 @@ import {
   WORKFLOW_UI_HARD_LIMITS,
 } from '../utils/workflowLabels';
 import { validateRawWorkflowSpec } from '../utils/workflowSpecValidation';
-
-const FIELD_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_-]{0,47}$/;
+import { WorkflowExtractFieldTreeEditor } from './canvas/WorkflowExtractFieldTreeEditor';
 
 function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
@@ -152,30 +147,6 @@ function inspectEditableListOutput(
   return null;
 }
 
-function buildScalarFieldSchema(
-  fieldSpec: NormalizedUiExtractField,
-  existing?: WorkflowJsonSchema,
-): WorkflowJsonSchema {
-  const schemaType: WorkflowJsonSchema['type'] = fieldSpec.nullable
-    ? [fieldSpec.type, 'null']
-    : fieldSpec.type;
-  const trimmedDesc = fieldSpec.description.trim();
-  if (fieldSpec.type === 'string') {
-    return {
-      type: schemaType,
-      ...(trimmedDesc ? { description: trimmedDesc } : {}),
-      minLength: existing?.minLength ?? 1,
-      ...(existing?.maxLength
-        ? { maxLength: existing.maxLength }
-        : { maxLength: 500 }),
-    };
-  }
-  return {
-    type: schemaType,
-    ...(trimmedDesc ? { description: trimmedDesc } : {}),
-  };
-}
-
 export function WorkflowSpecEditor({
   workflowId,
   baseRevision,
@@ -213,14 +184,6 @@ export function WorkflowSpecEditor({
     } | null;
     issues: Array<{ path: string; message: string }>;
   } | null>(null);
-
-  const [newFieldKey, setNewFieldKey] = useState('');
-  const [newFieldLabel, setNewFieldLabel] = useState('');
-  const [newFieldDesc, setNewFieldDesc] = useState('');
-  const [newFieldNullable, setNewFieldNullable] = useState(false);
-  const [newFieldType, setNewFieldType] =
-    useState<WorkflowExtractFieldType>('string');
-  const [fieldEditError, setFieldEditError] = useState<string | null>(null);
 
   const [rawJsonText, setRawJsonText] = useState<string | null>(null);
   const [rawJsonError, setRawJsonError] = useState<string | null>(null);
@@ -264,7 +227,9 @@ export function WorkflowSpecEditor({
     ) {
       return [] as string[];
     }
-    return Object.keys(extractNode.params.fields);
+    return flattenUiExtractScalarFields(
+      normalizeUiExtractFields(extractNode.params.fields),
+    ).map((item) => item.path);
   }, [spec.nodes]);
 
   const rowOrderOptions = useMemo(() => {
@@ -360,52 +325,6 @@ export function WorkflowSpecEditor({
     onChange({ ...spec, nodes });
   };
 
-  const semanticPointerFor = (fieldKey: string): string => {
-    if (!editableOutput) return `/*/${fieldKey}`;
-    if (editableOutput.mode === 'single_object') {
-      return `/${fieldKey}`;
-    }
-    return editableOutput.listKey
-      ? `/${editableOutput.listKey}/*/${fieldKey}`
-      : `/*/${fieldKey}`;
-  };
-
-  const buildContainerShape = (
-    ctx: EditableListOutputContext,
-    nextObj: Record<string, WorkflowShapeNode>,
-  ): WorkflowShapeNode => {
-    if (ctx.mode === 'single_object') {
-      return { first: { object: nextObj } };
-    }
-    return ctx.listKey
-      ? { object: { [ctx.listKey]: { each: { object: nextObj } } } }
-      : { each: { object: nextObj } };
-  };
-
-  const buildContainerSchema = (
-    ctx: EditableListOutputContext,
-    nextItemSchema: WorkflowJsonSchema,
-  ): WorkflowJsonSchema => {
-    if (ctx.mode === 'single_object') {
-      return nextItemSchema;
-    }
-    return ctx.listKey
-      ? {
-          ...spec.output.schema,
-          properties: {
-            ...spec.output.schema.properties,
-            [ctx.listKey]: {
-              ...(ctx.arraySchema ?? { type: 'array' }),
-              items: nextItemSchema,
-            },
-          },
-        }
-      : {
-          ...(ctx.arraySchema ?? { type: 'array' }),
-          items: nextItemSchema,
-        };
-  };
-
   const handleSwitchFormOutputMode = (
     targetMode: EditableOutputStructureMode,
   ) => {
@@ -424,36 +343,12 @@ export function WorkflowSpecEditor({
     });
   };
 
-  const handleUpdateExtractField = (
-    fieldKey: string,
-    patch: {
-      type?: WorkflowExtractFieldType;
-      description?: string;
-      nullable?: boolean;
-      label?: string;
-    },
+  const handleCommitExtractTree = (
+    nextFields: Record<string, NormalizedUiExtractField>,
   ) => {
     if (!editableOutput) return;
-    const prevField = editableOutput.fields[fieldKey] ?? {
-      type: 'string',
-      description: '',
-      nullable: false,
-    };
-    const nextFieldSpec: NormalizedUiExtractField = {
-      type: patch.type ?? prevField.type,
-      description:
-        patch.description !== undefined
-          ? patch.description
-          : prevField.description,
-      nullable:
-        patch.nullable !== undefined ? patch.nullable : prevField.nullable,
-    };
-    const nextFields = {
-      ...editableOutput.fields,
-      [fieldKey]: nextFieldSpec,
-    };
-
-    const nodes = spec.nodes.map((n) =>
+    const draft = toWorkflowEditorDraft(spec);
+    draft.nodes = draft.nodes.map((n) =>
       n.id === editableOutput.extractNodeId
         ? {
             ...n,
@@ -464,207 +359,16 @@ export function WorkflowSpecEditor({
           }
         : n,
     );
-
-    const nextItemProps: Record<string, WorkflowJsonSchema> = {
-      ...(editableOutput.itemSchema.properties ?? {}),
-      [fieldKey]: buildScalarFieldSchema(
-        nextFieldSpec,
-        editableOutput.itemSchema.properties?.[fieldKey],
-      ),
-    };
-    const nextItemSchema: WorkflowJsonSchema = {
-      ...editableOutput.itemSchema,
-      additionalProperties: false,
-      properties: nextItemProps,
-    };
-
-    const ptr = semanticPointerFor(fieldKey);
-    const prevSem = spec.output.fieldSemantics ?? {};
-    const nextSem = {
-      ...prevSem,
-      [ptr]: {
-        ...(prevSem[ptr] ?? {}),
-        ...(patch.label !== undefined ? { label: patch.label } : {}),
-      },
-    };
-
-    const nextSchema = buildContainerSchema(editableOutput, nextItemSchema);
-
+    const synced = syncExtractFieldsToOutput(draft, {
+      targetMode: editableOutput.mode,
+    });
     onChange({
       ...spec,
-      nodes,
+      coverage: synced.coverage,
+      nodes: synced.nodes as WorkflowNodeSpec[],
       output: {
-        ...spec.output,
-        schema: nextSchema,
-        fieldSemantics: nextSem,
-      },
-    });
-  };
-
-  const handleAddExtractField = () => {
-    if (!editableOutput) return;
-    const key = newFieldKey.trim();
-    if (!FIELD_NAME_RE.test(key)) {
-      setFieldEditError(
-        '字段英文名需以字母或下划线开头，仅含字母、数字、_ 或 -',
-      );
-      return;
-    }
-    if (
-      Object.prototype.hasOwnProperty.call(editableOutput.fields, key) ||
-      Object.prototype.hasOwnProperty.call(editableOutput.itemShapeObj, key)
-    ) {
-      setFieldEditError(`字段「${key}」已存在`);
-      return;
-    }
-    setFieldEditError(null);
-
-    const addedSpec: NormalizedUiExtractField = {
-      type: newFieldType,
-      description: newFieldDesc.trim(),
-      nullable: newFieldNullable,
-    };
-    const nextFields: Record<string, NormalizedUiExtractField> = {
-      ...editableOutput.fields,
-      [key]: addedSpec,
-    };
-    const nodes = spec.nodes.map((n) =>
-      n.id === editableOutput.extractNodeId
-        ? {
-            ...n,
-            params: {
-              ...n.params,
-              fields: serializeUiExtractFields(nextFields),
-            },
-          }
-        : n,
-    );
-
-    const nextItemShapeObj: Record<string, WorkflowShapeNode> = {
-      ...editableOutput.itemShapeObj,
-      [key]: { field: `row.${key}` },
-    };
-    const nextShape = buildContainerShape(editableOutput, nextItemShapeObj);
-
-    const nextRequired = [...(editableOutput.itemSchema.required ?? [])];
-    if (!nextRequired.includes(key)) nextRequired.push(key);
-    const nextItemSchema: WorkflowJsonSchema = {
-      ...editableOutput.itemSchema,
-      additionalProperties: false,
-      required: nextRequired,
-      properties: {
-        ...(editableOutput.itemSchema.properties ?? {}),
-        [key]: buildScalarFieldSchema(addedSpec),
-      },
-    };
-    const nextSchema = buildContainerSchema(editableOutput, nextItemSchema);
-
-    const ptr = semanticPointerFor(key);
-    const nextSem = {
-      ...(spec.output.fieldSemantics ?? {}),
-      [ptr]: { label: newFieldLabel.trim() || key },
-    };
-
-    onChange({
-      ...spec,
-      nodes,
-      output: {
-        ...spec.output,
-        shape: nextShape,
-        schema: nextSchema,
-        fieldSemantics: nextSem,
-      },
-    });
-    setNewFieldKey('');
-    setNewFieldLabel('');
-    setNewFieldDesc('');
-    setNewFieldNullable(false);
-    setNewFieldType('string');
-  };
-
-  const handleRemoveExtractField = (fieldKey: string) => {
-    if (!editableOutput) return;
-    const remainingKeys = Object.keys(editableOutput.fields).filter(
-      (k) => k !== fieldKey,
-    );
-    if (remainingKeys.length === 0) {
-      setFieldEditError('AI 提炼节点至少需要保留 1 个字段');
-      return;
-    }
-    setFieldEditError(null);
-
-    const nextFields: Record<string, NormalizedUiExtractField> = {};
-    for (const k of remainingKeys) {
-      nextFields[k] = editableOutput.fields[k];
-    }
-
-    const nodes = spec.nodes.map((n) => {
-      if (n.id === editableOutput.extractNodeId) {
-        return {
-          ...n,
-          params: {
-            ...n.params,
-            fields: serializeUiExtractFields(nextFields),
-          },
-        };
-      }
-      if (n.kind === 'rows.select') {
-        const nextParams = { ...n.params };
-        if (nextParams.orderBy === `row.${fieldKey}`) {
-          nextParams.orderBy = 'evidence.observedAt';
-        }
-        if (nextParams.distinctBy === `row.${fieldKey}`) {
-          delete nextParams.distinctBy;
-        }
-        return { ...n, params: nextParams };
-      }
-      return n;
-    });
-
-    const nextItemShapeObj = { ...editableOutput.itemShapeObj };
-    delete nextItemShapeObj[fieldKey];
-    const nextShape = buildContainerShape(editableOutput, nextItemShapeObj);
-
-    const nextProps = { ...(editableOutput.itemSchema.properties ?? {}) };
-    delete nextProps[fieldKey];
-    const nextItemSchema: WorkflowJsonSchema = {
-      ...editableOutput.itemSchema,
-      additionalProperties: false,
-      required: (editableOutput.itemSchema.required ?? []).filter(
-        (r) => r !== fieldKey,
-      ),
-      properties: nextProps,
-    };
-    const nextSchema = buildContainerSchema(editableOutput, nextItemSchema);
-
-    const nextSem = { ...(spec.output.fieldSemantics ?? {}) };
-    delete nextSem[semanticPointerFor(fieldKey)];
-
-    let nextReaderView = spec.output.readerView;
-    if (nextReaderView && nextReaderView.layout === 'list') {
-      const fallbackField = remainingKeys[0];
-      nextReaderView = {
-        ...nextReaderView,
-        title:
-          nextReaderView.title === fieldKey
-            ? fallbackField
-            : nextReaderView.title,
-        summary:
-          nextReaderView.summary === fieldKey
-            ? (remainingKeys[1] ?? undefined)
-            : nextReaderView.summary,
-      };
-    }
-
-    onChange({
-      ...spec,
-      nodes,
-      output: {
-        ...spec.output,
-        shape: nextShape,
-        schema: nextSchema,
-        fieldSemantics: nextSem,
-        readerView: nextReaderView,
+        ...synced.output,
+        rows: spec.output.rows,
       },
     });
   };
@@ -1363,164 +1067,20 @@ export function WorkflowSpecEditor({
         <Card size="small" title="2. 输出字段与阅读卡片版式（自动同步 Schema）">
           <Flex vertical gap={12}>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              下方展示每条简报由 AI
-              提炼的字段；原文链接与来源名称由系统自动从核验证据回填，无需模型生成。
+              下方展示由 AI 提炼的字段树（支持多层嵌套对象与 JSON
+              样例导入，修改后自动同步至输出
+              Schema）；原文链接与来源名称由系统自动从核验证据回填，无需模型生成。
             </Typography.Text>
 
-            <Flex vertical gap={8}>
-              {Object.entries(editableOutput.fields).map(
-                ([fieldKey, fieldSpec]) => {
-                  const ptr = semanticPointerFor(fieldKey);
-                  const curLabel =
-                    spec.output.fieldSemantics?.[ptr]?.label ?? '';
-                  return (
-                    <Flex
-                      key={fieldKey}
-                      vertical
-                      gap={6}
-                      style={{
-                        padding: '8px 10px',
-                        background: '#fafafa',
-                        borderRadius: 8,
-                        border: '1px solid #f0f0f0',
-                      }}
-                    >
-                      <Flex gap={8} align="center" wrap>
-                        <Typography.Text
-                          code
-                          style={{ minWidth: 'min(96px, 100%)' }}
-                        >
-                          {fieldKey}
-                        </Typography.Text>
-                        <Input
-                          size="small"
-                          disabled={disabled}
-                          style={{ width: 'min(150px, 100%)' }}
-                          value={curLabel}
-                          placeholder="中文显示名称"
-                          onChange={(e) =>
-                            handleUpdateExtractField(fieldKey, {
-                              label: e.target.value,
-                            })
-                          }
-                        />
-                        <Select<WorkflowExtractFieldType>
-                          size="small"
-                          disabled={disabled}
-                          style={{ width: 'min(130px, 100%)' }}
-                          value={fieldSpec.type}
-                          options={[
-                            { value: 'string', label: '文本 (string)' },
-                            { value: 'number', label: '数值 (number)' },
-                            { value: 'integer', label: '整数 (integer)' },
-                            { value: 'boolean', label: '布尔 (boolean)' },
-                          ]}
-                          onChange={(t) =>
-                            handleUpdateExtractField(fieldKey, { type: t })
-                          }
-                        />
-                        <Switch
-                          size="small"
-                          disabled={disabled}
-                          checkedChildren="可空"
-                          unCheckedChildren="必填"
-                          checked={fieldSpec.nullable}
-                          onChange={(nullable) =>
-                            handleUpdateExtractField(fieldKey, { nullable })
-                          }
-                        />
-                        <Button
-                          size="small"
-                          type="text"
-                          danger
-                          icon={<DeleteOutlined />}
-                          disabled={
-                            disabled ||
-                            Object.keys(editableOutput.fields).length <= 1
-                          }
-                          onClick={() => handleRemoveExtractField(fieldKey)}
-                        >
-                          移除
-                        </Button>
-                      </Flex>
-                      <Input
-                        size="small"
-                        disabled={disabled}
-                        maxLength={400}
-                        value={fieldSpec.description}
-                        placeholder="字段提取描述（如：纳斯达克最新收盘点位，纯数字）"
-                        onChange={(e) =>
-                          handleUpdateExtractField(fieldKey, {
-                            description: e.target.value,
-                          })
-                        }
-                      />
-                    </Flex>
-                  );
-                },
-              )}
-            </Flex>
-
-            <Flex gap={8} align="center" wrap>
-              <Input
-                size="small"
-                disabled={disabled}
-                style={{ width: 'min(150px, 100%)' }}
-                value={newFieldKey}
-                placeholder="新字段名 (如 NasdaqIndex)"
-                onChange={(e) => setNewFieldKey(e.target.value)}
-              />
-              <Input
-                size="small"
-                disabled={disabled}
-                style={{ width: 'min(140px, 100%)' }}
-                value={newFieldLabel}
-                placeholder="中文名 (如 收盘指数)"
-                onChange={(e) => setNewFieldLabel(e.target.value)}
-              />
-              <Input
-                size="small"
-                disabled={disabled}
-                style={{ flex: 1, minWidth: 'min(200px, 100%)' }}
-                maxLength={400}
-                value={newFieldDesc}
-                placeholder="可选：字段提取描述（按此描述提取返回）"
-                onChange={(e) => setNewFieldDesc(e.target.value)}
-              />
-              <Select<WorkflowExtractFieldType>
-                size="small"
-                disabled={disabled}
-                style={{ width: 'min(130px, 100%)' }}
-                value={newFieldType}
-                options={[
-                  { value: 'string', label: '文本 (string)' },
-                  { value: 'number', label: '数值 (number)' },
-                  { value: 'integer', label: '整数 (integer)' },
-                  { value: 'boolean', label: '布尔 (boolean)' },
-                ]}
-                onChange={setNewFieldType}
-              />
-              <Switch
-                size="small"
-                disabled={disabled}
-                checkedChildren="可空"
-                unCheckedChildren="必填"
-                checked={newFieldNullable}
-                onChange={setNewFieldNullable}
-              />
-              <Button
-                size="small"
-                icon={<PlusOutlined />}
-                disabled={disabled || !newFieldKey.trim()}
-                onClick={handleAddExtractField}
-              >
-                添加提炼字段
-              </Button>
-            </Flex>
-
-            {fieldEditError && (
-              <Alert type="warning" showIcon message={fieldEditError} />
-            )}
+            <WorkflowExtractFieldTreeEditor
+              fields={editableOutput.fields}
+              disabled={disabled}
+              mergeKeyPrefix="form:extract"
+              onChange={(nextFields) => handleCommitExtractTree(nextFields)}
+              onImportAndSync={(nextFields) =>
+                handleCommitExtractTree(nextFields)
+              }
+            />
 
             <Flex
               gap={12}
@@ -1536,7 +1096,7 @@ export function WorkflowSpecEditor({
                     { value: 'list', label: '列表数组（{ items: [...] }）' },
                     {
                       value: 'single_object',
-                      label: '单对象平铺（{ Field: ... }）',
+                      label: '单对象（{ ... }，支持嵌套对象）',
                     },
                   ]}
                   onChange={handleSwitchFormOutputMode}

@@ -1,9 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
-  DeleteOutlined,
   ExclamationCircleOutlined,
   ExportOutlined,
-  PlusOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
 import {
@@ -13,9 +11,7 @@ import {
   Divider,
   Input,
   Radio,
-  Select,
   Space,
-  Switch,
   Tag,
   Typography,
 } from 'antd';
@@ -24,7 +20,6 @@ import type {
   WorkflowEditorDraft,
   WorkflowEditorLayout,
   WorkflowJsonSchema,
-  WorkflowJsonSchemaScalarType,
   WorkflowNodeCapabilityInfo,
   WorkflowReaderView,
   WorkflowShapeNode,
@@ -36,7 +31,6 @@ import {
   applyOutputBindingChanges,
   detectExtractOutputSyncDrift,
   inspectEditableOutputBindings,
-  parseEnumValuesForType,
   resolveAvailableUpstreamFields,
   switchOutputStructureMode,
   syncExtractFieldsToOutput,
@@ -47,9 +41,7 @@ import {
   pruneEditorLayout,
   sanitizeDisplayName,
 } from '../../utils/workflowGraphAdapter';
-import { WorkflowFieldPicker } from './WorkflowFieldPicker';
-
-const SAFE_KEY_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/;
+import { WorkflowOutputFieldTreeEditor } from './WorkflowOutputFieldTreeEditor';
 
 export interface WorkflowOutputInspectorProps {
   draft: WorkflowEditorDraft;
@@ -71,7 +63,6 @@ export function WorkflowOutputInspector({
   onApplyDraftAndLayout,
 }: WorkflowOutputInspectorProps) {
   const displayNameId = useId();
-  const [newOutputKey, setNewOutputKey] = useState('');
   const [rawShapeText, setRawShapeText] = useState('');
   const [rawSchemaText, setRawSchemaText] = useState('');
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -178,45 +169,6 @@ export function WorkflowOutputInspector({
     onApplyDraftAndLayout(nextDraft, currentLayout, {
       ...(mergeKey ? { mergeKey } : {}),
     });
-  };
-
-  const handleAddBindingRow = () => {
-    if (!editableBindings) return;
-    const clean = newOutputKey.trim();
-    if (
-      !SAFE_KEY_PATTERN.test(clean) ||
-      editableBindings.rows.some((r) => r.outputKey === clean)
-    ) {
-      return;
-    }
-    const matchedUpstream = availableUpstreamOptions.find(
-      (opt) => opt.ref === `row.${clean}`,
-    );
-    const matchedScalarType: WorkflowJsonSchemaScalarType =
-      matchedUpstream &&
-      matchedUpstream.valueType !== 'uri' &&
-      matchedUpstream.valueType !== 'date-time'
-        ? matchedUpstream.valueType
-        : 'string';
-    const nextRows: EditableOutputBindingRow[] = [
-      ...editableBindings.rows,
-      {
-        outputKey: clean,
-        sourceRef: `row.${clean}`,
-        schemaType: matchedScalarType,
-        ...(matchedUpstream?.nullable ? { nullable: true } : {}),
-        ...(matchedUpstream?.enum?.length
-          ? { enum: [...matchedUpstream.enum] }
-          : {}),
-        ...(matchedUpstream?.description
-          ? { description: matchedUpstream.description }
-          : {}),
-        required: true,
-        semantic: { label: clean },
-      },
-    ];
-    setNewOutputKey('');
-    commitBindingRows(nextRows);
   };
 
   const deliveryMode: WorkflowDeliveryMode =
@@ -355,7 +307,7 @@ export function WorkflowOutputInspector({
               >
                 <Radio.Button value="list">列表数组（items[]）</Radio.Button>
                 <Radio.Button value="single_object">
-                  单对象平铺（&#123;...&#125;）
+                  单对象（&#123;...&#125;）
                 </Radio.Button>
               </Radio.Group>
             </div>
@@ -364,8 +316,8 @@ export function WorkflowOutputInspector({
                 type="secondary"
                 style={{ display: 'block', fontSize: 11, marginTop: 4 }}
               >
-                直接返回顶层单对象 JSON（如 &#123; &quot;NasdaqIndex&quot;:
-                19850.25 &#125;），无结果时默认沿用上一期。
+                直接返回顶层单对象
+                JSON（支持平铺字段或嵌套子对象），无结果时默认沿用上一期。
               </Typography.Text>
             ) : null}
           </div>
@@ -449,233 +401,16 @@ export function WorkflowOutputInspector({
             ) : null}
           </div>
           {editableBindings ? (
-            <Space
-              direction="vertical"
-              size={8}
-              style={{ width: '100%', marginTop: 6 }}
-            >
-              {editableBindings.rows.map((row, idx) => (
-                <div key={row.outputKey} className="wf-output-binding-card">
-                  <div className="wf-output-binding-top">
-                    <Typography.Text code>{row.outputKey}</Typography.Text>
-                    <Space size={4}>
-                      <Switch
-                        size="small"
-                        checkedChildren="可空"
-                        unCheckedChildren="非空"
-                        checked={Boolean(row.nullable)}
-                        onChange={(nullable) => {
-                          const next = [...editableBindings.rows];
-                          next[idx] = { ...row, nullable };
-                          commitBindingRows(next);
-                        }}
-                      />
-                      <Switch
-                        size="small"
-                        checkedChildren="必填"
-                        unCheckedChildren="可选"
-                        checked={row.required}
-                        onChange={(required) => {
-                          const next = [...editableBindings.rows];
-                          next[idx] = { ...row, required };
-                          commitBindingRows(next);
-                        }}
-                      />
-                      <Button
-                        size="small"
-                        type="text"
-                        danger
-                        icon={<DeleteOutlined />}
-                        disabled={editableBindings.rows.length <= 1}
-                        aria-label={`移除输出字段 ${row.outputKey}`}
-                        onClick={() => {
-                          const next = editableBindings.rows.filter(
-                            (_, i) => i !== idx,
-                          );
-                          commitBindingRows(next);
-                        }}
-                      />
-                    </Space>
-                  </div>
-
-                  <WorkflowFieldPicker
-                    draft={draft}
-                    layout={currentLayout}
-                    capabilities={capabilities}
-                    targetNodeId={WORKFLOW_OUTPUT_NODE_ID}
-                    value={row.sourceRef}
-                    expectedType={
-                      row.format ??
-                      (row.schemaType as
-                        'string' | 'number' | 'integer' | 'boolean')
-                    }
-                    onChange={(nextRef) => {
-                      const next = [...editableBindings.rows];
-                      const matched = availableUpstreamOptions.find(
-                        (opt) => opt.ref === nextRef,
-                      );
-                      const nextScalarType: WorkflowJsonSchemaScalarType =
-                        matched &&
-                        matched.valueType !== 'uri' &&
-                        matched.valueType !== 'date-time'
-                          ? matched.valueType
-                          : row.schemaType;
-                      next[idx] = {
-                        ...row,
-                        sourceRef: nextRef ?? '',
-                        schemaType: nextScalarType,
-                        nullable: matched?.nullable ? true : row.nullable,
-                        enum: matched?.enum ? [...matched.enum] : row.enum,
-                        description:
-                          row.description || matched?.description || undefined,
-                      };
-                      commitBindingRows(next);
-                    }}
-                  />
-
-                  <Space size={6} style={{ width: '100%', marginTop: 6 }}>
-                    <Select
-                      size="small"
-                      style={{ width: 88 }}
-                      value={row.schemaType}
-                      options={[
-                        { value: 'string', label: '文本' },
-                        { value: 'number', label: '数值' },
-                        { value: 'integer', label: '整数' },
-                        { value: 'boolean', label: '布尔' },
-                      ]}
-                      onChange={(schemaType: WorkflowJsonSchemaScalarType) => {
-                        const next = [...editableBindings.rows];
-                        const nextEnum =
-                          schemaType !== 'boolean' &&
-                          schemaType !== 'null' &&
-                          row.enum?.length
-                            ? parseEnumValuesForType(row.enum, schemaType)
-                                .values
-                            : [];
-                        next[idx] = {
-                          ...row,
-                          schemaType,
-                          enum: nextEnum.length > 0 ? nextEnum : undefined,
-                          format:
-                            schemaType === 'string' ? row.format : undefined,
-                        };
-                        commitBindingRows(next);
-                      }}
-                    />
-                    {row.schemaType === 'string' ? (
-                      <Select
-                        size="small"
-                        style={{ width: 96 }}
-                        value={row.format ?? 'plain'}
-                        options={[
-                          { value: 'plain', label: '普通文本' },
-                          { value: 'uri', label: '网址 URI' },
-                          { value: 'date-time', label: '时间 ISO' },
-                        ]}
-                        onChange={(fmt) => {
-                          const next = [...editableBindings.rows];
-                          next[idx] = {
-                            ...row,
-                            format:
-                              fmt === 'plain'
-                                ? undefined
-                                : (fmt as 'uri' | 'date-time'),
-                          };
-                          commitBindingRows(next);
-                        }}
-                      />
-                    ) : null}
-                    <Input
-                      size="small"
-                      placeholder="中文语义标签"
-                      value={row.semantic?.label ?? ''}
-                      onChange={(event) => {
-                        const next = [...editableBindings.rows];
-                        next[idx] = {
-                          ...row,
-                          semantic: {
-                            ...row.semantic,
-                            label: event.target.value,
-                          },
-                        };
-                        commitBindingRows(
-                          next,
-                          `output:semantic:label:${row.outputKey}`,
-                        );
-                      }}
-                    />
-                  </Space>
-                  <Input
-                    size="small"
-                    style={{ marginTop: 6 }}
-                    placeholder="可选：契约字段说明（schema.description）"
-                    value={row.description ?? ''}
-                    onChange={(event) => {
-                      const next = [...editableBindings.rows];
-                      next[idx] = {
-                        ...row,
-                        description: event.target.value || undefined,
-                      };
-                      commitBindingRows(
-                        next,
-                        `output:schema:desc:${row.outputKey}`,
-                      );
-                    }}
-                  />
-                  {row.schemaType !== 'boolean' && row.schemaType !== 'null' ? (
-                    <Select
-                      mode="tags"
-                      size="small"
-                      style={{ width: '100%', marginTop: 6 }}
-                      tokenSeparators={[',', '，']}
-                      open={false}
-                      suffixIcon={null}
-                      placeholder="可选：契约允许枚举值（回车确认，留空不限制）"
-                      value={(row.enum ?? []).map(String)}
-                      onChange={(rawTokens: string[]) => {
-                        const next = [...editableBindings.rows];
-                        const targetScalar = row.schemaType as
-                          'string' | 'number' | 'integer';
-                        const parsed = parseEnumValuesForType(
-                          rawTokens,
-                          targetScalar,
-                        );
-                        next[idx] = {
-                          ...row,
-                          enum:
-                            parsed.values.length > 0
-                              ? parsed.values
-                              : undefined,
-                        };
-                        commitBindingRows(next);
-                      }}
-                    />
-                  ) : null}
-                </div>
-              ))}
-
-              <Space.Compact size="small" style={{ width: '100%' }}>
-                <Input
-                  placeholder="新增输出字段名，如 headline"
-                  value={newOutputKey}
-                  onChange={(event) => setNewOutputKey(event.target.value)}
-                  onPressEnter={handleAddBindingRow}
-                />
-                <Button
-                  icon={<PlusOutlined />}
-                  disabled={
-                    !SAFE_KEY_PATTERN.test(newOutputKey.trim()) ||
-                    editableBindings.rows.some(
-                      (r) => r.outputKey === newOutputKey.trim(),
-                    )
-                  }
-                  onClick={handleAddBindingRow}
-                >
-                  添加字段
-                </Button>
-              </Space.Compact>
-            </Space>
+            <div style={{ marginTop: 6 }}>
+              <WorkflowOutputFieldTreeEditor
+                draft={draft}
+                layout={currentLayout}
+                capabilities={capabilities}
+                availableUpstreamOptions={availableUpstreamOptions}
+                rows={editableBindings.rows}
+                onChange={commitBindingRows}
+              />
+            </div>
           ) : (
             <Alert
               type="info"

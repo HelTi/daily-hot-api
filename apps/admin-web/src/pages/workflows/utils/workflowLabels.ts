@@ -13,6 +13,8 @@ export const WORKFLOW_UI_HARD_LIMITS = {
   articleReads: 12,
   modelCalls: 3,
   maxEvidence: 40,
+  maxFields: 128,
+  maxExtractDepth: 4,
   maxWindowHours: 336,
   deadlineMs: 180_000,
 } as const;

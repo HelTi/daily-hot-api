@@ -21,7 +21,11 @@ import {
   WORKFLOW_NODE_ID_PATTERN,
   WORKFLOW_OUTPUT_NODE_ID,
 } from './limits';
-import { getNodeDefinition, isKnownNodeKind } from './node-registry';
+import {
+  collectExtractScalarFieldMap,
+  getNodeDefinition,
+  isKnownNodeKind,
+} from './node-registry';
 import {
   type ShapeBindingIndex,
   projectOutput,
@@ -234,7 +238,9 @@ function validateRowsSelectFieldRef(
   availableRowFields: ReadonlySet<string>,
   issues: WorkflowValidationIssue[],
 ): void {
-  const [root, member] = refPath.split('.');
+  const dotIdx = refPath.indexOf('.');
+  const root = dotIdx >= 0 ? refPath.slice(0, dotIdx) : refPath;
+  const member = dotIdx >= 0 ? refPath.slice(dotIdx + 1) : '';
   if (root === 'row') {
     if (!availableRowFields.has(member)) {
       issues.push({
@@ -555,8 +561,10 @@ export function compileWorkflowSpec(
     const node = nodeMap.get(nodeId)!;
     const idx = nodeIndexMap.get(nodeId) ?? 0;
     if (node.kind === 'ai.extract') {
-      const fieldsParam = node.params.fields as Record<string, string>;
-      rowFieldsByNode.set(nodeId, new Set(Object.keys(fieldsParam)));
+      const scalarPaths = Object.keys(
+        collectExtractScalarFieldMap(node.params.fields),
+      );
+      rowFieldsByNode.set(nodeId, new Set(scalarPaths));
     } else if (node.kind === 'rows.select') {
       const upstreamFields = new Set<string>(
         rowFieldsByNode.get(node.inputs[0]) ?? [],

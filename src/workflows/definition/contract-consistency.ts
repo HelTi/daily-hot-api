@@ -5,8 +5,8 @@ import type {
 } from '../workflow.types';
 import { WORKFLOW_OUTPUT_NODE_ID } from './limits';
 import {
-  type NormalizedExtractFieldSpec,
-  normalizeExtractFieldsMap,
+  type NormalizedExtractScalarFieldSpec,
+  collectExtractScalarFieldMap,
 } from './node-registry';
 import type { ShapeBindingIndex } from './projector';
 
@@ -104,11 +104,11 @@ function resolveSchemaNode(
 
 function collectAiFieldSpecs(
   nodes: readonly WorkflowNodeSpec[],
-): Record<string, NormalizedExtractFieldSpec> {
-  const result: Record<string, NormalizedExtractFieldSpec> = {};
+): Record<string, NormalizedExtractScalarFieldSpec> {
+  const result: Record<string, NormalizedExtractScalarFieldSpec> = {};
   for (const node of nodes) {
     if (node.kind !== 'ai.extract') continue;
-    const normalized = normalizeExtractFieldsMap(node.params.fields);
+    const normalized = collectExtractScalarFieldMap(node.params.fields);
     for (const [name, spec] of Object.entries(normalized)) {
       result[name] = spec;
     }
@@ -164,10 +164,13 @@ interface ResolvedRefType {
 
 function resolveRefType(
   refPath: string,
-  rowFields: Record<string, NormalizedExtractFieldSpec>,
+  rowFields: Record<string, NormalizedExtractScalarFieldSpec>,
   publishedAtSafe: boolean,
 ): ResolvedRefType {
-  const [root, member] = refPath.split('.');
+  const dotIdx = refPath.indexOf('.');
+  if (dotIdx < 0) return { type: null, nullable: false };
+  const root = refPath.slice(0, dotIdx);
+  const member = refPath.slice(dotIdx + 1);
   if (root === 'evidence' && member) {
     return {
       type: EVIDENCE_FIELD_TYPES[member] ?? null,
