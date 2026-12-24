@@ -16,7 +16,7 @@
   <a href="https://www.npmjs.com/package/@ttkit/daily-hot-api"><img alt="npm version" src="https://img.shields.io/npm/v/@ttkit/daily-hot-api?style=flat-square&color=2563eb&label=npm" /></a>
   <a href="https://github.com/HelTi/daily-hot-api/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/HelTi/daily-hot-api/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="https://hub.docker.com/r/ttkit/daily-hot-api"><img alt="Docker" src="https://img.shields.io/docker/v/ttkit/daily-hot-api?sort=semver&style=flat-square&logo=docker&logoColor=white&label=docker&color=0db7ed" /></a>
-  <img alt="Node >= 24" src="https://img.shields.io/badge/node-%3E%3D24-339933?style=flat-square&logo=node.js&logoColor=white" />
+  <img alt="Node 24+" src="https://img.shields.io/badge/node-%3E%3D24-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-263146?style=flat-square" /></a>
   <a href="https://skills.sh/HelTi/daily-hot-api"><img alt="skills.sh" src="https://skills.sh/b/HelTi/daily-hot-api" /></a>
 </p>
