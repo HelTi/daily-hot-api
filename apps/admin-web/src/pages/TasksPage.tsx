@@ -488,7 +488,7 @@ export function TasksPage({
       ),
     },
     {
-      title: '消息推送',
+      title: '推送策略',
       key: 'notifications',
       width: '14%',
       render: (_, task) => {
@@ -498,23 +498,7 @@ export function TasksPage({
         }
         return (
           <Flex vertical gap={2}>
-            <Space size={4} wrap>
-              {task.notifications?.onSuccess && (
-                <Tag color="success" style={{ marginInlineEnd: 0 }}>
-                  成功
-                </Tag>
-              )}
-              {task.notifications?.onFailure && (
-                <Tag color="error" style={{ marginInlineEnd: 0 }}>
-                  失败
-                </Tag>
-              )}
-              {task.notifications?.includeManual && (
-                <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
-                  含手动
-                </Tag>
-              )}
-            </Space>
+            <Typography.Text>{desc.eventsText}</Typography.Text>
             <Typography.Text type="secondary" className="tasks-meta">
               {desc.channelsText}
             </Typography.Text>

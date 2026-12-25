@@ -129,7 +129,7 @@
 
 ### 1.12 总览（Dashboard）
 
-页面位于 `apps/admin-web/src/pages/dashboard/`（`DashboardPage.tsx`、`dashboardHelpers.ts`，以及 `components/` 下的 `HeartbeatStrip.tsx`、`IngestionPulseChart.tsx`、`HairlineMeter.tsx`、`Sparkline.tsx`），入口为 `/admin/#/dashboard`，同时是 `manage` 模式登录后的默认落地页与未知 hash 路由的兜底重定向。页面按 L0 态势顶栏（`overallStatus` / `headline` / 数据新鲜度）、L1 待处理事项（`attention`，健康时零占位）、L2 四张 KPI 卡（`kpi`）、L3 内容产出 / 任务心跳 / 采集脉搏 / 基础设施与额度布局；所有数据由服务端一次聚合返回，前端不并发拼 12+ 个接口。
+页面位于 `apps/admin-web/src/pages/dashboard/`（`DashboardPage.tsx`、`dashboardHelpers.ts`，以及 `components/` 下的 `HeartbeatStrip.tsx`、`IngestionPulseChart.tsx`、`HairlineMeter.tsx`、`Sparkline.tsx`），入口为 `/admin/#/dashboard`，同时是 `manage` 模式登录后的默认落地页与未知 hash 路由的兜底重定向。总览页按 L0 态势顶栏（`overallStatus` / `headline` / 数据新鲜度；存在待处理项时可点击状态胶囊跳转）、L2 四张 KPI 卡（`kpi`）、L3 内容产出 / 任务心跳 / 采集脉搏 / 基础设施与额度布局；**待处理事项（`attention`）已拆分为独立页面** `/admin/#/attention`（`apps/admin-web/src/pages/attention/AttentionPage.tsx`、`attentionHelpers.ts`），入口位于顶部导航栏右侧的铃铛角标（`routes.tsx`）。所有数据由服务端一次聚合返回，并通过 `DashboardSnapshotProvider`（`apps/admin-web/src/hooks/useDashboardSnapshot.tsx`）在登录态内共享同一份快照与轮询定时器，避免重复请求。
 
 后端实现在 `src/admin/dashboard/`（`admin-dashboard.controller.ts`、`admin-dashboard.service.ts`、`admin-dashboard.service.spec.ts`），由 `AdminModule` 注册。两个**只读**接口：
 

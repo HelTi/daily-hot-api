@@ -100,17 +100,23 @@ export function describeTaskNotifications(
   enabled: boolean;
 } {
   const policy = normalizeTaskNotifications(raw);
-  const events: string[] = [];
-  if (policy.onSuccess) events.push('成功');
-  if (policy.onFailure) events.push('失败');
-
-  if (events.length === 0) {
+  if (!policy.onSuccess && !policy.onFailure) {
     return {
       eventsText: '不推送',
       channelsText: '',
       enabled: false,
     };
   }
+
+  const baseEventsText =
+    policy.onSuccess && policy.onFailure
+      ? '成功/失败均推送'
+      : policy.onSuccess
+        ? '成功时推送'
+        : '失败时告警';
+  const eventsText = policy.includeManual
+    ? `${baseEventsText} · 含手动`
+    : baseEventsText;
 
   const channelsText =
     policy.channels.length > 0
@@ -120,7 +126,7 @@ export function describeTaskNotifications(
       : '全部已配置渠道';
 
   return {
-    eventsText: `${events.join(' / ')}推送`,
+    eventsText,
     channelsText,
     enabled: true,
   };
