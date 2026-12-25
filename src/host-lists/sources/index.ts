@@ -38,7 +38,9 @@ import { Jin10Source } from './jin10.source';
 import { KuaishouSource } from './kuaishou.source';
 import { LinuxdoSource } from './linuxdo.source';
 import { LolSource } from './lol.source';
+import { MaoyanSource } from './maoyan.source';
 import { MiyousheSource } from './miyoushe.source';
+import { NeteaseMusicSource } from './netease-music.source';
 import { NeteaseNewsSource } from './netease-news.source';
 import { NgabbsSource } from './ngabbs.source';
 import { NodeseekSource } from './nodeseek.source';
@@ -107,7 +109,9 @@ export const HOT_LIST_SOURCES: Provider[] = [
   KuaishouSource,
   LinuxdoSource,
   LolSource,
+  MaoyanSource,
   MiyousheSource,
+  NeteaseMusicSource,
   NeteaseNewsSource,
   NgabbsSource,
   NodeseekSource,

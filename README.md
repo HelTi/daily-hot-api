@@ -361,10 +361,10 @@ curl http://localhost:6689/api/briefs/latest
 
 ## 支持的数据源
 
-当前已内置并自动注册 **66 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
+当前已内置并自动注册 **68 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
 
 <details>
-<summary>查看全部 66 个支持平台</summary>
+<summary>查看全部 68 个支持平台</summary>
 
 | 图标 | 站点名称 | 类型 | 数据源 ID |
 |:----:|----------|------|-----------|
@@ -407,7 +407,9 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=kuaishou.com&sz=32" width="20" height="20" alt="" /> | 快手 | 热榜 | `kuaishou` |
 | <img src="https://www.google.com/s2/favicons?domain=linux.do&sz=32" width="20" height="20" alt="" /> | Linux.do | 热门文章 | `linuxdo` |
 | <img src="https://www.google.com/s2/favicons?domain=lol.qq.com&sz=32" width="20" height="20" alt="" /> | 英雄联盟 | 更新公告 | `lol` |
+| <img src="https://www.google.com/s2/favicons?domain=maoyan.com&sz=32" width="20" height="20" alt="" /> | 猫眼电影 | 实时票房榜 | `maoyan` |
 | <img src="https://www.google.com/s2/favicons?domain=miyoushe.com&sz=32" width="20" height="20" alt="" /> | 米游社 | 最新动态 | `miyoushe` |
+| <img src="https://www.google.com/s2/favicons?domain=music.163.com&sz=32" width="20" height="20" alt="" /> | 网易云音乐 | 热歌榜 | `netease-music` |
 | <img src="https://www.google.com/s2/favicons?domain=163.com&sz=32" width="20" height="20" alt="" /> | 网易新闻 | 热点榜 | `netease-news` |
 | <img src="https://www.google.com/s2/favicons?domain=ngabbs.com&sz=32" width="20" height="20" alt="" /> | NGA | 论坛热帖 | `ngabbs` |
 | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" alt="" /> | NodeSeek | 最新 | `nodeseek` |

@@ -122,6 +122,14 @@ export default defineConfig({
               link: '/development/sources/huggingface',
             },
             { text: '京东热销总榜', link: '/development/sources/jd' },
+            {
+              text: '猫眼实时票房榜',
+              link: '/development/sources/maoyan',
+            },
+            {
+              text: '网易云音乐榜单',
+              link: '/development/sources/netease-music',
+            },
           ],
         },
       ],
