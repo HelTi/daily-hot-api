@@ -24,6 +24,7 @@ import { GeekparkSource } from './geekpark.source';
 import { GuokrSource } from './guokr.source';
 import { HackerNewsSource } from './hackernews.source';
 import { HelloGitHubSource } from './hellogithub.source';
+import { HuggingFaceSource } from './huggingface.source';
 import { HistorySource } from './history.source';
 import { HonkaiSource } from './honkai.source';
 import { HostlocSource } from './hostloc.source';
@@ -92,6 +93,7 @@ export const HOT_LIST_SOURCES: Provider[] = [
   GuokrSource,
   HackerNewsSource,
   HelloGitHubSource,
+  HuggingFaceSource,
   HistorySource,
   HonkaiSource,
   HostlocSource,

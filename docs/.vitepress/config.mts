@@ -117,6 +117,10 @@ export default defineConfig({
               text: 'Google Trends',
               link: '/development/sources/google-trends',
             },
+            {
+              text: 'Hugging Face',
+              link: '/development/sources/huggingface',
+            },
             { text: '京东热销总榜', link: '/development/sources/jd' },
           ],
         },

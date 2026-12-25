@@ -361,10 +361,10 @@ curl http://localhost:6689/api/briefs/latest
 
 ## 支持的数据源
 
-当前已内置并自动注册 **65 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
+当前已内置并自动注册 **66 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
 
 <details>
-<summary>查看全部 65 个支持平台</summary>
+<summary>查看全部 66 个支持平台</summary>
 
 | 图标 | 站点名称 | 类型 | 数据源 ID |
 |:----:|----------|------|-----------|
@@ -394,6 +394,7 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=baike.baidu.com&sz=32" width="20" height="20" alt="" /> | 历史上的今天 | 历史 | `history` |
 | <img src="https://www.google.com/s2/favicons?domain=miyoushe.com&sz=32" width="20" height="20" alt="" /> | 崩坏3 | 最新动态 | `honkai` |
 | <img src="https://www.google.com/s2/favicons?domain=hostloc.com&sz=32" width="20" height="20" alt="" /> | 全球主机交流论坛 | 最新动态 | `hostloc` |
+| <img src="https://www.google.com/s2/favicons?domain=huggingface.co&sz=32" width="20" height="20" alt="" /> | Hugging Face | Trending Models | `huggingface` |
 | <img src="https://www.google.com/s2/favicons?domain=hupu.com&sz=32" width="20" height="20" alt="" /> | 虎扑 | 步行街热帖 | `hupu` |
 | <img src="https://www.google.com/s2/favicons?domain=huxiu.com&sz=32" width="20" height="20" alt="" /> | 虎嗅 | 24小时 | `huxiu` |
 | <img src="https://www.google.com/s2/favicons?domain=ifanr.com&sz=32" width="20" height="20" alt="" /> | 爱范儿 | 快讯 | `ifanr` |

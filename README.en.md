@@ -361,10 +361,10 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 
 ## Supported Sources
 
-**65 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
+**66 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
 
 <details>
-<summary>View all 65 supported sources</summary>
+<summary>View all 66 supported sources</summary>
 
 | Icon | Name | Type | Source ID |
 |:----:|------|------|-----------|
@@ -394,6 +394,7 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=baike.baidu.com&sz=32" width="20" height="20" alt="" /> | Today in History (历史上的今天) | History | `history` |
 | <img src="https://www.google.com/s2/favicons?domain=miyoushe.com&sz=32" width="20" height="20" alt="" /> | Honkai Impact 3rd (崩坏3) | Updates | `honkai` |
 | <img src="https://www.google.com/s2/favicons?domain=hostloc.com&sz=32" width="20" height="20" alt="" /> | HostLoc (全球主机交流论坛) | Latest Posts | `hostloc` |
+| <img src="https://www.google.com/s2/favicons?domain=huggingface.co&sz=32" width="20" height="20" alt="" /> | Hugging Face | Trending Models | `huggingface` |
 | <img src="https://www.google.com/s2/favicons?domain=hupu.com&sz=32" width="20" height="20" alt="" /> | Hupu (虎扑) | Forum Hot Posts | `hupu` |
 | <img src="https://www.google.com/s2/favicons?domain=huxiu.com&sz=32" width="20" height="20" alt="" /> | Huxiu (虎嗅) | 24h | `huxiu` |
 | <img src="https://www.google.com/s2/favicons?domain=ifanr.com&sz=32" width="20" height="20" alt="" /> | ifanr (爱范儿) | Express | `ifanr` |
