@@ -361,10 +361,10 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 
 ## Supported Sources
 
-**68 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
+**69 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
 
 <details>
-<summary>View all 68 supported sources</summary>
+<summary>View all 69 supported sources</summary>
 
 | Icon | Name | Type | Source ID |
 |:----:|------|------|-----------|
@@ -415,6 +415,7 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" alt="" /> | NodeSeek | Latest | `nodeseek` |
 | <img src="https://www.google.com/s2/favicons?domain=nytimes.com&sz=32" width="20" height="20" alt="" /> | The New York Times (纽约时报) | News | `nytimes` |
 | <img src="https://www.google.com/s2/favicons?domain=producthunt.com&sz=32" width="20" height="20" alt="" /> | Product Hunt | Feed | `producthunt` |
+| <img src="https://www.google.com/s2/favicons?domain=y.qq.com&sz=32" width="20" height="20" alt="" /> | QQ Music (QQ 音乐) | Hot Songs | `qq-music` |
 | <img src="https://www.google.com/s2/favicons?domain=qq.com&sz=32" width="20" height="20" alt="" /> | Tencent News (腾讯新闻) | Hot News | `qq-news` |
 | <img src="https://www.google.com/s2/favicons?domain=sina.cn&sz=32" width="20" height="20" alt="" /> | Sina (新浪网) | Hot List | `sina` |
 | <img src="https://www.google.com/s2/favicons?domain=sina.cn&sz=32" width="20" height="20" alt="" /> | Sina News (新浪新闻) | Ranking | `sina-news` |

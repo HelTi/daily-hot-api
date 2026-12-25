@@ -361,10 +361,10 @@ curl http://localhost:6689/api/briefs/latest
 
 ## 支持的数据源
 
-当前已内置并自动注册 **68 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
+当前已内置并自动注册 **69 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
 
 <details>
-<summary>查看全部 68 个支持平台</summary>
+<summary>查看全部 69 个支持平台</summary>
 
 | 图标 | 站点名称 | 类型 | 数据源 ID |
 |:----:|----------|------|-----------|
@@ -415,6 +415,7 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" alt="" /> | NodeSeek | 最新 | `nodeseek` |
 | <img src="https://www.google.com/s2/favicons?domain=nytimes.com&sz=32" width="20" height="20" alt="" /> | 纽约时报 | 新闻 | `nytimes` |
 | <img src="https://www.google.com/s2/favicons?domain=producthunt.com&sz=32" width="20" height="20" alt="" /> | Product Hunt | Feed | `producthunt` |
+| <img src="https://www.google.com/s2/favicons?domain=y.qq.com&sz=32" width="20" height="20" alt="" /> | QQ 音乐 | 热歌榜 | `qq-music` |
 | <img src="https://www.google.com/s2/favicons?domain=qq.com&sz=32" width="20" height="20" alt="" /> | 腾讯新闻 | 热点榜 | `qq-news` |
 | <img src="https://www.google.com/s2/favicons?domain=sina.cn&sz=32" width="20" height="20" alt="" /> | 新浪网 | 热榜 | `sina` |
 | <img src="https://www.google.com/s2/favicons?domain=sina.cn&sz=32" width="20" height="20" alt="" /> | 新浪新闻 | 榜单 | `sina-news` |

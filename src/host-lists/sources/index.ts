@@ -46,6 +46,7 @@ import { NgabbsSource } from './ngabbs.source';
 import { NodeseekSource } from './nodeseek.source';
 import { NyTimesSource } from './nytimes.source';
 import { ProductHuntSource } from './producthunt.source';
+import { QqMusicSource } from './qq-music.source';
 import { QQNewsSource } from './qq-news.source';
 import { SinaNewsSource } from './sina-news.source';
 import { SinaSource } from './sina.source';
@@ -117,6 +118,7 @@ export const HOT_LIST_SOURCES: Provider[] = [
   NodeseekSource,
   NyTimesSource,
   ProductHuntSource,
+  QqMusicSource,
   QQNewsSource,
   SinaNewsSource,
   SinaSource,

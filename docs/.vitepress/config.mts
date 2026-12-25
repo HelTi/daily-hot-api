@@ -130,6 +130,10 @@ export default defineConfig({
               text: '网易云音乐榜单',
               link: '/development/sources/netease-music',
             },
+            {
+              text: 'QQ 音乐榜单',
+              link: '/development/sources/qq-music',
+            },
           ],
         },
       ],

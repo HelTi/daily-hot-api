@@ -78,6 +78,7 @@
 | `douban-movie` | 豆瓣电影 | 新片榜 |
 | `maoyan` | 猫眼电影 | 实时票房榜 |
 | `netease-music` | 网易云音乐 | 热歌榜 |
+| `qq-music` | QQ 音乐 | 热歌榜 |
 | `honkai` | 崩坏3 | 最新动态 |
 | `starrail` | 崩坏：星穹铁道 | 最新动态 |
 | `miyoushe` | 米游社 | 最新动态 |
@@ -108,6 +109,7 @@
 | `huggingface` | `type`: `models`（Trending Models，默认）/ `spaces`（Trending Spaces）/ `papers`（Daily Papers） | `--type papers` |
 | `maoyan` | `type`: `box`（综合票房，默认）/ `split`（分账票房） | `--type split` |
 | `netease-music` | `type`: `hot`（热歌榜，默认）/ `soaring`（飙升榜）/ `new`（新歌榜）/ `original`（原创榜） | `--type soaring` |
+| `qq-music` | `type`: `hot`（热歌榜，默认）/ `soaring`（飙升榜）/ `new`（新歌榜）/ `popular`（流行指数榜） | `--type soaring` |
 | `history` | `month`、`day`（两位数字）或 `type=MM-DD` | `--param month=03 --param day=08` |
 | `weatheralarm` | `province`，如 `北京`；留空为全国 | `--param province=北京` |
 | `hupu` | `page`、`pageSize`、`cursor`；topicId 用专用选项 `--type` | `--param page=2 --param pageSize=10` |
