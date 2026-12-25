@@ -339,9 +339,9 @@ async function request<T>(
   );
 }
 
-/** 同源公开查询复用超时与 JSON 处理，网关错误不影响后台登录态。 */
-export function getPublicJson<T>(path: string): Promise<T> {
-  return request<T>(path, {}, '');
+/** 复用管理端鉴权、超时与错误映射的通用 GET JSON 查询。 */
+export function getAdminJson<T>(path: string): Promise<T> {
+  return request<T>(path);
 }
 
 /** 把错误映射成可直接展示的中文提示。 */

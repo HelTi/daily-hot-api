@@ -111,17 +111,17 @@
 
 ### 1.11 热点历史
 
-页面位于 `apps/admin-web/src/pages/hot-history/`（`HotHistoryPage.tsx`、`HotHistoryHeader.tsx`、`hotHistoryTime.ts`），入口为 `/admin/#/hot-history`。查询使用公开的 `GET /api/history/search`，界面字段与查询参数一一对应：
+页面位于 `apps/admin-web/src/pages/hot-history/`（`HotHistoryPage.tsx`、`HotHistoryHeader.tsx`、`hotHistoryTime.ts`），入口为 `/admin/#/hot-history`。查询通过管理端只读接口 `GET /api/admin/hot-history/search`（受 `AdminModeGuard` + `AdminSessionGuard` 保护，底层复用 `HistoryService`），界面字段与查询参数一一对应：
 
 | 界面 | 查询参数 | 说明 |
 | --- | --- | --- |
 | 关键词 | `keyword` | 匹配标题或描述，最长 100 字符 |
-| 来源 | `source` | 来源名；来源下拉读取 `GET /api/history/sources`，中文名取自 `GET /hot-lists/all` 的 `routes[].title`，未收录时显示原始 `source` |
+| 来源 | `source` | 来源名；来源下拉读取 `GET /api/admin/hot-history/sources`，中文名取自 `GET /api/admin/hot-lists/sources` 的 `sources[].title`，未收录时显示原始 `source` |
 | 起止日期 | `startDate` / `endDate` | ISO 时间；选择器按**浏览器时区**把日期展开为当天 `startOf('day')` / `endOf('day')` 后再转 ISO，服务端按时刻过滤，不做时区换算 |
 | 分页 | `page` / `limit` | 默认每页 20，可切换 20 / 50 / 100；服务端返回 `{ data, total }` |
 | 排序 | `sortBy` / `sortOrder` | `sortBy` 取 `timestamp` 或 `title`，`sortOrder` 取 `asc` / `desc`，默认热点时间倒序 |
 
-热点时间列优先使用 `timestamp`（毫秒）；`timestamp` 缺失或非法时回退展示 `createdAt`（入库时间）并加「入库时间」标注，两者都不可用时显示 `—`（今日头条早期记录可能把话题 ID 写进 `timestamp`，所以不能直接当作时间）。Vite 开发代理把 `/api/admin`、`/api/history` 与 `/hot-lists/all` 转发到同一 Nest 服务。
+热点时间列优先使用 `timestamp`（毫秒）；`timestamp` 缺失或非法时回退展示 `createdAt`（入库时间）并加「入库时间」标注，两者都不可用时显示 `—`（今日头条早期记录可能把话题 ID 写进 `timestamp`，所以不能直接当作时间）。所有接口均收口在 `/api/admin/*` 下，仅反代 `/admin/` 与 `/api/admin/` 的网关无需额外放行公开历史接口。
 
 手动抓取复用 `POST /api/admin/tasks/hot-data-fetch/run`，使用后台会话、Origin 和 CSRF 校验，并与定时任务共用 `task_runs` 的并发锁及执行记录。接口返回 `202` 只表示已抢占执行权；已有抓取在跑时返回 `409`（`code: "task_running"`），页面按「正在执行」继续跟踪。拿到 `202`（或 `409`）后每 **3 秒**轮询 `GET /api/admin/tasks`，观察 `hot-data-fetch` 的 `lastRun.status`，从 `running` 变为终态后自动重新读取当前查询与来源列表，并展示成功/失败来源数。验证时可在已停用自动调度的环境中触发一次，核对状态、执行摘要以及结果自动刷新。
 
@@ -267,7 +267,8 @@
 | `apps/admin-web/` | 私有 React + Vite 工作区，构建产物复制到 `dist/admin-web/` |
 | `apps/admin-web/src/pages/dashboard/` | 总览页：L0–L3 布局、纯 SVG 微可视化组件（`HeartbeatStrip` / `IngestionPulseChart` / `HairlineMeter` / `Sparkline`）、10 秒 / 60 秒自适应轮询与页签可见性暂停、`/hot-history?source=` 与 `/tasks?taskKey=` 下钻 |
 | `apps/admin-web/src/pages/hot-live/` | 实时热点页：平台快速切换与全部平台选择、收藏置顶、刷新、子分类参数、关键词过滤、详览/精简视图、单条热点 AI 解读抽屉 |
-| `apps/admin-web/src/pages/hot-history/`、`apps/admin-web/src/api/hotHistory.ts` | 热点历史检索页：筛选 / 分页 / 排序、`timestamp` 无效回退 `createdAt`、手动抓取 3 秒轮询与 `?source=` 深链；历史查询客户端（`GET /api/history/search`、来源列表、`/hot-lists/all` 中文名） |
+| `src/admin/hot-history/` | `GET /api/admin/hot-history/search`、`GET /api/admin/hot-history/sources`；复用 `HistoryService` 的管理端只读收口 |
+| `apps/admin-web/src/pages/hot-history/`、`apps/admin-web/src/api/hotHistory.ts` | 热点历史检索页：筛选 / 分页 / 排序、`timestamp` 无效回退 `createdAt`、手动抓取 3 秒轮询与 `?source=` 深链；历史查询客户端（`/api/admin/hot-history/*`、`/api/admin/hot-lists/sources` 中文名） |
 
 ### 3.2 数据流
 

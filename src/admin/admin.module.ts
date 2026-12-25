@@ -6,6 +6,7 @@ import { TaskRunsModule } from '../task-runs/task-runs.module';
 import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { DailyBriefModule } from '../daily-brief/daily-brief.module';
+import { HistoryModule } from '../history/history.module';
 import { HotListsModule } from '../host-lists/hot-lists.module';
 import { NewsBriefModule } from '../news-brief/news-brief.module';
 import { AdminAuthController } from './auth/admin-auth.controller';
@@ -31,6 +32,7 @@ import { AdminDeploymentSettingsService } from './deployment-settings/admin-depl
 import { DeploymentConnectionTester } from './deployment-settings/deployment-connection.tester';
 import { AdminDashboardController } from './dashboard/admin-dashboard.controller';
 import { AdminDashboardService } from './dashboard/admin-dashboard.service';
+import { AdminHotHistoryController } from './hot-history/admin-hot-history.controller';
 import { AdminHotListsController } from './hot-lists/admin-hot-lists.controller';
 import { AdminHotListsService } from './hot-lists/admin-hot-lists.service';
 import { AdminNotificationsController } from './notifications/admin-notifications.controller';
@@ -53,6 +55,7 @@ import { AdminCustomTasksService } from './custom-tasks/admin-custom-tasks.servi
     TaskSchedulesModule,
     // 任务中心需要调度器的实时状态与手动执行入口
     SchedulerModule,
+    HistoryModule,
     HotListsModule,
     DailyBriefModule,
     NewsBriefModule,
@@ -64,6 +67,7 @@ import { AdminCustomTasksService } from './custom-tasks/admin-custom-tasks.servi
   controllers: [
     AdminAuthController,
     AdminDashboardController,
+    AdminHotHistoryController,
     AdminHotListsController,
     AdminSettingsController,
     AdminTasksController,

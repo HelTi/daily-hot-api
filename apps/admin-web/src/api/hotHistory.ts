@@ -1,4 +1,4 @@
-import { getPublicJson } from './admin';
+import { getAdminHotListSources, getAdminJson } from './admin';
 
 export interface HotHistoryItem {
   _id: string;
@@ -35,16 +35,14 @@ export function searchHotHistory(query: HotHistoryQuery) {
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== '') params.set(key, String(value));
   }
-  return getPublicJson<HotHistoryResponse>(`/api/history/search?${params}`);
+  return getAdminJson<HotHistoryResponse>(`/hot-history/search?${params}`);
 }
 
 export function listHotHistorySources() {
-  return getPublicJson<string[]>('/api/history/sources');
+  return getAdminJson<string[]>('/hot-history/sources');
 }
 
 export async function getHotSourceTitles() {
-  const { routes } = await getPublicJson<{
-    routes: Array<{ name: string; title: string }>;
-  }>('/hot-lists/all');
-  return new Map(routes.map(({ name, title }) => [name, title]));
+  const { sources } = await getAdminHotListSources();
+  return new Map(sources.map(({ name, title }) => [name, title]));
 }
