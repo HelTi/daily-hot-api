@@ -4,6 +4,7 @@ import { Model } from 'mongoose';
 import type {
   CustomTaskDeliveryResult,
   CustomTaskEvidenceBrief,
+  CustomTaskPortfolioHistoryPoint,
   CustomTaskPortfolioSnapshot,
   CustomTaskPreviousSummaryRef,
   CustomTaskRunTrigger,
@@ -306,5 +307,118 @@ export class CustomTaskRunRepository {
 
   async deleteByTaskId(taskId: string): Promise<void> {
     await this.model.deleteMany({ taskId }).exec();
+  }
+
+  /**
+   * 汇总自定义持仓任务的历史净值与盈亏曲线点。
+   * 同一自然日（按 `timezone`）去重时优先保留正式推送记录（`cron` / `manual`），其次取当日最新。
+   */
+  async listPortfolioHistory(
+    taskId: string,
+    timezone = 'Asia/Shanghai',
+    limit = 60,
+  ): Promise<CustomTaskPortfolioHistoryPoint[]> {
+    const safeLimit = Math.min(180, Math.max(1, Math.trunc(limit)));
+    const docs = await this.model
+      .find(
+        {
+          taskId,
+          status: 'success',
+          'portfolioSnapshot.fetchedAt': { $exists: true },
+        },
+        {
+          _id: 1,
+          trigger: 1,
+          startedAt: 1,
+          'portfolioSnapshot.fetchedAt': 1,
+          'portfolioSnapshot.totalAssetValue': 1,
+          'portfolioSnapshot.totalMarketValue': 1,
+          'portfolioSnapshot.cashBalance': 1,
+          'portfolioSnapshot.totalPnl': 1,
+          'portfolioSnapshot.totalPnlPercent': 1,
+          'portfolioSnapshot.totalDayPnl': 1,
+          'portfolioSnapshot.totalDayPnlPercent': 1,
+          'portfolioSnapshot.benchmarks': 1,
+        },
+      )
+      .sort({ startedAt: -1 })
+      .limit(safeLimit * 3)
+      .lean()
+      .exec();
+
+    const formatYmd = (date: Date) => {
+      try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).formatToParts(date);
+        const get = (type: string) =>
+          parts.find((p) => p.type === type)?.value ?? '';
+        return `${get('year')}-${get('month')}-${get('day')}`;
+      } catch {
+        return date.toISOString().slice(0, 10);
+      }
+    };
+
+    const byDate = new Map<string, CustomTaskPortfolioHistoryPoint>();
+    for (const doc of docs) {
+      const snap = doc.portfolioSnapshot;
+      if (!snap?.fetchedAt) continue;
+      const fetchedDate = new Date(snap.fetchedAt);
+      const ymd = Number.isNaN(fetchedDate.getTime())
+        ? formatYmd(doc.startedAt)
+        : formatYmd(fetchedDate);
+
+      const isDelivered = doc.trigger === 'cron' || doc.trigger === 'manual';
+      const existing = byDate.get(ymd);
+      if (existing) {
+        const existingDelivered =
+          existing.trigger === 'cron' || existing.trigger === 'manual';
+        if (existingDelivered || !isDelivered) {
+          continue;
+        }
+      }
+
+      const hs300 = snap.benchmarks?.find((b) => b.symbol === 'SH000300');
+      const shIndex = snap.benchmarks?.find((b) => b.symbol === 'SH000001');
+
+      byDate.set(ymd, {
+        date: ymd,
+        runId: doc._id,
+        trigger: doc.trigger,
+        fetchedAt: snap.fetchedAt,
+        ...(snap.totalAssetValue !== undefined
+          ? { totalAssetValue: snap.totalAssetValue }
+          : {}),
+        ...(snap.totalMarketValue !== undefined
+          ? { totalMarketValue: snap.totalMarketValue }
+          : {}),
+        ...(snap.cashBalance !== undefined
+          ? { cashBalance: snap.cashBalance }
+          : {}),
+        ...(snap.totalPnl !== undefined ? { totalPnl: snap.totalPnl } : {}),
+        ...(snap.totalPnlPercent !== undefined
+          ? { totalPnlPercent: snap.totalPnlPercent }
+          : {}),
+        ...(snap.totalDayPnl !== undefined
+          ? { totalDayPnl: snap.totalDayPnl }
+          : {}),
+        ...(snap.totalDayPnlPercent !== undefined
+          ? { totalDayPnlPercent: snap.totalDayPnlPercent }
+          : {}),
+        ...(hs300?.changePercent !== undefined
+          ? { hs300ChangePercent: hs300.changePercent }
+          : {}),
+        ...(shIndex?.changePercent !== undefined
+          ? { shIndexChangePercent: shIndex.changePercent }
+          : {}),
+      });
+    }
+
+    return [...byDate.values()]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-safeLimit);
   }
 }

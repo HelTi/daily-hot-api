@@ -6,6 +6,8 @@ import { DailyBriefConfigService } from '../daily-brief/daily-brief.config';
 import { RuntimeSettingsService } from '../runtime-settings/runtime-settings.service';
 import type {
   AShareExchange,
+  CustomTaskPortfolioHolding,
+  CustomTaskPortfolioTradeAction,
   CustomTaskPreviousSummaryRef,
   CustomTaskPromptStylePreset,
 } from './custom-tasks.types';
@@ -31,6 +33,7 @@ export interface PlanQueriesInput {
   prompt: string;
   privateContext: string;
   portfolioSymbolsSummary?: string;
+  portfolioExtraContext?: string;
   previousSummary?: CustomTaskPreviousSummaryRef;
   hintQueries: string[];
   recentExcludedTitles: string[];
@@ -52,6 +55,7 @@ export interface GenerateReportInput {
   prompt: string;
   privateContext: string;
   portfolioMarkdown?: string;
+  portfolioExtraContext?: string;
   previousSummary?: CustomTaskPreviousSummaryRef;
   hotItems: CustomTaskHotCandidate[];
   searchResults: CustomTaskSearchCandidate[];
@@ -90,7 +94,7 @@ const generatedReportSchema = z
   .strip();
 
 const MAX_HOT_CANDIDATES_IN_PROMPT = 40;
-const MAX_SEARCH_RESULTS_IN_PROMPT = 25;
+const MAX_SEARCH_RESULTS_IN_PROMPT = 60;
 const MAX_REPORT_ATTEMPTS = 2;
 const MAX_ASSIST_HOLDINGS = 25;
 const MAX_ASSIST_PRIVATE_CONTEXT_CHARS = 8000;
@@ -229,6 +233,64 @@ const craftPromptResponseSchema = z
   })
   .strip();
 
+export interface ParseTradeTextInput {
+  rawText: string;
+  holdings: CustomTaskPortfolioHolding[];
+  cashBalance?: number;
+  today: string;
+  modelOverride?: string;
+  signal?: AbortSignal;
+}
+
+export interface ParsedTradeDraftItem {
+  action: CustomTaskPortfolioTradeAction;
+  code?: string;
+  exchange?: AShareExchange;
+  name?: string;
+  shares?: number;
+  price?: number;
+  amount?: number;
+  date?: string;
+  note?: string;
+}
+
+export interface ParseTradeTextOutput {
+  trades: ParsedTradeDraftItem[];
+  warnings: string[];
+  usedModel: string;
+}
+
+const VALID_TRADE_ACTIONS = new Set<CustomTaskPortfolioTradeAction>([
+  'buy',
+  'sell',
+  'dividend',
+  'cash_in',
+  'cash_out',
+]);
+
+const parseTradeResponseSchema = z
+  .object({
+    trades: z
+      .array(
+        z
+          .object({
+            action: z.string().catch(''),
+            code: z.union([z.string(), z.number()]).optional(),
+            exchange: z.unknown().optional(),
+            name: z.unknown().optional(),
+            shares: z.unknown().optional(),
+            price: z.unknown().optional(),
+            amount: z.unknown().optional(),
+            date: z.unknown().optional(),
+            note: z.unknown().optional(),
+          })
+          .strip(),
+      )
+      .catch([]),
+    warnings: z.array(z.string()).catch([]),
+  })
+  .strip();
+
 function stripMarkdownFences(raw: string): string {
   const trimmed = raw.trim();
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
@@ -359,8 +421,11 @@ export class CustomTasksAiClient {
     }
     if (input.portfolioSymbolsSummary) {
       userSections.push(
-        `当前持仓 A 股标的（请优先覆盖当日明显异动或核心持仓的公告与新闻检索）：\n${input.portfolioSymbolsSummary}`,
+        `当前持仓 A 股标的（请优先覆盖当日明显异动 |涨跌|>=3% 或重仓 >=15% 的标的；若下方已提供系统直采官方公告，请勿浪费搜索配额重复检索相同公告）：\n${input.portfolioSymbolsSummary}`,
       );
+    }
+    if (input.portfolioExtraContext) {
+      userSections.push(input.portfolioExtraContext);
     }
     if (input.previousSummary) {
       userSections.push(
@@ -461,6 +526,9 @@ export class CustomTasksAiClient {
           input.portfolioMarkdown,
       );
     }
+    if (input.portfolioExtraContext) {
+      sections.push(input.portfolioExtraContext);
+    }
 
     if (input.recentExcludedTitles.length > 0) {
       sections.push(
@@ -492,8 +560,8 @@ export class CustomTasksAiClient {
       );
     }
 
-    const searchSlice = input.searchResults.slice(
-      0,
+    const searchSlice = selectBalancedSearchResults(
+      input.searchResults,
       MAX_SEARCH_RESULTS_IN_PROMPT,
     );
     if (searchSlice.length > 0) {
@@ -813,6 +881,113 @@ export class CustomTasksAiClient {
       usedModel: model,
     };
   }
+
+  /** 将自然语言调仓描述解析为结构化交易草稿（不计算最终仓位与现金余额）。 */
+  async parseTradeText(
+    input: ParseTradeTextInput,
+  ): Promise<ParseTradeTextOutput> {
+    const { client, model } = this.resolveClient(input.modelOverride);
+
+    const systemPrompt = [
+      '你是 A 股交易流水解析助手。请把用户的自然语言调仓描述解析为结构化交易动作列表。',
+      '合法 action 仅限：buy（买入/加仓）、sell（卖出/减仓/清仓）、dividend（现金分红）、cash_in（银证转入/加现金）、cash_out（银证转出/取现金）。',
+      '严格规范：',
+      '1. 优先对照用户现有持仓清单，把简称准确映射到已有 6 位代码和市场。',
+      '2. “5万”→50000，“今天”→传入的当前日期 YYYY-MM-DD。',
+      '3. buy/sell 尽量提取 shares（股数）与 price（成交均价）；dividend/cash_in/cash_out 提取 amount（人民币元）。未提及的数值省略，严禁编造。',
+      '4. 不要自行计算新的持仓股数、成本价或现金余额（由系统代码确定性重算）。',
+      '5. 非 A 股或无法识别的内容跳过并在 warnings 中说明。',
+      '6. 必须返回合法 JSON 对象：{"trades": [{"action": "sell", "code": "688018", "exchange": "SH", "name": "乐鑫科技", "shares": 200, "price": 158, "date": "2026-12-25", "note": ""}], "warnings": []}',
+    ].join('\n');
+
+    const holdingsSummary =
+      input.holdings.length > 0
+        ? input.holdings
+            .map(
+              (h) =>
+                `- ${h.name || h.code} (${h.exchange ?? 'AUTO'}${h.code})：${h.shares ?? 0}股`,
+            )
+            .join('\n')
+        : '（当前无持仓）';
+
+    const userPrompt = [
+      `当前日期：${input.today}`,
+      `当前现金及货基：${input.cashBalance !== undefined ? `¥${input.cashBalance}` : '未填'}`,
+      `当前持仓清单：\n${holdingsSummary}`,
+      `用户调仓描述：\n${input.rawText}`,
+    ].join('\n\n');
+
+    const response = await client.chat.completions.create(
+      {
+        model,
+        temperature: 0.1,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        response_format: { type: 'json_object' },
+      },
+      input.signal ? { signal: input.signal } : undefined,
+    );
+
+    const content = response.choices[0]?.message?.content?.trim() ?? '';
+    const parsedObj = parseJsonObject(content);
+    const parsed = parseTradeResponseSchema.safeParse(parsedObj);
+    if (!parsed.success) {
+      throw new Error('AI 未返回合法的交易解析 JSON');
+    }
+
+    const warnings = parsed.data.warnings
+      .map((w) => w.trim())
+      .filter(Boolean)
+      .slice(0, 10);
+
+    const trades: ParsedTradeDraftItem[] = [];
+    for (const row of parsed.data.trades.slice(0, 20)) {
+      const action = row.action
+        .trim()
+        .toLowerCase() as CustomTaskPortfolioTradeAction;
+      if (!VALID_TRADE_ACTIONS.has(action)) continue;
+
+      const code =
+        row.code !== undefined
+          ? String(row.code).trim() || undefined
+          : undefined;
+      const exchange = coerceExchange(row.exchange);
+      const name =
+        typeof row.name === 'string' && row.name.trim()
+          ? row.name.trim().slice(0, 32)
+          : undefined;
+      const shares = coercePositiveOrZeroNumber(row.shares);
+      const rawPrice = coercePositiveOrZeroNumber(row.price);
+      const price =
+        rawPrice !== undefined && rawPrice > 0 ? rawPrice : undefined;
+      const amount = coercePositiveOrZeroNumber(row.amount);
+      const dateStr =
+        typeof row.date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(row.date.trim())
+          ? row.date.trim()
+          : input.today;
+      const note =
+        typeof row.note === 'string' && row.note.trim()
+          ? row.note.trim().slice(0, 120)
+          : undefined;
+
+      trades.push({
+        action,
+        ...(code ? { code } : {}),
+        ...(exchange ? { exchange } : {}),
+        ...(name ? { name } : {}),
+        ...(shares !== undefined ? { shares } : {}),
+        ...(price !== undefined ? { price } : {}),
+        ...(amount !== undefined ? { amount } : {}),
+        date: dateStr,
+        ...(note ? { note } : {}),
+      });
+    }
+
+    return { trades, warnings, usedModel: model };
+  }
 }
 
 function extractFallbackSummary(markdown: string): string {
@@ -837,4 +1012,42 @@ function dedupeQueries(raw: string[], maxCount: number): string[] {
     if (result.length >= maxCount) break;
   }
   return result;
+}
+
+/**
+ * 按搜索词分组后轮询抽取结果，确保多持仓 / 多查询场景下每条查询词
+ * 都有高相关结果进入最终报告 Prompt，避免被前几条查询挤占配额。
+ */
+export function selectBalancedSearchResults(
+  results: readonly CustomTaskSearchCandidate[],
+  limit: number,
+): CustomTaskSearchCandidate[] {
+  if (results.length <= limit) return [...results];
+  const buckets = new Map<string, CustomTaskSearchCandidate[]>();
+  for (const item of results) {
+    const key = item.query;
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.push(item);
+    } else {
+      buckets.set(key, [item]);
+    }
+  }
+
+  const orderedBuckets = [...buckets.values()];
+  const selected: CustomTaskSearchCandidate[] = [];
+  let round = 0;
+  while (selected.length < limit) {
+    let addedInRound = false;
+    for (const bucket of orderedBuckets) {
+      if (round < bucket.length) {
+        selected.push(bucket[round]);
+        addedInRound = true;
+        if (selected.length >= limit) break;
+      }
+    }
+    if (!addedInRound) break;
+    round += 1;
+  }
+  return selected;
 }

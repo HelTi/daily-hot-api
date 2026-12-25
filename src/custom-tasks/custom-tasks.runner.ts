@@ -26,22 +26,30 @@ import { renderCustomReportEmailHtml } from './custom-tasks.markdown';
 import type {
   CustomTaskDeliveryResult,
   CustomTaskEvidenceBrief,
+  CustomTaskPortfolioAnnouncement,
   CustomTaskPortfolioSnapshot,
   CustomTaskPreviousSummaryRef,
 } from './custom-tasks.types';
+import { AShareAnnouncementService } from './quotes/a-share-announcement.service';
 import {
+  A_SHARE_BENCHMARK_SYMBOLS,
   parseAShareSymbol,
   type NormalizedAShareSymbol,
 } from './quotes/a-share-symbol';
 import { AShareQuoteService } from './quotes/a-share-quote.service';
-import { buildPortfolioSnapshot } from './quotes/portfolio-calculator';
+import {
+  buildPortfolioSnapshot,
+  extractBenchmarkQuotes,
+  formatPortfolioVolumeAndDisciplineContext,
+  isTradingDayFromQuotes,
+} from './quotes/portfolio-calculator';
 
 const RUN_DEADLINE_MS = 180_000;
 const HOT_FETCH_CONCURRENCY = 3;
 const SEARCH_CONCURRENCY = 3;
 const SEARCH_CACHE_TTL_SECONDS = 1800;
 const SEARCH_RESULTS_PER_QUERY = 5;
-const MAX_EVIDENCE_BRIEFS = 40;
+const MAX_EVIDENCE_BRIEFS = 80;
 
 @Injectable()
 export class CustomTasksRunnerService {
@@ -60,6 +68,8 @@ export class CustomTasksRunnerService {
     private readonly taskRuns: TaskRunsService,
     @Optional() private readonly cacheService?: CacheService,
     @Optional() private readonly quoteService?: AShareQuoteService,
+    @Optional()
+    private readonly announcementService?: AShareAnnouncementService,
   ) {
     this.searchProviders = {
       tavily: tavilyClient,
@@ -126,6 +136,8 @@ export class CustomTasksRunnerService {
         : [];
 
       let portfolioSymbolsSummary: string | undefined;
+      let portfolioExtraContext: string | undefined;
+      let portfolioAnnouncements: CustomTaskPortfolioAnnouncement[] = [];
       if (
         task.inputs.portfolio?.enabled &&
         task.inputs.portfolio.holdings.length > 0
@@ -134,14 +146,70 @@ export class CustomTasksRunnerService {
           .map((item) => parseAShareSymbol(item.code, item.exchange))
           .filter((sym): sym is NormalizedAShareSymbol => Boolean(sym));
         const quoteOutcome = this.quoteService
-          ? await this.quoteService.fetchQuotes(normalizedHoldings)
+          ? await this.quoteService.fetchQuotes([
+              ...normalizedHoldings,
+              ...A_SHARE_BENCHMARK_SYMBOLS,
+            ])
           : { quotes: new Map(), providersUsed: [], missingSymbols: [] };
+
+        if (
+          run.trigger === 'cron' &&
+          task.inputs.portfolio.skipNonTradingDays &&
+          !isTradingDayFromQuotes(
+            quoteOutcome.quotes,
+            dateTokens.today,
+            now,
+            timezone,
+          )
+        ) {
+          reportTitle = `${task.name}（非交易日已跳过）`;
+          reportMarkdown =
+            '检测到今日为 A 股非交易日，已按策略跳过本次盘后复盘与推送。';
+          deliveryResults = options.sendDelivery
+            ? task.delivery.channels.map((channelId) => ({
+                channelId,
+                ok: true,
+                skipped: true,
+              }))
+            : [];
+          await this.completeRun({
+            task,
+            run,
+            status: 'success',
+            sendDelivery: options.sendDelivery,
+            startedAt,
+            plannedQueries: [],
+            recentExcludedTitles,
+            evidenceBriefs: [],
+            reportTitle,
+            reportTopics: [],
+            reportMarkdown,
+            deliveryResults,
+            usage: {
+              searchCalls: 0,
+              modelCalls: 0,
+              promptTokens: 0,
+              completionTokens: 0,
+            },
+          });
+          return;
+        }
+
+        const benchmarks = extractBenchmarkQuotes(quoteOutcome.quotes);
+        portfolioAnnouncements = this.announcementService
+          ? await this.announcementService.fetchRecentAnnouncements(
+              normalizedHoldings,
+              dateTokens.today,
+            )
+          : [];
+
         portfolioSnapshot = buildPortfolioSnapshot(
           task.inputs.portfolio,
           quoteOutcome.quotes,
           quoteOutcome.providersUsed,
           now,
           timezone,
+          { benchmarks, announcements: portfolioAnnouncements },
         );
         portfolioSymbolsSummary = portfolioSnapshot.holdings
           .map((row) => {
@@ -150,11 +218,20 @@ export class CustomTasksRunnerService {
                 row.changePercent !== undefined
                   ? `，今日涨跌 ${row.changePercent >= 0 ? '+' : ''}${row.changePercent.toFixed(2)}%`
                   : '';
-              return `- ${row.name} (${row.symbol})：最新价 ${row.price}${pct}`;
+              const weight =
+                row.actualWeightPercent !== undefined
+                  ? `，仓位 ${row.actualWeightPercent.toFixed(1)}%`
+                  : '';
+              return `- ${row.name} (${row.symbol})：最新价 ${row.price}${pct}${weight}`;
             }
             return `- ${row.name} (${row.symbol})：行情暂缺`;
           })
           .join('\n');
+        const extraText = formatPortfolioVolumeAndDisciplineContext(
+          portfolioSnapshot,
+          task.inputs.portfolio.recentTrades,
+        );
+        if (extraText) portfolioExtraContext = extraText;
       }
 
       deadlineController.signal.throwIfAborted();
@@ -171,6 +248,7 @@ export class CustomTasksRunnerService {
             prompt: task.ai.prompt,
             privateContext: task.inputs.privateContext,
             ...(portfolioSymbolsSummary ? { portfolioSymbolsSummary } : {}),
+            ...(portfolioExtraContext ? { portfolioExtraContext } : {}),
             ...(previousRunSummary
               ? { previousSummary: previousRunSummary }
               : {}),
@@ -201,7 +279,11 @@ export class CustomTasksRunnerService {
         }
       }
 
-      evidenceBriefs = buildEvidenceBriefs(hotItems, searchResults);
+      evidenceBriefs = buildEvidenceBriefs(
+        hotItems,
+        searchResults,
+        portfolioAnnouncements,
+      );
 
       const hasAnyMaterial =
         Boolean(task.inputs.privateContext.trim()) ||
@@ -255,6 +337,7 @@ export class CustomTasksRunnerService {
         ...(portfolioSnapshot
           ? { portfolioMarkdown: portfolioSnapshot.markdownTable }
           : {}),
+        ...(portfolioExtraContext ? { portfolioExtraContext } : {}),
         ...(previousRunSummary ? { previousSummary: previousRunSummary } : {}),
         hotItems,
         searchResults,
@@ -699,8 +782,18 @@ function toSearchCandidate(
 function buildEvidenceBriefs(
   hotItems: CustomTaskHotCandidate[],
   searchResults: CustomTaskSearchCandidate[],
+  announcements: CustomTaskPortfolioAnnouncement[] = [],
 ): CustomTaskEvidenceBrief[] {
   const briefs: CustomTaskEvidenceBrief[] = [];
+  for (const ann of announcements) {
+    briefs.push({
+      title: `${ann.stockName}：${ann.title}`,
+      ...(ann.url ? { url: ann.url } : {}),
+      source: '东财公告',
+      excerpt: `${ann.publishedAt}${ann.category ? ` · ${ann.category}` : ''}`,
+    });
+    if (briefs.length >= MAX_EVIDENCE_BRIEFS) return briefs;
+  }
   for (const item of searchResults) {
     briefs.push({
       title: item.title,

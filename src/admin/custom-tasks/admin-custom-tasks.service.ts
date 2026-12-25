@@ -20,12 +20,16 @@ import {
   validatePortfolioInput,
 } from '../../custom-tasks/custom-tasks.validation';
 import {
+  A_SHARE_BENCHMARK_SYMBOLS,
   isLikelySameStockName,
   parseAShareSymbol,
   type NormalizedAShareSymbol,
 } from '../../custom-tasks/quotes/a-share-symbol';
 import { AShareQuoteService } from '../../custom-tasks/quotes/a-share-quote.service';
-import { buildPortfolioSnapshot } from '../../custom-tasks/quotes/portfolio-calculator';
+import {
+  buildPortfolioSnapshot,
+  extractBenchmarkQuotes,
+} from '../../custom-tasks/quotes/portfolio-calculator';
 import { DailyBriefConfigService } from '../../daily-brief/daily-brief.config';
 import {
   CustomTaskRunConflictError,
@@ -41,6 +45,7 @@ import { RuntimeSettingsService } from '../../runtime-settings/runtime-settings.
 import { TaskSchedulesService } from '../../task-schedules/task-schedules.service';
 import type {
   AdminCustomTaskAiAssistResponse,
+  AdminCustomTaskPortfolioHistoryResponse,
   AdminCustomTaskQuotePreviewResponse,
   AdminCustomTaskRunsResponse,
   AdminCustomTasksCapabilitiesResponse,
@@ -48,6 +53,7 @@ import type {
   AdminCustomTaskTriggerResponse,
   CustomTaskAiAssistHoldingNoteSuggestion,
   CustomTaskAiAssistPortfolioItem,
+  CustomTaskAiAssistTradeDraft,
   CustomTaskDetail,
   CustomTaskRunDetail,
   CustomTaskRunItem,
@@ -412,6 +418,20 @@ export class AdminCustomTasksService {
     };
   }
 
+  async getPortfolioHistory(
+    taskId: string,
+  ): Promise<AdminCustomTaskPortfolioHistoryResponse> {
+    await this.ensureReady();
+    const task = await this.requireTask(taskId);
+    const points = await this.withStorage(() =>
+      this.customTaskRunRepo.listPortfolioHistory(
+        taskId,
+        task.schedule.timezone || this.taskSchedules.serverTimezone,
+      ),
+    );
+    return { points };
+  }
+
   async previewPortfolioQuotes(
     rawBody: Record<string, unknown>,
   ): Promise<AdminCustomTaskQuotePreviewResponse> {
@@ -436,8 +456,13 @@ export class AdminCustomTasksService {
       .filter((sym): sym is NormalizedAShareSymbol => Boolean(sym));
 
     const quoteOutcome = this.quoteService
-      ? await this.quoteService.fetchQuotes(symbols, { noCache: true })
+      ? await this.quoteService.fetchQuotes(
+          [...symbols, ...A_SHARE_BENCHMARK_SYMBOLS],
+          { noCache: true },
+        )
       : { quotes: new Map(), providersUsed: [], missingSymbols: [] };
+
+    const benchmarks = extractBenchmarkQuotes(quoteOutcome.quotes);
 
     return buildPortfolioSnapshot(
       validation.value,
@@ -445,6 +470,7 @@ export class AdminCustomTasksService {
       quoteOutcome.providersUsed,
       new Date(),
       this.taskSchedules.serverTimezone,
+      { benchmarks },
     );
   }
 
@@ -655,6 +681,98 @@ export class AdminCustomTasksService {
           privateContext: aiResult.privateContext,
           holdingNotes,
           usedModel: aiResult.usedModel,
+        };
+      }
+
+      if (req.scope === 'trade') {
+        const todayYmd = new Intl.DateTimeFormat('en-CA', {
+          timeZone: this.taskSchedules.serverTimezone || 'Asia/Shanghai',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date());
+
+        const parsed = await this.aiClient.parseTradeText({
+          rawText: req.rawText,
+          holdings: req.portfolio.holdings,
+          cashBalance: req.portfolio.cashBalance,
+          today: todayYmd,
+          modelOverride: req.model,
+        });
+
+        const symbolTargets: NormalizedAShareSymbol[] = [];
+        for (const item of parsed.trades) {
+          if (!item.code) continue;
+          const sym = parseAShareSymbol(item.code, item.exchange);
+          if (sym) symbolTargets.push(sym);
+        }
+
+        let quotesMap = new Map<string, { name?: string; price?: number }>();
+        if (this.quoteService && symbolTargets.length > 0) {
+          try {
+            const quoteOutcome = await this.quoteService.fetchQuotes(
+              symbolTargets,
+              { noCache: true },
+            );
+            quotesMap = quoteOutcome.quotes;
+          } catch (error) {
+            this.logger.warn(
+              `交易解析核验行情失败，跳过简称核验：${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
+
+        const trades: CustomTaskAiAssistTradeDraft[] = parsed.trades.map(
+          (item) => {
+            const normalized = item.code
+              ? parseAShareSymbol(item.code, item.exchange)
+              : null;
+            const quote = normalized
+              ? quotesMap.get(normalized.symbol)
+              : undefined;
+            const verifiedName = quote?.name?.trim() || undefined;
+            let warning: string | undefined;
+            if (item.code && !normalized) {
+              warning = `无法识别的 A 股代码「${item.code}」`;
+            } else if (
+              normalized &&
+              item.name &&
+              verifiedName &&
+              !isLikelySameStockName(item.name, verifiedName)
+            ) {
+              warning = `名称「${item.name}」与代码实际简称「${verifiedName}」不一致`;
+            }
+
+            return {
+              action: item.action,
+              ...(normalized
+                ? {
+                    code: normalized.code,
+                    exchange: normalized.exchange,
+                    symbol: normalized.symbol,
+                  }
+                : item.code
+                  ? { code: item.code }
+                  : {}),
+              ...(item.name ? { name: item.name } : {}),
+              ...(verifiedName ? { verifiedName } : {}),
+              ...(item.shares !== undefined ? { shares: item.shares } : {}),
+              ...(item.price !== undefined ? { price: item.price } : {}),
+              ...(item.amount !== undefined ? { amount: item.amount } : {}),
+              ...(item.date ? { date: item.date } : {}),
+              ...(item.note ? { note: item.note } : {}),
+              ...(warning ? { warning } : {}),
+            };
+          },
+        );
+
+        return {
+          scope: 'trade',
+          trades,
+          warnings: parsed.warnings,
+          usedModel: parsed.usedModel,
         };
       }
 

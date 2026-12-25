@@ -2,6 +2,7 @@ import type {
   AdminCommitRequest,
   AdminCustomTaskAiAssistRequest,
   AdminCustomTaskAiAssistResponse,
+  AdminCustomTaskPortfolioHistoryResponse,
   AdminCustomTaskQuotePreviewResponse,
   AdminCustomTaskRunsResponse,
   AdminCustomTasksCapabilitiesResponse,
@@ -632,6 +633,14 @@ export function getCustomTaskRunDetail(
 ): Promise<CustomTaskRunDetail> {
   return request<CustomTaskRunDetail>(
     `/custom-tasks/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`,
+  );
+}
+
+export function getCustomTaskPortfolioHistory(
+  id: string,
+): Promise<AdminCustomTaskPortfolioHistoryResponse> {
+  return request<AdminCustomTaskPortfolioHistoryResponse>(
+    `/custom-tasks/${encodeURIComponent(id)}/portfolio-history`,
   );
 }
 

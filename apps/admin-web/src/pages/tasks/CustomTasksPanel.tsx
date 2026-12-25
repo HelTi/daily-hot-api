@@ -4,9 +4,9 @@ import {
   App as AntdApp,
   Button,
   Card,
+  Dropdown,
   Empty,
   Flex,
-  Popconfirm,
   Space,
   Switch,
   Table,
@@ -14,12 +14,11 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import type { TableColumnsType } from 'antd';
+import type { MenuProps, TableColumnsType } from 'antd';
 import {
   DeleteOutlined,
-  EditOutlined,
+  EllipsisOutlined,
   ExperimentOutlined,
-  HistoryOutlined,
   PlusOutlined,
   SyncOutlined,
   ThunderboltOutlined,
@@ -42,6 +41,7 @@ import { navigate } from '../../router';
 import { formatDateTime, formatRelativeToNow } from '../../utils/format';
 import { CustomTaskFormDrawer } from './CustomTaskFormDrawer';
 import { CustomTaskRunsDrawer } from './CustomTaskRunsDrawer';
+import { PortfolioTradeModal } from './PortfolioTradeModal';
 import { describeSchedulePlan } from './TaskSchedulePicker';
 import { payloadFromSummary } from './customTaskHelpers';
 
@@ -50,7 +50,7 @@ export interface CustomTasksPanelProps {
 }
 
 export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
-  const { message } = AntdApp.useApp();
+  const { message, modal } = AntdApp.useApp();
   const [capabilities, setCapabilities] =
     useState<AdminCustomTasksCapabilitiesResponse | null>(null);
   const [tasks, setTasks] = useState<CustomTaskSummary[]>([]);
@@ -66,6 +66,9 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
     task: CustomTaskSummary;
     runId?: string;
   } | null>(null);
+  const [tradeTarget, setTradeTarget] = useState<CustomTaskSummary | null>(
+    null,
+  );
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
   const loadAll = useCallback(async (silent = false) => {
@@ -269,69 +272,107 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
     {
       title: '操作',
       key: 'actions',
-      width: 310,
+      width: 196,
       align: 'right',
+      fixed: 'right',
       render: (_value, task) => {
         const disabled = task.running || busyTaskId === task.id;
+        const menuItems: MenuProps['items'] = [
+          {
+            key: 'run',
+            icon: <ThunderboltOutlined />,
+            label: '立即执行并推送',
+            disabled,
+          },
+          {
+            key: 'preview',
+            icon: <ExperimentOutlined />,
+            label: '试跑预览（不发推送）',
+            disabled,
+          },
+          { type: 'divider' },
+          {
+            key: 'delete',
+            icon: <DeleteOutlined />,
+            label: '删除任务',
+            danger: true,
+            disabled: busyTaskId === task.id,
+          },
+        ];
+
+        const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
+          if (key === 'preview') {
+            void handleTrigger(task, 'preview');
+            return;
+          }
+          if (key === 'run') {
+            modal.confirm({
+              title: `立即执行「${task.name}」并发送推送？`,
+              okText: '立即执行',
+              cancelText: '取消',
+              onOk: () => handleTrigger(task, 'run'),
+            });
+            return;
+          }
+          if (key === 'delete') {
+            modal.confirm({
+              title: `确定删除「${task.name}」及其历史报告？`,
+              content: '删除后无法恢复，历史执行记录与净值趋势将一并清除。',
+              okText: '删除',
+              cancelText: '取消',
+              okButtonProps: { danger: true },
+              onOk: () => handleDelete(task),
+            });
+          }
+        };
+
         return (
-          <Space size={4} wrap>
-            <Tooltip title="采集数据并由 AI 生成报告供预览，不会发送邮件">
-              <Button
-                size="small"
-                icon={<ExperimentOutlined />}
-                disabled={disabled}
-                onClick={() => void handleTrigger(task, 'preview')}
-              >
-                试跑预览
-              </Button>
-            </Tooltip>
-            <Popconfirm
-              title={`立即执行「${task.name}」并发送推送？`}
-              okText="立即执行"
-              cancelText="取消"
-              disabled={disabled}
-              onConfirm={() => void handleTrigger(task, 'run')}
-            >
-              <Button
-                size="small"
-                type="primary"
-                ghost
-                icon={<ThunderboltOutlined />}
-                disabled={disabled}
-              >
-                执行
-              </Button>
-            </Popconfirm>
+          <Space size={2} wrap={false}>
             <Button
+              type="link"
               size="small"
-              icon={<HistoryOutlined />}
+              style={{ paddingInline: 6 }}
               onClick={() => setRunsTarget({ task })}
             >
               报告
             </Button>
+            {task.inputs.portfolio?.enabled && (
+              <Tooltip title="记一笔买入/卖出/分红并自动保存重算持仓">
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 6 }}
+                  disabled={busyTaskId === task.id}
+                  onClick={() => setTradeTarget(task)}
+                >
+                  调仓
+                </Button>
+              </Tooltip>
+            )}
             <Button
+              type="link"
               size="small"
-              icon={<EditOutlined />}
+              style={{ paddingInline: 6 }}
               disabled={busyTaskId === task.id}
               onClick={() => {
                 setEditingTask(task);
                 setFormOpen(true);
               }}
-            />
-            <Popconfirm
-              title={`确定删除「${task.name}」及其历史报告？`}
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => void handleDelete(task)}
+            >
+              编辑
+            </Button>
+            <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{ items: menuItems, onClick: handleMenuClick }}
             >
               <Button
                 size="small"
-                danger
-                icon={<DeleteOutlined />}
-                disabled={busyTaskId === task.id}
+                type="text"
+                icon={<EllipsisOutlined />}
+                aria-label={`更多操作 ${task.name}`}
               />
-            </Popconfirm>
+            </Dropdown>
           </Space>
         );
       },
@@ -414,7 +455,7 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
           dataSource={tasks}
           loading={loading}
           size="middle"
-          scroll={{ x: 1000 }}
+          scroll={{ x: 920 }}
           pagination={false}
           locale={{
             emptyText: (
@@ -454,6 +495,42 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
           void loadAll(true);
         }}
       />
+
+      {tradeTarget && (
+        <PortfolioTradeModal
+          open
+          portfolio={
+            tradeTarget.inputs.portfolio ?? { enabled: true, holdings: [] }
+          }
+          aiConfigured={aiReady}
+          modelOverride={tradeTarget.ai.model}
+          confirmText="保存调仓"
+          onClose={() => setTradeTarget(null)}
+          onApply={(nextPortfolio, summary) => {
+            const target = tradeTarget;
+            void (async () => {
+              setBusyTaskId(target.id);
+              try {
+                const payload = payloadFromSummary(target);
+                payload.inputs.portfolio = {
+                  ...nextPortfolio,
+                  enabled: true,
+                };
+                await updateCustomTask(target.id, {
+                  ...payload,
+                  baseRevision: target.revision,
+                });
+                message.success(`已记录调仓：${summary}`);
+                await loadAll(true);
+              } catch (err) {
+                message.error(describeAdminError(err));
+              } finally {
+                setBusyTaskId(null);
+              }
+            })();
+          }}
+        />
+      )}
     </Flex>
   );
 }

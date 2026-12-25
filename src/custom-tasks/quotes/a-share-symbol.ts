@@ -6,6 +6,22 @@ export interface NormalizedAShareSymbol {
   symbol: string;
 }
 
+export const A_SHARE_BENCHMARK_SYMBOLS: readonly NormalizedAShareSymbol[] = [
+  { exchange: 'SH', code: '000001', symbol: 'SH000001' },
+  { exchange: 'SZ', code: '399001', symbol: 'SZ399001' },
+  { exchange: 'SZ', code: '399006', symbol: 'SZ399006' },
+  { exchange: 'SH', code: '000688', symbol: 'SH000688' },
+  { exchange: 'SH', code: '000300', symbol: 'SH000300' },
+];
+
+export const A_SHARE_BENCHMARK_LABELS: Record<string, string> = {
+  SH000001: '上证指数',
+  SZ399001: '深证成指',
+  SZ399006: '创业板指',
+  SH000688: '科创50',
+  SH000300: '沪深300',
+};
+
 /**
  * 根据 6 位 A 股代码规则推断交易所（支持股票与场内 ETF/LOF）。
  *

@@ -93,13 +93,14 @@ export const CUSTOM_TASK_TEMPLATES: readonly CustomTaskTemplate[] = [
           enabled: true,
           mode: 'ai_planned',
           queries: [],
-          maxQueries: 5,
+          maxQueries: 8,
           timeRange: 'day',
           providers: ['tavily', 'deepseek'],
         },
         portfolio: {
           enabled: true,
           cashBalance: 50000,
+          skipNonTradingDays: true,
           holdings: [
             {
               code: '600519',

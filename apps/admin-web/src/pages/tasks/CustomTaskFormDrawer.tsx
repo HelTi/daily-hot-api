@@ -23,6 +23,7 @@ import {
   DeleteOutlined,
   PlusOutlined,
   RobotOutlined,
+  SwapOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type { TableColumnsType } from 'antd';
@@ -55,12 +56,15 @@ import {
   PortfolioImportAiModal,
   PromptCraftAiModal,
 } from './CustomTaskAiAssistModals';
+import { PortfolioTradeModal } from './PortfolioTradeModal';
+import { TRADE_ACTION_LABELS } from './portfolioTradeHelpers';
 import { TaskSchedulePicker } from './TaskSchedulePicker';
 import {
   COMMON_TIMEZONES,
   CUSTOM_TASK_FREQUENCIES,
   DELIVERY_CHANNEL_OPTIONS,
   MAX_PORTFOLIO_HOLDINGS,
+  MAX_WEB_SEARCH_QUERIES,
   QUOTE_PROVIDER_LABELS,
   applyPortfolioQuotePreviewNames,
   applySuggestedHoldingNotes,
@@ -109,6 +113,7 @@ export function CustomTaskFormDrawer({
     useState<AdminCustomTaskQuotePreviewResponse | null>(null);
   const [hintQueriesOpen, setHintQueriesOpen] = useState(false);
   const [importAiOpen, setImportAiOpen] = useState(false);
+  const [tradeOpen, setTradeOpen] = useState(false);
   const [contextAiOpen, setContextAiOpen] = useState(false);
   const [promptAiOpen, setPromptAiOpen] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
@@ -124,6 +129,7 @@ export function CustomTaskFormDrawer({
     setQueriesText(formatQueriesText(initial.inputs.webSearch.queries));
     setHintQueriesOpen(initial.inputs.webSearch.queries.length > 0);
     setImportAiOpen(false);
+    setTradeOpen(false);
     setContextAiOpen(false);
     setPromptAiOpen(false);
     setImportNotice(null);
@@ -384,6 +390,49 @@ export function CustomTaskFormDrawer({
       ),
     },
     {
+      title: '观察价(止损/止盈)',
+      key: 'discipline',
+      width: 152,
+      render: (_, row) => (
+        <Space size={4}>
+          <InputNumber
+            size="small"
+            min={0.001}
+            max={1_000_000}
+            step={0.1}
+            placeholder="止损"
+            value={row.stopLossPrice ?? null}
+            style={{ width: 66 }}
+            onChange={(val) =>
+              handleUpdateHolding(row._index, {
+                stopLossPrice:
+                  typeof val === 'number' && Number.isFinite(val)
+                    ? val
+                    : undefined,
+              })
+            }
+          />
+          <InputNumber
+            size="small"
+            min={0.001}
+            max={1_000_000}
+            step={0.1}
+            placeholder="止盈"
+            value={row.takeProfitPrice ?? null}
+            style={{ width: 66 }}
+            onChange={(val) =>
+              handleUpdateHolding(row._index, {
+                takeProfitPrice:
+                  typeof val === 'number' && Number.isFinite(val)
+                    ? val
+                    : undefined,
+              })
+            }
+          />
+        </Space>
+      ),
+    },
+    {
       title: '备注',
       key: 'note',
       render: (_, row) => (
@@ -560,7 +609,7 @@ export function CustomTaskFormDrawer({
     <Drawer
       title={isCreate ? '新建自定义定时任务' : `编辑任务 · ${editingTask.name}`}
       open={open}
-      width={860}
+      width={940}
       onClose={onClose}
       destroyOnHidden
       footer={
@@ -786,7 +835,7 @@ export function CustomTaskFormDrawer({
               {portfolio.enabled && (
                 <Flex vertical gap={10}>
                   <Flex justify="space-between" align="center" wrap gap={8}>
-                    <Space size={8}>
+                    <Space size={8} wrap>
                       <Typography.Text type="secondary">
                         现金及货基（元，可选）
                       </Typography.Text>
@@ -799,6 +848,7 @@ export function CustomTaskFormDrawer({
                         onChange={(val) =>
                           updatePortfolio((current) => {
                             const next: CustomTaskPortfolioInput = {
+                              ...current,
                               enabled: current.enabled,
                               holdings: current.holdings,
                             };
@@ -807,14 +857,43 @@ export function CustomTaskFormDrawer({
                               Number.isFinite(val)
                             ) {
                               next.cashBalance = val;
+                            } else {
+                              delete next.cashBalance;
                             }
                             return next;
                           })
                         }
-                        style={{ width: 140 }}
+                        style={{ width: 130 }}
                       />
+                      <Tooltip title="开启后，定时调度在法定节假日等 A 股休市日会自动跳过推送，避免浪费额度">
+                        <Space size={4}>
+                          <Switch
+                            size="small"
+                            checked={Boolean(portfolio.skipNonTradingDays)}
+                            onChange={(skipNonTradingDays) =>
+                              updatePortfolio((current) => ({
+                                ...current,
+                                skipNonTradingDays,
+                              }))
+                            }
+                          />
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12 }}
+                          >
+                            仅交易日自动执行
+                          </Typography.Text>
+                        </Space>
+                      </Tooltip>
                     </Space>
                     <Space wrap>
+                      <Button
+                        size="small"
+                        icon={<SwapOutlined />}
+                        onClick={() => setTradeOpen(true)}
+                      >
+                        记一笔调仓
+                      </Button>
                       <Tooltip title={aiDisabledTooltip}>
                         <span>
                           <Button
@@ -874,11 +953,74 @@ export function CustomTaskFormDrawer({
                       size="small"
                       bordered
                       pagination={false}
-                      scroll={{ x: 740 }}
+                      scroll={{ x: 880 }}
                       columns={holdingColumns}
                       dataSource={portfolioHoldingRows}
                     />
                   )}
+
+                  {portfolio.recentTrades &&
+                    portfolio.recentTrades.length > 0 && (
+                      <Collapse
+                        ghost
+                        size="small"
+                        items={[
+                          {
+                            key: 'recent-trades',
+                            label: (
+                              <Typography.Text
+                                type="secondary"
+                                style={{ fontSize: 12 }}
+                              >
+                                近期调仓记录（{portfolio.recentTrades.length}{' '}
+                                条，盘后复盘自动参考）
+                              </Typography.Text>
+                            ),
+                            children: (
+                              <Flex vertical gap={4}>
+                                {portfolio.recentTrades.slice(0, 6).map((t) => (
+                                  <Typography.Text
+                                    key={t.id}
+                                    type="secondary"
+                                    style={{ fontSize: 12 }}
+                                  >
+                                    [{t.date}] {TRADE_ACTION_LABELS[t.action]}{' '}
+                                    {t.name || t.code || ''}
+                                    {t.shares !== undefined
+                                      ? ` ${t.shares}股`
+                                      : ''}
+                                    {t.price !== undefined
+                                      ? ` @¥${t.price}`
+                                      : ''}
+                                    {t.amount !== undefined
+                                      ? ` ¥${t.amount}`
+                                      : ''}
+                                    {t.note ? `（${t.note}）` : ''}
+                                  </Typography.Text>
+                                ))}
+                                <div>
+                                  <Button
+                                    size="small"
+                                    type="link"
+                                    danger
+                                    style={{ padding: 0, height: 'auto' }}
+                                    onClick={() =>
+                                      updatePortfolio((current) => {
+                                        const next = { ...current };
+                                        delete next.recentTrades;
+                                        return next;
+                                      })
+                                    }
+                                  >
+                                    清空调仓记录
+                                  </Button>
+                                </div>
+                              </Flex>
+                            ),
+                          },
+                        ]}
+                      />
+                    )}
 
                   {quoteError && (
                     <Alert
@@ -891,6 +1033,52 @@ export function CustomTaskFormDrawer({
 
                   {quotePreview && (
                     <Flex vertical gap={8}>
+                      {quotePreview.disciplineAlerts &&
+                        quotePreview.disciplineAlerts.length > 0 && (
+                          <Alert
+                            type="error"
+                            showIcon
+                            title="触发持仓观察位纪律预警"
+                            description={quotePreview.disciplineAlerts
+                              .map((a) => a.message)
+                              .join('；')}
+                          />
+                        )}
+                      {quotePreview.benchmarks &&
+                        quotePreview.benchmarks.length > 0 && (
+                          <Space wrap size={6}>
+                            <Typography.Text
+                              type="secondary"
+                              style={{ fontSize: 12 }}
+                            >
+                              大盘基准：
+                            </Typography.Text>
+                            {quotePreview.benchmarks.map((b) => (
+                              <Tag
+                                key={b.symbol}
+                                color={
+                                  b.changePercent === undefined ||
+                                  b.changePercent === 0
+                                    ? 'default'
+                                    : b.changePercent > 0
+                                      ? 'red'
+                                      : 'green'
+                                }
+                              >
+                                {b.name} {formatSignedPercent(b.changePercent)}
+                              </Tag>
+                            ))}
+                            {quotePreview.excessDayReturnVsHs300 !==
+                              undefined && (
+                              <Tag color="blue">
+                                相对沪深300{' '}
+                                {formatSignedPercent(
+                                  quotePreview.excessDayReturnVsHs300,
+                                )}
+                              </Tag>
+                            )}
+                          </Space>
+                        )}
                       <Alert
                         type={
                           quotePreview.missingCodes.length > 0
@@ -1149,8 +1337,8 @@ export function CustomTaskFormDrawer({
                                   type="secondary"
                                   style={{ fontSize: 12 }}
                                 >
-                                  每行一条（最多 6 条，支持 {'{{today}}'} /{' '}
-                                  {'{{yesterday}}'}
+                                  每行一条（最多 {MAX_WEB_SEARCH_QUERIES}{' '}
+                                  条，支持 {'{{today}}'} / {'{{yesterday}}'}
                                   ）。用于提示额外关注方向，并在 AI
                                   拆词失败时自动兜底。
                                 </Typography.Text>
@@ -1193,7 +1381,8 @@ export function CustomTaskFormDrawer({
                         style={{ fontSize: 12 }}
                       >
                         搜索关键词（每行一条，支持 {'{{today}}'} /{' '}
-                        {'{{yesterday}}'} 变量，最多 6 条）
+                        {'{{yesterday}}'} 变量，最多 {MAX_WEB_SEARCH_QUERIES}{' '}
+                        条）
                       </Typography.Text>
                       <Input.TextArea
                         rows={3}
@@ -1222,7 +1411,7 @@ export function CustomTaskFormDrawer({
                       </Typography.Text>
                       <InputNumber
                         min={1}
-                        max={6}
+                        max={MAX_WEB_SEARCH_QUERIES}
                         value={payload.inputs.webSearch.maxQueries}
                         onChange={(val) =>
                           setPayload((prev) => ({
@@ -1518,6 +1707,7 @@ export function CustomTaskFormDrawer({
             );
             truncatedCount = merged.truncatedCount;
             const next: CustomTaskPortfolioInput = {
+              ...current,
               enabled: true,
               holdings: merged.holdings,
             };
@@ -1574,6 +1764,22 @@ export function CustomTaskFormDrawer({
               },
             };
           });
+        }}
+      />
+
+      <PortfolioTradeModal
+        open={tradeOpen}
+        portfolio={portfolio}
+        aiConfigured={aiConfigured}
+        modelOverride={payload.ai.model}
+        onClose={() => setTradeOpen(false)}
+        onApply={(nextPortfolio, summary) => {
+          updatePortfolio(() => ({ ...nextPortfolio, enabled: true }));
+          if (summary) {
+            setImportNotice(
+              `已应用调仓（记得点击底部「保存修改」）：${summary}`,
+            );
+          }
         }}
       />
 

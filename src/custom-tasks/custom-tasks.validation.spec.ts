@@ -271,5 +271,55 @@ describe('custom-tasks.validation', () => {
         includePreviousSummary: false,
       }),
     ).toMatchObject({ ok: false });
+
+    expect(
+      validateCustomTaskAiAssistRequest({
+        scope: 'trade',
+        rawText: '今天 158 卖了 200 股乐鑫科技',
+        portfolio: {
+          cashBalance: 50000,
+          holdings: [
+            {
+              code: '688018',
+              shares: 1000,
+              costPrice: 165.31,
+              stopLossPrice: 150,
+              takeProfitPrice: 210,
+            },
+          ],
+        },
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        scope: 'trade',
+        rawText: '今天 158 卖了 200 股乐鑫科技',
+        portfolio: {
+          cashBalance: 50000,
+          holdings: [
+            {
+              code: '688018',
+              exchange: 'SH',
+              stopLossPrice: 150,
+              takeProfitPrice: 210,
+            },
+          ],
+        },
+      },
+    });
+    const ok15 = structuredClone(CUSTOM_TASK_TEMPLATES[1].payload);
+    ok15.inputs.webSearch.maxQueries = 15;
+    expect(validateCustomTaskPayload(ok15, knownSources, now)).toMatchObject({
+      ok: true,
+    });
+
+    const over15 = structuredClone(CUSTOM_TASK_TEMPLATES[1].payload);
+    over15.inputs.webSearch.maxQueries = 16;
+    expect(validateCustomTaskPayload(over15, knownSources, now)).toMatchObject({
+      ok: false,
+      fieldErrors: expect.arrayContaining([
+        expect.objectContaining({ field: 'inputs.webSearch.maxQueries' }),
+      ]),
+    });
   });
 });

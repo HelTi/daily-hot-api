@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  Collapse,
   Descriptions,
   Drawer,
   Empty,
@@ -18,17 +19,20 @@ import type { TableColumnsType } from 'antd';
 import { ReloadOutlined, SyncOutlined } from '@ant-design/icons';
 import type {
   CustomTaskDeliveryChannel,
+  CustomTaskPortfolioHistoryPoint,
   CustomTaskRunDetail,
   CustomTaskRunItem,
   CustomTaskSummary,
 } from '@contracts';
 import {
   describeAdminError,
+  getCustomTaskPortfolioHistory,
   getCustomTaskRunDetail,
   listCustomTaskRuns,
 } from '../../api/admin';
 import { formatDateTime, formatDuration } from '../../utils/format';
 import { MarkdownContent } from './MarkdownContent';
+import { PortfolioHistoryChart } from './PortfolioHistoryChart';
 import {
   DELIVERY_CHANNEL_LABELS,
   QUOTE_PROVIDER_LABELS,
@@ -62,6 +66,9 @@ export function CustomTaskRunsDrawer({
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [detail, setDetail] = useState<CustomTaskRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [historyPoints, setHistoryPoints] = useState<
+    CustomTaskPortfolioHistoryPoint[]
+  >([]);
 
   const loadRuns = useCallback(async (taskId: string, silent = false) => {
     if (!silent) setLoading(true);
@@ -73,6 +80,15 @@ export function CustomTaskRunsDrawer({
       if (!silent) setError(describeAdminError(err));
     } finally {
       if (!silent) setLoading(false);
+    }
+  }, []);
+
+  const loadHistory = useCallback(async (taskId: string) => {
+    try {
+      const res = await getCustomTaskPortfolioHistory(taskId);
+      setHistoryPoints(res.points);
+    } catch {
+      setHistoryPoints([]);
     }
   }, []);
 
@@ -96,12 +112,18 @@ export function CustomTaskRunsDrawer({
       setRuns([]);
       setSelectedRunId(null);
       setDetail(null);
+      setHistoryPoints([]);
       return;
     }
     setSelectedRunId(initialRunId ?? null);
     setDetail(null);
     void loadRuns(task.id);
-  }, [initialRunId, loadRuns, task]);
+    if (task.inputs.portfolio?.enabled) {
+      void loadHistory(task.id);
+    } else {
+      setHistoryPoints([]);
+    }
+  }, [initialRunId, loadHistory, loadRuns, task]);
 
   useEffect(() => {
     if (!task || !selectedRunId) {
@@ -199,6 +221,10 @@ export function CustomTaskRunsDrawer({
     >
       <Flex vertical gap={16}>
         {error && <Alert type="error" showIcon title={error} />}
+
+        {task?.inputs.portfolio?.enabled && historyPoints.length > 0 && (
+          <PortfolioHistoryChart points={historyPoints} />
+        )}
 
         <Table<CustomTaskRunItem>
           rowKey="runId"
@@ -387,6 +413,52 @@ export function CustomTaskRunsDrawer({
                         title={`部分标的行情暂缺：${detail.portfolioSnapshot.missingCodes.join(', ')}`}
                       />
                     )}
+                    {detail.portfolioSnapshot.disciplineAlerts &&
+                      detail.portfolioSnapshot.disciplineAlerts.length > 0 && (
+                        <Alert
+                          type="error"
+                          showIcon
+                          title="触发持仓观察位纪律预警"
+                          description={detail.portfolioSnapshot.disciplineAlerts
+                            .map((a) => a.message)
+                            .join('；')}
+                        />
+                      )}
+                    {detail.portfolioSnapshot.benchmarks &&
+                      detail.portfolioSnapshot.benchmarks.length > 0 && (
+                        <Space wrap size={6}>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12 }}
+                          >
+                            大盘基准：
+                          </Typography.Text>
+                          {detail.portfolioSnapshot.benchmarks.map((b) => (
+                            <Tag
+                              key={b.symbol}
+                              color={
+                                b.changePercent === undefined ||
+                                b.changePercent === 0
+                                  ? 'default'
+                                  : b.changePercent > 0
+                                    ? 'red'
+                                    : 'green'
+                              }
+                            >
+                              {b.name} {formatSignedPercent(b.changePercent)}
+                            </Tag>
+                          ))}
+                          {detail.portfolioSnapshot.excessDayReturnVsHs300 !==
+                            undefined && (
+                            <Tag color="blue">
+                              相对沪深300{' '}
+                              {formatSignedPercent(
+                                detail.portfolioSnapshot.excessDayReturnVsHs300,
+                              )}
+                            </Tag>
+                          )}
+                        </Space>
+                      )}
                     <Descriptions size="small" column={2} bordered>
                       <Descriptions.Item label="股票市值">
                         {formatCurrencyYuan(
@@ -399,16 +471,100 @@ export function CustomTaskRunsDrawer({
                         )}
                       </Descriptions.Item>
                       <Descriptions.Item label="当日预估盈亏">
-                        {detail.portfolioSnapshot.totalDayPnl !== undefined
-                          ? `${formatCurrencyYuan(detail.portfolioSnapshot.totalDayPnl, true)} (${formatSignedPercent(detail.portfolioSnapshot.totalDayPnlPercent)})`
-                          : '—'}
+                        <Typography.Text
+                          strong
+                          style={{
+                            color:
+                              detail.portfolioSnapshot.totalDayPnl ===
+                                undefined ||
+                              detail.portfolioSnapshot.totalDayPnl === 0
+                                ? undefined
+                                : detail.portfolioSnapshot.totalDayPnl > 0
+                                  ? '#cf1322'
+                                  : '#15803d',
+                          }}
+                        >
+                          {detail.portfolioSnapshot.totalDayPnl !== undefined
+                            ? `${formatCurrencyYuan(detail.portfolioSnapshot.totalDayPnl, true)} (${formatSignedPercent(detail.portfolioSnapshot.totalDayPnlPercent)})`
+                            : '—'}
+                        </Typography.Text>
                       </Descriptions.Item>
                       <Descriptions.Item label="持仓累计盈亏">
-                        {detail.portfolioSnapshot.totalPnl !== undefined
-                          ? `${formatCurrencyYuan(detail.portfolioSnapshot.totalPnl, true)} (${formatSignedPercent(detail.portfolioSnapshot.totalPnlPercent)})`
-                          : '—'}
+                        <Typography.Text
+                          strong
+                          style={{
+                            color:
+                              detail.portfolioSnapshot.totalPnl === undefined ||
+                              detail.portfolioSnapshot.totalPnl === 0
+                                ? undefined
+                                : detail.portfolioSnapshot.totalPnl > 0
+                                  ? '#cf1322'
+                                  : '#15803d',
+                          }}
+                        >
+                          {detail.portfolioSnapshot.totalPnl !== undefined
+                            ? `${formatCurrencyYuan(detail.portfolioSnapshot.totalPnl, true)} (${formatSignedPercent(detail.portfolioSnapshot.totalPnlPercent)})`
+                            : '—'}
+                        </Typography.Text>
                       </Descriptions.Item>
                     </Descriptions>
+                    {detail.portfolioSnapshot.announcements &&
+                      detail.portfolioSnapshot.announcements.length > 0 && (
+                        <Collapse
+                          size="small"
+                          ghost
+                          items={[
+                            {
+                              key: 'anns',
+                              label: (
+                                <Typography.Text
+                                  strong
+                                  style={{ fontSize: 12 }}
+                                >
+                                  直采个股公告（
+                                  {
+                                    detail.portfolioSnapshot.announcements
+                                      .length
+                                  }{' '}
+                                  条，不占搜索配额）
+                                </Typography.Text>
+                              ),
+                              children: (
+                                <List
+                                  size="small"
+                                  dataSource={
+                                    detail.portfolioSnapshot.announcements
+                                  }
+                                  renderItem={(ann) => (
+                                    <List.Item style={{ padding: '4px 0' }}>
+                                      <Space size={6} wrap>
+                                        <Tag>{ann.stockName}</Tag>
+                                        <Typography.Text
+                                          type="secondary"
+                                          style={{ fontSize: 12 }}
+                                        >
+                                          {ann.publishedAt}
+                                        </Typography.Text>
+                                        {isSafeHttpUrl(ann.url) ? (
+                                          <a
+                                            href={ann.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                          >
+                                            {ann.title}
+                                          </a>
+                                        ) : (
+                                          <span>{ann.title}</span>
+                                        )}
+                                      </Space>
+                                    </List.Item>
+                                  )}
+                                />
+                              ),
+                            },
+                          ]}
+                        />
+                      )}
                   </Flex>
                 </Card>
               )}

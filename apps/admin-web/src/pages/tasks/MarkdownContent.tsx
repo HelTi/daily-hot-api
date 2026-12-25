@@ -71,6 +71,24 @@ function renderLinesWithBreak(
   return output;
 }
 
+function inlineNodesText(nodes: MarkdownInlineNode[]): string {
+  return nodes
+    .map((node) => (node.type === 'link' ? node.label : node.text))
+    .join('')
+    .trim();
+}
+
+function getSignedCellColor(
+  headerText: string,
+  cellText: string,
+): string | undefined {
+  if (!/(涨跌|盈亏)/.test(headerText)) return undefined;
+  const trimmed = cellText.trim();
+  if (/^\+\s*¥?\s*\d/.test(trimmed)) return '#cf1322';
+  if (/^-\s*¥?\s*\d/.test(trimmed)) return '#15803d';
+  return undefined;
+}
+
 export function MarkdownContent({ content, style }: MarkdownContentProps) {
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
 
@@ -162,29 +180,41 @@ export function MarkdownContent({ content, style }: MarkdownContentProps) {
                   <tbody>
                     {block.rows.map((row, rowIdx) => (
                       <tr key={`${key}-r-${rowIdx}`}>
-                        {row.map((cell, colIdx) => (
-                          <td
-                            key={`${key}-r-${rowIdx}-c-${colIdx}`}
-                            style={{
-                              padding: '7px 10px',
-                              border: '1px solid #e5e7eb',
-                              verticalAlign: 'top',
-                              whiteSpace:
-                                colIdx === block.headers.length - 1
-                                  ? 'normal'
-                                  : 'nowrap',
-                              minWidth:
-                                colIdx === block.headers.length - 1
-                                  ? 160
-                                  : undefined,
-                            }}
-                          >
-                            {renderInlineNodes(
-                              cell,
-                              `${key}-r-${rowIdx}-c-${colIdx}`,
-                            )}
-                          </td>
-                        ))}
+                        {row.map((cell, colIdx) => {
+                          const headerText = inlineNodesText(
+                            block.headers[colIdx] ?? [],
+                          );
+                          const signedColor = getSignedCellColor(
+                            headerText,
+                            inlineNodesText(cell),
+                          );
+                          return (
+                            <td
+                              key={`${key}-r-${rowIdx}-c-${colIdx}`}
+                              style={{
+                                padding: '7px 10px',
+                                border: '1px solid #e5e7eb',
+                                verticalAlign: 'top',
+                                whiteSpace:
+                                  colIdx === block.headers.length - 1
+                                    ? 'normal'
+                                    : 'nowrap',
+                                minWidth:
+                                  colIdx === block.headers.length - 1
+                                    ? 160
+                                    : undefined,
+                                ...(signedColor
+                                  ? { color: signedColor, fontWeight: 500 }
+                                  : {}),
+                              }}
+                            >
+                              {renderInlineNodes(
+                                cell,
+                                `${key}-r-${rowIdx}-c-${colIdx}`,
+                              )}
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>

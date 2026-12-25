@@ -16,7 +16,7 @@ export const MAX_CUSTOM_TASKS = 30;
 export const MAX_PRIVATE_CONTEXT_CHARS = 8000;
 export const MAX_AI_PROMPT_CHARS = 4000;
 export const MAX_HOT_SOURCES_PER_TASK = 10;
-export const MAX_WEB_SEARCH_QUERIES = 6;
+export const MAX_WEB_SEARCH_QUERIES = 15;
 export const MAX_PORTFOLIO_HOLDINGS = 25;
 export const DEFAULT_CUSTOM_TASK_TIMEZONE = 'Asia/Shanghai';
 
@@ -86,7 +86,39 @@ const portfolioHoldingSchema = z
       .min(0, '参考仓位不能为负数')
       .max(100, '参考仓位不能超过 100%')
       .optional(),
+    stopLossPrice: z
+      .number()
+      .finite('止损观察价必须是合法数字')
+      .gt(0, '止损观察价须大于 0')
+      .max(1_000_000, '止损观察价过高')
+      .optional(),
+    takeProfitPrice: z
+      .number()
+      .finite('止盈观察价必须是合法数字')
+      .gt(0, '止盈观察价须大于 0')
+      .max(1_000_000, '止盈观察价过高')
+      .optional(),
     note: z.string().trim().max(120, '备注最多 120 字').optional(),
+  })
+  .strict();
+
+const MAX_RECENT_PORTFOLIO_TRADES = 20;
+
+const portfolioTradeRecordSchema = z
+  .object({
+    id: z.string().trim().min(1).max(64),
+    date: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, '交易日期须为 YYYY-MM-DD'),
+    action: z.enum(['buy', 'sell', 'dividend', 'cash_in', 'cash_out']),
+    code: z.string().trim().max(16).optional(),
+    exchange: z.enum(['SH', 'SZ', 'BJ']).optional(),
+    name: z.string().trim().max(32).optional(),
+    shares: z.number().finite().min(0).max(1_000_000_000).optional(),
+    price: z.number().finite().gt(0).max(1_000_000).optional(),
+    amount: z.number().finite().min(0).max(1_000_000_000).optional(),
+    note: z.string().trim().max(120).optional(),
   })
   .strict();
 
@@ -98,6 +130,14 @@ const portfolioInputSchema = z
       .finite('现金余额必须是合法数字')
       .min(0, '现金余额不能为负数')
       .max(1_000_000_000, '现金余额过大')
+      .optional(),
+    skipNonTradingDays: z.boolean().optional(),
+    recentTrades: z
+      .array(portfolioTradeRecordSchema)
+      .max(
+        MAX_RECENT_PORTFOLIO_TRADES,
+        `最多保留 ${MAX_RECENT_PORTFOLIO_TRADES} 条近期调仓记录`,
+      )
       .optional(),
     holdings: z
       .array(portfolioHoldingSchema)
@@ -161,6 +201,12 @@ export function validatePortfolioInput(
       ...(item.weightPercent !== undefined
         ? { weightPercent: item.weightPercent }
         : {}),
+      ...(item.stopLossPrice !== undefined
+        ? { stopLossPrice: item.stopLossPrice }
+        : {}),
+      ...(item.takeProfitPrice !== undefined
+        ? { takeProfitPrice: item.takeProfitPrice }
+        : {}),
       ...(item.note ? { note: item.note } : {}),
     });
   });
@@ -182,6 +228,12 @@ export function validatePortfolioInput(
       enabled: data.enabled,
       ...(data.cashBalance !== undefined
         ? { cashBalance: data.cashBalance }
+        : {}),
+      ...(data.skipNonTradingDays !== undefined
+        ? { skipNonTradingDays: data.skipNonTradingDays }
+        : {}),
+      ...(data.recentTrades && data.recentTrades.length > 0
+        ? { recentTrades: data.recentTrades }
         : {}),
       holdings: normalizedHoldings,
     },
@@ -565,10 +617,34 @@ const aiAssistPromptRequestSchema = z
   })
   .strict();
 
+const aiAssistTradeRequestSchema = z
+  .object({
+    scope: z.literal('trade'),
+    rawText: z
+      .string()
+      .trim()
+      .min(1, '请先输入调仓描述')
+      .max(2000, '调仓描述最多 2000 字'),
+    portfolio: z
+      .object({
+        cashBalance: z
+          .number()
+          .finite('现金余额必须是合法数字')
+          .min(0, '现金余额不能为负数')
+          .max(1_000_000_000, '现金余额过大')
+          .optional(),
+        holdings: z.array(z.unknown()).default([]),
+      })
+      .strict(),
+    model: z.string().trim().max(128, '模型标识最多 128 字').optional(),
+  })
+  .strict();
+
 const aiAssistRequestSchema = z.discriminatedUnion('scope', [
   aiAssistPortfolioRequestSchema,
   aiAssistContextRequestSchema,
   aiAssistPromptRequestSchema,
+  aiAssistTradeRequestSchema,
 ]);
 
 export function validateCustomTaskAiAssistRequest(
@@ -619,6 +695,36 @@ export function validateCustomTaskAiAssistRequest(
         scope: 'context',
         ...(data.taskName ? { taskName: data.taskName } : {}),
         ...(data.privateContext ? { privateContext: data.privateContext } : {}),
+        portfolio: {
+          ...(portfolioCheck.value.cashBalance !== undefined
+            ? { cashBalance: portfolioCheck.value.cashBalance }
+            : {}),
+          holdings: portfolioCheck.value.holdings,
+        },
+        ...(data.model ? { model: data.model } : {}),
+      },
+    };
+  }
+
+  if (data.scope === 'trade') {
+    const portfolioCheck = validatePortfolioInput(
+      {
+        enabled: true,
+        ...(data.portfolio.cashBalance !== undefined
+          ? { cashBalance: data.portfolio.cashBalance }
+          : {}),
+        holdings: data.portfolio.holdings,
+      },
+      { allowEmpty: true, fieldPrefix: 'portfolio' },
+    );
+    if (!portfolioCheck.ok) {
+      return portfolioCheck;
+    }
+    return {
+      ok: true,
+      value: {
+        scope: 'trade',
+        rawText: data.rawText,
         portfolio: {
           ...(portfolioCheck.value.cashBalance !== undefined
             ? { cashBalance: portfolioCheck.value.cashBalance }

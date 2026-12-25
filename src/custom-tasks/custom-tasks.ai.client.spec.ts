@@ -1,4 +1,7 @@
-import { CustomTasksAiClient } from './custom-tasks.ai.client';
+import {
+  CustomTasksAiClient,
+  selectBalancedSearchResults,
+} from './custom-tasks.ai.client';
 
 type OpenAiCreateMock = (
   body: unknown,
@@ -454,5 +457,82 @@ describe('CustomTasksAiClient', () => {
     expect(promptCall[0].messages[0].content).toContain(
       '无需重复输出整张持仓表格',
     );
+  });
+
+  it('parses natural language trades without letting AI compute final balances', async () => {
+    const createMock = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              trades: [
+                {
+                  action: 'sell',
+                  code: '688018',
+                  exchange: 'sh',
+                  name: '乐鑫科技',
+                  shares: '200股',
+                  price: '158',
+                  date: '2026-12-25',
+                },
+                {
+                  action: 'dividend',
+                  code: '600519',
+                  name: '贵州茅台',
+                  amount: '1500元',
+                },
+              ],
+              warnings: [],
+            }),
+          },
+        },
+      ],
+    });
+    const client = buildClient(createMock);
+    const res = await client.parseTradeText({
+      rawText: '今天158卖了200股乐鑫科技，茅台分红1500元',
+      holdings: [
+        { code: '688018', exchange: 'SH', name: '乐鑫科技', shares: 1000 },
+      ],
+      cashBalance: 50000,
+      today: '2026-12-25',
+    });
+
+    expect(res.trades).toEqual([
+      {
+        action: 'sell',
+        code: '688018',
+        exchange: 'SH',
+        name: '乐鑫科技',
+        shares: 200,
+        price: 158,
+        date: '2026-12-25',
+      },
+      {
+        action: 'dividend',
+        code: '600519',
+        name: '贵州茅台',
+        amount: 1500,
+        date: '2026-12-25',
+      },
+    ]);
+  });
+
+  it('balances search results round-robin across queries when capped', () => {
+    const candidates = [
+      { query: 'q1', provider: 'tavily', title: 'q1-1', snippet: '' },
+      { query: 'q1', provider: 'tavily', title: 'q1-2', snippet: '' },
+      { query: 'q1', provider: 'tavily', title: 'q1-3', snippet: '' },
+      { query: 'q2', provider: 'tavily', title: 'q2-1', snippet: '' },
+      { query: 'q2', provider: 'tavily', title: 'q2-2', snippet: '' },
+      { query: 'q3', provider: 'tavily', title: 'q3-1', snippet: '' },
+    ];
+    const picked = selectBalancedSearchResults(candidates, 4);
+    expect(picked.map((item) => item.title)).toEqual([
+      'q1-1',
+      'q2-1',
+      'q3-1',
+      'q1-2',
+    ]);
   });
 });

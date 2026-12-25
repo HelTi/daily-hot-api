@@ -62,6 +62,89 @@ export interface AShareQuote {
   provider: AShareQuoteProviderName;
 }
 
+export type CustomTaskPortfolioTradeAction =
+  'buy' | 'sell' | 'dividend' | 'cash_in' | 'cash_out';
+
+export interface CustomTaskPortfolioTradeRecord {
+  id: string;
+  date: string;
+  action: CustomTaskPortfolioTradeAction;
+  code?: string;
+  exchange?: AShareExchange;
+  name?: string;
+  shares?: number;
+  price?: number;
+  amount?: number;
+  note?: string;
+}
+
+export interface CustomTaskPortfolioBenchmarkQuote {
+  symbol: string;
+  name: string;
+  price?: number;
+  change?: number;
+  changePercent?: number;
+  quoteTime?: string;
+  provider?: AShareQuoteProviderName;
+}
+
+export interface CustomTaskPortfolioAnnouncement {
+  symbol: string;
+  code: string;
+  stockName: string;
+  title: string;
+  publishedAt: string;
+  category?: string;
+  url?: string;
+  source: 'eastmoney';
+}
+
+export interface CustomTaskPortfolioDisciplineAlert {
+  symbol: string;
+  code: string;
+  name: string;
+  kind: 'stop_loss' | 'take_profit';
+  price: number;
+  triggerPrice: number;
+  diffPercent: number;
+  message: string;
+}
+
+export interface CustomTaskPortfolioHistoryPoint {
+  date: string;
+  runId: string;
+  trigger: CustomTaskRunTrigger;
+  fetchedAt: string;
+  totalAssetValue?: number;
+  totalMarketValue?: number;
+  cashBalance?: number;
+  totalPnl?: number;
+  totalPnlPercent?: number;
+  totalDayPnl?: number;
+  totalDayPnlPercent?: number;
+  hs300ChangePercent?: number;
+  shIndexChangePercent?: number;
+}
+
+export interface AdminCustomTaskPortfolioHistoryResponse {
+  points: CustomTaskPortfolioHistoryPoint[];
+}
+
+export interface CustomTaskAiAssistTradeDraft {
+  action: CustomTaskPortfolioTradeAction;
+  code?: string;
+  exchange?: AShareExchange;
+  symbol?: string;
+  name?: string;
+  verifiedName?: string;
+  shares?: number;
+  price?: number;
+  amount?: number;
+  date?: string;
+  note?: string;
+  warning?: string;
+}
+
 export interface CustomTaskPortfolioHolding {
   code: string;
   exchange?: AShareExchange;
@@ -69,12 +152,16 @@ export interface CustomTaskPortfolioHolding {
   shares?: number;
   costPrice?: number;
   weightPercent?: number;
+  stopLossPrice?: number;
+  takeProfitPrice?: number;
   note?: string;
 }
 
 export interface CustomTaskPortfolioInput {
   enabled: boolean;
   cashBalance?: number;
+  skipNonTradingDays?: boolean;
+  recentTrades?: CustomTaskPortfolioTradeRecord[];
   holdings: CustomTaskPortfolioHolding[];
 }
 
@@ -86,13 +173,21 @@ export interface CustomTaskPortfolioHoldingSnapshot {
   shares?: number;
   costPrice?: number;
   weightPercent?: number;
+  stopLossPrice?: number;
+  takeProfitPrice?: number;
   note?: string;
   quoteStatus: 'ok' | 'unavailable';
   provider?: AShareQuoteProviderName;
   price?: number;
   prevClose?: number;
+  open?: number;
+  high?: number;
+  low?: number;
   change?: number;
   changePercent?: number;
+  amplitudePercent?: number;
+  amountYuan?: number;
+  turnoverPercent?: number;
   quoteTime?: string;
   marketValue?: number;
   costValue?: number;
@@ -115,6 +210,10 @@ export interface CustomTaskPortfolioSnapshot {
   totalDayPnlPercent?: number;
   totalPnl?: number;
   totalPnlPercent?: number;
+  benchmarks?: CustomTaskPortfolioBenchmarkQuote[];
+  excessDayReturnVsHs300?: number;
+  announcements?: CustomTaskPortfolioAnnouncement[];
+  disciplineAlerts?: CustomTaskPortfolioDisciplineAlert[];
   markdownTable: string;
 }
 
@@ -345,6 +444,15 @@ export type AdminCustomTaskAiAssistRequest =
       hasWebSearch: boolean;
       includePreviousSummary: boolean;
       model?: string;
+    }
+  | {
+      scope: 'trade';
+      rawText: string;
+      portfolio: {
+        cashBalance?: number;
+        holdings: CustomTaskPortfolioHolding[];
+      };
+      model?: string;
     };
 
 export interface AdminCustomTaskAiAssistPortfolioResponse {
@@ -369,7 +477,15 @@ export interface AdminCustomTaskAiAssistPromptResponse {
   usedModel: string;
 }
 
+export interface AdminCustomTaskAiAssistTradeResponse {
+  scope: 'trade';
+  trades: CustomTaskAiAssistTradeDraft[];
+  warnings: string[];
+  usedModel: string;
+}
+
 export type AdminCustomTaskAiAssistResponse =
   | AdminCustomTaskAiAssistPortfolioResponse
   | AdminCustomTaskAiAssistContextResponse
-  | AdminCustomTaskAiAssistPromptResponse;
+  | AdminCustomTaskAiAssistPromptResponse
+  | AdminCustomTaskAiAssistTradeResponse;

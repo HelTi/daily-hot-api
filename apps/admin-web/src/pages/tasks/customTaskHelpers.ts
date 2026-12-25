@@ -13,6 +13,7 @@ import type {
 import type { ScheduleFrequency } from './TaskSchedulePicker';
 
 export const MAX_PORTFOLIO_HOLDINGS = 25;
+export const MAX_WEB_SEARCH_QUERIES = 15;
 const MAX_PORTFOLIO_HOLDING_NAME_LENGTH = 32;
 
 export const DELIVERY_CHANNEL_OPTIONS: ReadonlyArray<{
@@ -170,6 +171,12 @@ export function normalizePortfolioInput(
   return {
     enabled: Boolean(raw.enabled),
     ...(raw.cashBalance !== undefined ? { cashBalance: raw.cashBalance } : {}),
+    ...(raw.skipNonTradingDays !== undefined
+      ? { skipNonTradingDays: Boolean(raw.skipNonTradingDays) }
+      : {}),
+    ...(raw.recentTrades && raw.recentTrades.length > 0
+      ? { recentTrades: raw.recentTrades.map((t) => ({ ...t })) }
+      : {}),
     holdings: (raw.holdings ?? []).map((item) => ({ ...item })),
   };
 }
@@ -257,6 +264,12 @@ export function patchPortfolioHolding(
   if (merged.costPrice !== undefined) next.costPrice = merged.costPrice;
   if (merged.weightPercent !== undefined) {
     next.weightPercent = merged.weightPercent;
+  }
+  if (merged.stopLossPrice !== undefined) {
+    next.stopLossPrice = merged.stopLossPrice;
+  }
+  if (merged.takeProfitPrice !== undefined) {
+    next.takeProfitPrice = merged.takeProfitPrice;
   }
   if (merged.note !== undefined) next.note = merged.note;
   return next;
@@ -496,6 +509,12 @@ export function validateCustomTaskDraft(
     payload.inputs.webSearch.queries.length === 0
   ) {
     return '固定关键词搜索模式下请至少填写 1 条搜索词';
+  }
+  if (
+    payload.inputs.webSearch.enabled &&
+    payload.inputs.webSearch.queries.length > MAX_WEB_SEARCH_QUERIES
+  ) {
+    return `最多配置 ${MAX_WEB_SEARCH_QUERIES} 条搜索词`;
   }
   if (
     payload.inputs.webSearch.enabled &&

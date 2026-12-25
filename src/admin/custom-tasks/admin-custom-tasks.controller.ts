@@ -25,6 +25,7 @@ import {
 } from '../auth/admin.guards';
 import type {
   AdminCustomTaskAiAssistResponse,
+  AdminCustomTaskPortfolioHistoryResponse,
   AdminCustomTaskQuotePreviewResponse,
   AdminCustomTaskRunsResponse,
   AdminCustomTasksCapabilitiesResponse,
@@ -149,6 +150,14 @@ export class AdminCustomTasksController {
     @Param('id') id: string,
   ): Promise<AdminCustomTaskTriggerResponse> {
     return this.service.triggerRun(id, { sendDelivery: false });
+  }
+
+  @Get(':id/portfolio-history')
+  @UseGuards(AdminModeGuard, AdminSessionGuard)
+  getPortfolioHistory(
+    @Param('id') id: string,
+  ): Promise<AdminCustomTaskPortfolioHistoryResponse> {
+    return this.service.getPortfolioHistory(id);
   }
 
   @Get(':id/runs')
