@@ -1,5 +1,8 @@
 import { CUSTOM_TASK_TEMPLATES } from './custom-tasks.templates';
-import { validateCustomTaskPayload } from './custom-tasks.validation';
+import {
+  validateCustomTaskAiAssistRequest,
+  validateCustomTaskPayload,
+} from './custom-tasks.validation';
 
 describe('custom-tasks.validation', () => {
   const knownSources = new Set([
@@ -182,5 +185,91 @@ describe('custom-tasks.validation', () => {
         expect.objectContaining({ field: 'delivery.channels' }),
       ]),
     });
+  });
+
+  it('validates ai-assist requests across portfolio, context, and prompt scopes', () => {
+    expect(
+      validateCustomTaskAiAssistRequest({
+        scope: 'portfolio',
+        rawText: '现金5万，乐鑫科技 1000股 成本165.31',
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        scope: 'portfolio',
+        rawText: '现金5万，乐鑫科技 1000股 成本165.31',
+      },
+    });
+    expect(
+      validateCustomTaskAiAssistRequest({
+        scope: 'portfolio',
+        rawText: '   ',
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: expect.arrayContaining([
+        expect.objectContaining({ field: 'rawText' }),
+      ]),
+    });
+
+    expect(
+      validateCustomTaskAiAssistRequest({
+        scope: 'context',
+        portfolio: {
+          cashBalance: 20000,
+          holdings: [{ code: '688018', shares: 1000 }],
+        },
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        scope: 'context',
+        portfolio: {
+          cashBalance: 20000,
+          holdings: [{ code: '688018', exchange: 'SH', shares: 1000 }],
+        },
+      },
+    });
+    expect(
+      validateCustomTaskAiAssistRequest({
+        scope: 'context',
+        portfolio: { holdings: [] },
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: expect.arrayContaining([
+        expect.objectContaining({ field: 'portfolio.holdings' }),
+      ]),
+    });
+
+    expect(
+      validateCustomTaskAiAssistRequest({
+        scope: 'prompt',
+        style: 'fundamental',
+        userInstruction: '重点关注估值和业绩',
+        hasPortfolio: true,
+        holdingNames: ['乐鑫科技'],
+        hasHotSources: true,
+        hasWebSearch: true,
+        includePreviousSummary: true,
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        scope: 'prompt',
+        style: 'fundamental',
+        hasPortfolio: true,
+      },
+    });
+    expect(
+      validateCustomTaskAiAssistRequest({
+        scope: 'prompt',
+        style: 'invalid_style',
+        hasPortfolio: true,
+        hasHotSources: false,
+        hasWebSearch: false,
+        includePreviousSummary: false,
+      }),
+    ).toMatchObject({ ok: false });
   });
 });

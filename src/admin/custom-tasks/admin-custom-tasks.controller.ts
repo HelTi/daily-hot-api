@@ -24,6 +24,7 @@ import {
   AdminSessionGuard,
 } from '../auth/admin.guards';
 import type {
+  AdminCustomTaskAiAssistResponse,
   AdminCustomTaskQuotePreviewResponse,
   AdminCustomTaskRunsResponse,
   AdminCustomTasksCapabilitiesResponse,
@@ -58,6 +59,20 @@ export class AdminCustomTasksController {
     @Body() body: Record<string, unknown>,
   ): Promise<AdminCustomTaskQuotePreviewResponse> {
     return this.service.previewPortfolioQuotes(body);
+  }
+
+  @Post('ai-assist')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  assistForm(
+    @Body() body: Record<string, unknown>,
+  ): Promise<AdminCustomTaskAiAssistResponse> {
+    return this.service.assistForm(body);
   }
 
   @Get()

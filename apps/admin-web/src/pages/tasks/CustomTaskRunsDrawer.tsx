@@ -28,6 +28,7 @@ import {
   listCustomTaskRuns,
 } from '../../api/admin';
 import { formatDateTime, formatDuration } from '../../utils/format';
+import { MarkdownContent } from './MarkdownContent';
 import {
   DELIVERY_CHANNEL_LABELS,
   QUOTE_PROVIDER_LABELS,
@@ -414,26 +415,20 @@ export function CustomTaskRunsDrawer({
 
               {detail.reportMarkdown && (
                 <div>
-                  <Typography.Text strong>
-                    生成报告内容（Markdown）：
-                  </Typography.Text>
-                  <pre
+                  <Typography.Text strong>生成报告内容：</Typography.Text>
+                  <div
                     style={{
-                      margin: '8px 0 0',
-                      padding: 14,
-                      background: '#fafafa',
-                      border: '1px solid #f0f0f0',
+                      marginTop: 8,
+                      padding: '16px 20px',
+                      background: '#ffffff',
+                      border: '1px solid #e5e7eb',
                       borderRadius: 8,
-                      fontSize: 13,
-                      lineHeight: 1.7,
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word',
-                      maxHeight: 420,
+                      maxHeight: 520,
                       overflow: 'auto',
                     }}
                   >
-                    {detail.reportMarkdown}
-                  </pre>
+                    <MarkdownContent content={detail.reportMarkdown} />
+                  </div>
                 </div>
               )}
 

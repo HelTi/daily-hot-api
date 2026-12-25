@@ -81,4 +81,47 @@ describe('portfolio-calculator', () => {
     expect(snapshot.markdownTable).toContain('东方财富 / 腾讯财经');
     expect(snapshot.markdownTable).toContain('2026-12-16 15:05:00');
   });
+
+  it('prefers live quote name over cached holding name and falls back when unavailable', () => {
+    const quotes = new Map<string, AShareQuote>([
+      [
+        'SH600519',
+        {
+          symbol: 'SH600519',
+          exchange: 'SH',
+          code: '600519',
+          name: '贵州茅台',
+          price: 1500,
+          prevClose: 1480,
+          provider: 'eastmoney',
+        },
+      ],
+    ]);
+
+    const snapshot = buildPortfolioSnapshot(
+      {
+        enabled: true,
+        holdings: [
+          {
+            code: '600519',
+            exchange: 'SH',
+            name: '旧简称',
+            shares: 100,
+          },
+          {
+            code: '510300',
+            exchange: 'SH',
+            name: '沪深300ETF',
+            shares: 1000,
+          },
+        ],
+      },
+      quotes,
+      ['eastmoney'],
+    );
+
+    expect(snapshot.holdings[0].name).toBe('贵州茅台');
+    expect(snapshot.holdings[1].name).toBe('沪深300ETF');
+    expect(snapshot.holdings[1].quoteStatus).toBe('unavailable');
+  });
 });

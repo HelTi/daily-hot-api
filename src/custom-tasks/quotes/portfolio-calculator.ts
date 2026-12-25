@@ -188,7 +188,7 @@ export function buildPortfolioSnapshot(
       symbol,
       exchange,
       code,
-      name: holding.name?.trim() || quote.name || symbol,
+      name: quote.name?.trim() || holding.name?.trim() || symbol,
       ...(shares !== undefined ? { shares } : {}),
       ...(costPrice !== undefined ? { costPrice } : {}),
       ...(holding.weightPercent !== undefined

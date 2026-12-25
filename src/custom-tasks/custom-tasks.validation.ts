@@ -4,6 +4,7 @@ import { parseEmailRecipients } from '../notifications/channels/email-smtp.confi
 import { computeNextRunAt } from '../task-schedules/cron-next-run';
 import { compileSchedulePlan } from '../task-schedules/task-schedule-plan';
 import type {
+  AdminCustomTaskAiAssistRequest,
   CustomTaskPayload,
   CustomTaskPortfolioHolding,
   CustomTaskPortfolioInput,
@@ -471,6 +472,183 @@ export function validateCustomTaskPayload(
       },
       cronExpression,
       nextRunAt,
+    },
+  };
+}
+
+export const MAX_AI_ASSIST_RAW_TEXT_CHARS = 4000;
+export const MAX_AI_ASSIST_USER_INSTRUCTION_CHARS = 500;
+
+const aiAssistPortfolioRequestSchema = z
+  .object({
+    scope: z.literal('portfolio'),
+    rawText: z
+      .string()
+      .trim()
+      .min(1, '请先粘贴持仓文本')
+      .max(
+        MAX_AI_ASSIST_RAW_TEXT_CHARS,
+        `持仓文本最多 ${MAX_AI_ASSIST_RAW_TEXT_CHARS} 字`,
+      ),
+    model: z.string().trim().max(128, '模型标识最多 128 字').optional(),
+  })
+  .strict();
+
+const aiAssistContextRequestSchema = z
+  .object({
+    scope: z.literal('context'),
+    taskName: z.string().trim().max(64, '任务名称最多 64 字').optional(),
+    privateContext: z
+      .string()
+      .trim()
+      .max(
+        MAX_PRIVATE_CONTEXT_CHARS,
+        `个人上下文最多 ${MAX_PRIVATE_CONTEXT_CHARS} 字`,
+      )
+      .optional(),
+    portfolio: z
+      .object({
+        cashBalance: z
+          .number()
+          .finite('现金余额必须是合法数字')
+          .min(0, '现金余额不能为负数')
+          .max(1_000_000_000, '现金余额过大')
+          .optional(),
+        holdings: z.array(z.unknown()),
+      })
+      .strict(),
+    model: z.string().trim().max(128, '模型标识最多 128 字').optional(),
+  })
+  .strict();
+
+const aiAssistPromptRequestSchema = z
+  .object({
+    scope: z.literal('prompt'),
+    style: z.enum([
+      'fundamental',
+      'short_term',
+      'concise',
+      'risk_first',
+      'custom',
+    ]),
+    userInstruction: z
+      .string()
+      .trim()
+      .max(
+        MAX_AI_ASSIST_USER_INSTRUCTION_CHARS,
+        `补充要求最多 ${MAX_AI_ASSIST_USER_INSTRUCTION_CHARS} 字`,
+      )
+      .optional(),
+    currentPrompt: z
+      .string()
+      .trim()
+      .max(MAX_AI_PROMPT_CHARS, `当前指令最多 ${MAX_AI_PROMPT_CHARS} 字`)
+      .optional(),
+    taskName: z.string().trim().max(64, '任务名称最多 64 字').optional(),
+    privateContext: z
+      .string()
+      .trim()
+      .max(
+        MAX_PRIVATE_CONTEXT_CHARS,
+        `个人上下文最多 ${MAX_PRIVATE_CONTEXT_CHARS} 字`,
+      )
+      .optional(),
+    hasPortfolio: z.boolean(),
+    holdingNames: z
+      .array(z.string().trim().min(1).max(40))
+      .max(MAX_PORTFOLIO_HOLDINGS, `最多传入 ${MAX_PORTFOLIO_HOLDINGS} 个标的`)
+      .optional(),
+    hasHotSources: z.boolean(),
+    hasWebSearch: z.boolean(),
+    includePreviousSummary: z.boolean(),
+    model: z.string().trim().max(128, '模型标识最多 128 字').optional(),
+  })
+  .strict();
+
+const aiAssistRequestSchema = z.discriminatedUnion('scope', [
+  aiAssistPortfolioRequestSchema,
+  aiAssistContextRequestSchema,
+  aiAssistPromptRequestSchema,
+]);
+
+export function validateCustomTaskAiAssistRequest(
+  raw: unknown,
+):
+  | { ok: true; value: AdminCustomTaskAiAssistRequest }
+  | { ok: false; fieldErrors: AdminFieldError[] } {
+  const parsed = aiAssistRequestSchema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      fieldErrors: parsed.error.issues.map((issue) => ({
+        field: issue.path.join('.') || 'payload',
+        message: issue.message,
+      })),
+    };
+  }
+
+  const data = parsed.data;
+  if (data.scope === 'portfolio') {
+    return {
+      ok: true,
+      value: {
+        scope: 'portfolio',
+        rawText: data.rawText,
+        ...(data.model ? { model: data.model } : {}),
+      },
+    };
+  }
+
+  if (data.scope === 'context') {
+    const portfolioCheck = validatePortfolioInput(
+      {
+        enabled: true,
+        ...(data.portfolio.cashBalance !== undefined
+          ? { cashBalance: data.portfolio.cashBalance }
+          : {}),
+        holdings: data.portfolio.holdings,
+      },
+      { allowEmpty: false, fieldPrefix: 'portfolio' },
+    );
+    if (!portfolioCheck.ok) {
+      return portfolioCheck;
+    }
+    return {
+      ok: true,
+      value: {
+        scope: 'context',
+        ...(data.taskName ? { taskName: data.taskName } : {}),
+        ...(data.privateContext ? { privateContext: data.privateContext } : {}),
+        portfolio: {
+          ...(portfolioCheck.value.cashBalance !== undefined
+            ? { cashBalance: portfolioCheck.value.cashBalance }
+            : {}),
+          holdings: portfolioCheck.value.holdings,
+        },
+        ...(data.model ? { model: data.model } : {}),
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      scope: 'prompt',
+      style: data.style,
+      ...(data.userInstruction
+        ? { userInstruction: data.userInstruction }
+        : {}),
+      ...(data.currentPrompt ? { currentPrompt: data.currentPrompt } : {}),
+      ...(data.taskName ? { taskName: data.taskName } : {}),
+      ...(data.privateContext ? { privateContext: data.privateContext } : {}),
+      hasPortfolio: data.hasPortfolio,
+      ...(data.holdingNames && data.holdingNames.length > 0
+        ? { holdingNames: data.holdingNames }
+        : {}),
+      hasHotSources: data.hasHotSources,
+      hasWebSearch: data.hasWebSearch,
+      includePreviousSummary: data.includePreviousSummary,
+      ...(data.model ? { model: data.model } : {}),
     },
   };
 }

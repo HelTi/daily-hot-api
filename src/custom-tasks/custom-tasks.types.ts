@@ -288,3 +288,88 @@ export interface AdminCustomTaskTriggerResponse {
 }
 
 export type AdminCustomTaskQuotePreviewResponse = CustomTaskPortfolioSnapshot;
+
+export type CustomTaskPromptStylePreset =
+  'fundamental' | 'short_term' | 'concise' | 'risk_first' | 'custom';
+
+export type CustomTaskAiAssistPortfolioVerificationStatus =
+  'verified' | 'name_mismatch' | 'quote_missing' | 'invalid_code';
+
+export interface CustomTaskAiAssistPortfolioItem {
+  code: string;
+  exchange?: AShareExchange;
+  symbol?: string;
+  parsedName?: string;
+  verifiedName?: string;
+  price?: number;
+  shares?: number;
+  costPrice?: number;
+  note?: string;
+  status: CustomTaskAiAssistPortfolioVerificationStatus;
+  warning?: string;
+}
+
+export interface CustomTaskAiAssistHoldingNoteSuggestion {
+  symbol: string;
+  code: string;
+  name: string;
+  note: string;
+}
+
+export type AdminCustomTaskAiAssistRequest =
+  | {
+      scope: 'portfolio';
+      rawText: string;
+      model?: string;
+    }
+  | {
+      scope: 'context';
+      taskName?: string;
+      privateContext?: string;
+      portfolio: {
+        cashBalance?: number;
+        holdings: CustomTaskPortfolioHolding[];
+      };
+      model?: string;
+    }
+  | {
+      scope: 'prompt';
+      style: CustomTaskPromptStylePreset;
+      userInstruction?: string;
+      currentPrompt?: string;
+      taskName?: string;
+      privateContext?: string;
+      hasPortfolio: boolean;
+      holdingNames?: string[];
+      hasHotSources: boolean;
+      hasWebSearch: boolean;
+      includePreviousSummary: boolean;
+      model?: string;
+    };
+
+export interface AdminCustomTaskAiAssistPortfolioResponse {
+  scope: 'portfolio';
+  cashBalance?: number;
+  items: CustomTaskAiAssistPortfolioItem[];
+  warnings: string[];
+  usedModel: string;
+}
+
+export interface AdminCustomTaskAiAssistContextResponse {
+  scope: 'context';
+  privateContext: string;
+  holdingNotes: CustomTaskAiAssistHoldingNoteSuggestion[];
+  usedModel: string;
+}
+
+export interface AdminCustomTaskAiAssistPromptResponse {
+  scope: 'prompt';
+  prompt: string;
+  summary: string;
+  usedModel: string;
+}
+
+export type AdminCustomTaskAiAssistResponse =
+  | AdminCustomTaskAiAssistPortfolioResponse
+  | AdminCustomTaskAiAssistContextResponse
+  | AdminCustomTaskAiAssistPromptResponse;

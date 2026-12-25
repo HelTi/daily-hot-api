@@ -333,4 +333,126 @@ describe('CustomTasksAiClient', () => {
     expect(planReq.messages[1].content).toContain('上期报告摘要（2026-12-15');
     expect(reportReq.messages[1].content).toContain('上期报告记忆摘要');
   });
+
+  it('parses portfolio draft text and tolerates string numbers and warnings', async () => {
+    const createMock = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              cashBalance: '50,000元',
+              holdings: [
+                {
+                  code: 688018,
+                  exchange: 'sh',
+                  parsedName: '乐鑫科技',
+                  shares: '1,000股',
+                  costPrice: 165.31,
+                  note: '核心底仓',
+                },
+                {
+                  code: '',
+                  parsedName: '未知股票',
+                  shares: null,
+                  costPrice: 0,
+                },
+              ],
+              warnings: ['已跳过美股 NVDA'],
+            }),
+          },
+        },
+      ],
+    });
+    const client = buildClient(createMock);
+    const res = await client.parsePortfolioText({
+      rawText: '现金5万，乐鑫科技1000股成本165.31，NVDA 10股',
+    });
+
+    expect(res.cashBalance).toBe(50000);
+    expect(res.items).toEqual([
+      {
+        code: '688018',
+        exchange: 'SH',
+        parsedName: '乐鑫科技',
+        shares: 1000,
+        costPrice: 165.31,
+        note: '核心底仓',
+      },
+      {
+        code: '',
+        parsedName: '未知股票',
+      },
+    ]);
+    expect(res.warnings).toEqual(['已跳过美股 NVDA']);
+    expect(res.usedModel).toBe('deepseek-v4-flash');
+  });
+
+  it('suggests portfolio context & holding notes and crafts style-aware analysis prompts', async () => {
+    const createMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                privateContext: '- 偏向半导体成长风格，关注 AIoT 景气度',
+                holdingNotes: [
+                  {
+                    symbol: 'sh688018',
+                    code: '688018',
+                    note: '关注 AIoT 芯片出货与毛利率变化',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                prompt: '1. 归因分析\n2. 严禁编造股价',
+                summary: '按短线异动风格优化并保留行情护栏',
+              }),
+            },
+          },
+        ],
+      });
+
+    const client = buildClient(createMock);
+    const ctxRes = await client.suggestPortfolioContextAndNotes({
+      taskName: '每日持股仓位复盘',
+      portfolioMarkdown: '| 乐鑫科技 | SH688018 | 170 |',
+      holdings: [{ symbol: 'SH688018', code: '688018', name: '乐鑫科技' }],
+    });
+    expect(ctxRes.privateContext).toContain('半导体成长风格');
+    expect(ctxRes.holdingNotes).toEqual([
+      {
+        symbol: 'SH688018',
+        code: '688018',
+        note: '关注 AIoT 芯片出货与毛利率变化',
+      },
+    ]);
+
+    const promptRes = await client.craftAnalysisPrompt({
+      style: 'short_term',
+      userInstruction: '重点看资金流和板块联动',
+      hasPortfolio: true,
+      holdingNames: ['乐鑫科技'],
+      hasHotSources: true,
+      hasWebSearch: true,
+      includePreviousSummary: true,
+    });
+    expect(promptRes.prompt).toContain('严禁编造股价');
+    expect(promptRes.summary).toContain('短线异动');
+    const [, promptCall] = createMock.mock.calls as [
+      unknown,
+      [{ messages: Array<{ content: string }> }],
+    ];
+    expect(promptCall[0].messages[0].content).toContain(
+      '无需重复输出整张持仓表格',
+    );
+  });
 });

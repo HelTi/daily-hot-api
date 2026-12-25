@@ -90,3 +90,40 @@ export function toEastmoneySecid(symbol: NormalizedAShareSymbol): string {
 export function toTencentCode(symbol: NormalizedAShareSymbol): string {
   return `${symbol.exchange.toLowerCase()}${symbol.code}`;
 }
+
+function normalizeStockNameForMatch(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[\s*()（）【】[\]—–\-_·・.]/g, '')
+    .replace(/^(?:ST|XD|XR|DR)+/, '');
+}
+
+/**
+ * 粗略判断解析出的股票名称与行情接口返回的真实简称是否指向同一标的。
+ * 仅用于提示潜在的「代码与名称张冠李戴」，纯代码或一方为空时不误报。
+ */
+export function isLikelySameStockName(
+  parsedName?: string,
+  verifiedName?: string,
+): boolean {
+  const rawParsed = parsedName?.trim() ?? '';
+  const rawVerified = verifiedName?.trim() ?? '';
+  if (!rawParsed || !rawVerified) return true;
+  if (parseAShareSymbol(rawParsed)) return true;
+
+  const a = normalizeStockNameForMatch(rawParsed);
+  const b = normalizeStockNameForMatch(rawVerified);
+  if (!a || !b) return true;
+  if (a.includes(b) || b.includes(a)) return true;
+
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  if (shorter.length < 2) return false;
+  let cursor = 0;
+  for (const ch of shorter) {
+    const found = longer.indexOf(ch, cursor);
+    if (found < 0) return false;
+    cursor = found + 1;
+  }
+  return true;
+}

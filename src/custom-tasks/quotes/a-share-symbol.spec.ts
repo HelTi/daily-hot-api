@@ -1,5 +1,6 @@
 import {
   inferAShareExchange,
+  isLikelySameStockName,
   parseAShareSymbol,
   toEastmoneySecid,
   toTencentCode,
@@ -64,5 +65,19 @@ describe('a-share-symbol', () => {
     expect(toTencentCode(sh)).toBe('sh600519');
     expect(toTencentCode(sz)).toBe('sz300750');
     expect(toTencentCode(bj)).toBe('bj832566');
+  });
+
+  it('compares parsed and verified stock names with tolerance for common abbreviations', () => {
+    expect(isLikelySameStockName('茅台', '贵州茅台')).toBe(true);
+    expect(isLikelySameStockName('中芯国际', '中芯国际-U')).toBe(true);
+    expect(isLikelySameStockName('300ETF', '沪深300ETF')).toBe(true);
+    expect(isLikelySameStockName('招行', '招商银行')).toBe(true);
+    expect(isLikelySameStockName('中海油', '中国海油')).toBe(true);
+    expect(isLikelySameStockName('某股份', '*ST某股份')).toBe(true);
+    expect(isLikelySameStockName('688018', '乐鑫科技')).toBe(true);
+    expect(isLikelySameStockName('SH688018', '乐鑫科技')).toBe(true);
+    expect(isLikelySameStockName('', '乐鑫科技')).toBe(true);
+    expect(isLikelySameStockName('乐鑫科技', '安集科技')).toBe(false);
+    expect(isLikelySameStockName('贵州茅台', '宁德时代')).toBe(false);
   });
 });

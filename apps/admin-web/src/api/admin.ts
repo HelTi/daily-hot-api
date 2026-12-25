@@ -1,5 +1,7 @@
 import type {
   AdminCommitRequest,
+  AdminCustomTaskAiAssistRequest,
+  AdminCustomTaskAiAssistResponse,
   AdminCustomTaskQuotePreviewResponse,
   AdminCustomTaskRunsResponse,
   AdminCustomTasksCapabilitiesResponse,
@@ -641,6 +643,16 @@ export function previewCustomTaskQuotes(body: {
     '/custom-tasks/quotes/preview',
     { method: 'POST', body },
   );
+}
+
+export function assistCustomTaskForm(
+  body: AdminCustomTaskAiAssistRequest,
+): Promise<AdminCustomTaskAiAssistResponse> {
+  return request<AdminCustomTaskAiAssistResponse>('/custom-tasks/ai-assist', {
+    method: 'POST',
+    body,
+    timeoutMs: AI_COMPILE_TIMEOUT_MS,
+  });
 }
 
 /**
