@@ -133,26 +133,36 @@ export class TaskRunsService {
           : cloneDefaultTaskNotifications();
       const triggerAllowed = run.trigger === 'cron' || policy.includeManual;
       if (triggerAllowed) {
-        const taskLabel = isScheduledTaskKey(run.taskKey)
-          ? getScheduledTaskDefinition(run.taskKey).label
-          : run.taskKey;
+        const definition = isScheduledTaskKey(run.taskKey)
+          ? getScheduledTaskDefinition(run.taskKey)
+          : undefined;
+        const taskLabel = definition?.label ?? run.taskKey;
         const channelsPatch =
           policy.channels.length > 0 ? { channels: policy.channels } : {};
         if (options.status === 'failed' && policy.onFailure) {
-          void this.notifications
-            .notifyTaskFailure({
-              taskKey: run.taskKey,
-              taskLabel,
-              runId: run.id,
-              trigger: run.trigger,
-              startedAt: run.startedAt,
-              finishedAt: now,
-              durationMs,
-              error: options.error,
-              summary: options.summary,
-              ...channelsPatch,
-            })
-            .catch(() => undefined);
+          const skipDuplicateFailure =
+            definition?.notifyFailureOnceUntilRecovery
+              ? await this.shouldSkipConsecutiveFailureNotification(
+                  run,
+                  policy.includeManual,
+                )
+              : false;
+          if (!skipDuplicateFailure) {
+            void this.notifications
+              .notifyTaskFailure({
+                taskKey: run.taskKey,
+                taskLabel,
+                runId: run.id,
+                trigger: run.trigger,
+                startedAt: run.startedAt,
+                finishedAt: now,
+                durationMs,
+                error: options.error,
+                summary: options.summary,
+                ...channelsPatch,
+              })
+              .catch(() => undefined);
+          }
         } else if (options.status === 'success' && policy.onSuccess) {
           void this.notifications
             .notifyTaskSuccess({
@@ -170,6 +180,32 @@ export class TaskRunsService {
         }
       }
     }
+  }
+
+  private async shouldSkipConsecutiveFailureNotification(
+    run: TaskRunRecord,
+    includeManualFailures: boolean,
+  ): Promise<boolean> {
+    try {
+      const previous = await this.repository.findPreviousTerminal(
+        run.taskKey,
+        run.id,
+        { includeManualFailures },
+      );
+      if (previous?.status === 'failed') {
+        this.logger.debug(
+          `定时任务 ${run.taskKey} 处于连续失败状态，跳过重复失败告警（${run.id}）`,
+        );
+        return true;
+      }
+    } catch (error) {
+      this.logger.warn(
+        `查询定时任务 ${run.taskKey} 上次执行状态失败，照常触发失败告警：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+    return false;
   }
 
   /**

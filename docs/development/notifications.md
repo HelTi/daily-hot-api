@@ -27,6 +27,7 @@
 
 - 按 `taskKey + error`（错误信息截断前 200 字符）做进程内防刷屏冷却，默认冷却窗口为 **10 分钟**。
 - 仅当至少有一个渠道发送成功时才记录冷却时间戳；发送失败不进入冷却，便于修复或下一轮立即重试。
+- 对高频自动重试型任务（当前为 `x-posts-sync`，在 `src/task-runs/task.registry.ts` 标记 `notifyFailureOnceUntilRecovery: true`），`TaskRunsService.finishRun()` 额外基于 `task_runs` 历史判断连续失败：同一故障连续失败期间仅首次发送告警，直到有后续执行成功（含手动触发成功）后再恢复告警；跨进程重启同样生效。
 
 ### 1.3 五大推送渠道与安全防护
 

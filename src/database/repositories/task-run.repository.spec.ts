@@ -277,6 +277,52 @@ describe('TaskRunRepository', () => {
     expect(record).toMatchObject({ id: 'run-1', status: 'running' });
   });
 
+  it('finds previous terminal record excluding manual failures by default', async () => {
+    const query = sortedLeanResult(
+      storedRun({ _id: 'run-prev', taskKey: 'x-posts-sync', status: 'failed' }),
+    );
+    findOne.mockReturnValueOnce(query);
+
+    const record = await repository.findPreviousTerminal(
+      'x-posts-sync',
+      'run-current',
+    );
+
+    expect(findOne).toHaveBeenCalledWith({
+      taskKey: 'x-posts-sync',
+      _id: { $ne: 'run-current' },
+      $or: [{ status: 'success' }, { status: 'failed', trigger: 'cron' }],
+    });
+    expect(query.sort).toHaveBeenCalledWith({ startedAt: -1 });
+    expect(record).toMatchObject({ id: 'run-prev', status: 'failed' });
+  });
+
+  it('includes manual failures when includeManualFailures is true', async () => {
+    const query = sortedLeanResult(
+      storedRun({
+        _id: 'run-manual-fail',
+        taskKey: 'x-posts-sync',
+        trigger: 'manual',
+        status: 'failed',
+      }),
+    );
+    findOne.mockReturnValueOnce(query);
+
+    const record = await repository.findPreviousTerminal(
+      'x-posts-sync',
+      'run-current',
+      { includeManualFailures: true },
+    );
+
+    expect(findOne).toHaveBeenCalledWith({
+      taskKey: 'x-posts-sync',
+      _id: { $ne: 'run-current' },
+      status: { $in: ['success', 'failed'] },
+    });
+    expect(query.sort).toHaveBeenCalledWith({ startedAt: -1 });
+    expect(record).toMatchObject({ id: 'run-manual-fail', status: 'failed' });
+  });
+
   it('reclaims only stale running records and returns the modified count', async () => {
     updateMany.mockResolvedValue({ modifiedCount: 2 });
     const staleBefore = new Date('2026-11-29T00:15:00.000Z');

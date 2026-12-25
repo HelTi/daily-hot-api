@@ -179,6 +179,37 @@ export class TaskRunRepository {
       .then((doc) => (doc ? toTaskRunRecord(doc) : null));
   }
 
+  /**
+   * 查询指定执行之前（排除 `excludeRunId`）最近一条已结束的记录。
+   *
+   * 用于「连续失败仅告警一次、恢复后再恢复告警」的判定：
+   * - `includeManualFailures === true` 时，任意触发方式的 `success` / `failed` 均参与判定；
+   * - 否则 `success`（含手动重试成功）计为恢复，`failed` 仅统计 `cron`（手动失败未发告警，不应压制后续定时告警）。
+   */
+  findPreviousTerminal(
+    taskKey: string,
+    excludeRunId: string,
+    options?: { includeManualFailures?: boolean },
+  ): Promise<TaskRunRecord | null> {
+    const filter: Record<string, unknown> = options?.includeManualFailures
+      ? {
+          taskKey,
+          _id: { $ne: excludeRunId },
+          status: { $in: ['success', 'failed'] },
+        }
+      : {
+          taskKey,
+          _id: { $ne: excludeRunId },
+          $or: [{ status: 'success' }, { status: 'failed', trigger: 'cron' }],
+        };
+
+    return this.taskRunModel
+      .findOne(filter)
+      .sort({ startedAt: -1 })
+      .lean()
+      .then((doc) => (doc ? toTaskRunRecord(doc) : null));
+  }
+
   /** 每个任务最近一条记录（含 running），用于任务卡片。 */
   async findLatestByTaskKeys(
     taskKeys: readonly string[],

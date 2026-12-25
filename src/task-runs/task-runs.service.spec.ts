@@ -14,6 +14,7 @@ describe('TaskRunsService', () => {
     list: jest.fn(),
     findLatestByTaskKeys: jest.fn(),
     findRunning: jest.fn(),
+    findPreviousTerminal: jest.fn(),
     upsertTerminalAudit: jest.fn(),
   };
   const notifications = {
@@ -44,6 +45,7 @@ describe('TaskRunsService', () => {
     repository.list.mockResolvedValue({ items: [], total: 0 });
     repository.findLatestByTaskKeys.mockResolvedValue(new Map());
     repository.findRunning.mockResolvedValue(null);
+    repository.findPreviousTerminal.mockResolvedValue(null);
     repository.upsertTerminalAudit.mockResolvedValue(true);
     notifications.notifyTaskFailure.mockReset();
     notifications.notifyTaskFailure.mockResolvedValue(undefined);
@@ -357,6 +359,143 @@ describe('TaskRunsService', () => {
           channels: ['email', 'webhook'],
         }),
       );
+    });
+
+    it('notifies only once on consecutive x-posts-sync failures until a subsequent run succeeds', async () => {
+      // 首次失败（无历史记录）：正常发送失败告警
+      repository.findPreviousTerminal.mockResolvedValueOnce(null);
+      await service.finishRun(
+        buildRun({
+          id: 'x-fail-1',
+          taskKey: 'x-posts-sync',
+          trigger: 'cron',
+        }),
+        {
+          status: 'failed',
+          error: '本批 X 账号同步未完成：SocialData 余额不足',
+          summary: { stopReason: 'x_provider_balance' },
+        },
+      );
+      expect(repository.findPreviousTerminal).toHaveBeenCalledWith(
+        'x-posts-sync',
+        'x-fail-1',
+        { includeManualFailures: false },
+      );
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledTimes(1);
+
+      notifications.notifyTaskFailure.mockClear();
+
+      // 连续第二次失败（上一次已结束记录仍为 failed）：跳过重复告警
+      repository.findPreviousTerminal.mockResolvedValueOnce(
+        buildRun({
+          id: 'x-fail-1',
+          taskKey: 'x-posts-sync',
+          trigger: 'cron',
+          status: 'failed',
+        }),
+      );
+      await service.finishRun(
+        buildRun({
+          id: 'x-fail-2',
+          taskKey: 'x-posts-sync',
+          trigger: 'cron',
+        }),
+        {
+          status: 'failed',
+          error: '本批 X 账号同步未完成：SocialData 余额不足',
+          summary: { stopReason: 'x_provider_balance' },
+        },
+      );
+      expect(notifications.notifyTaskFailure).not.toHaveBeenCalled();
+
+      // 中间成功恢复后再次失败（上一次已结束记录为 success）：重新发送一次告警
+      repository.findPreviousTerminal.mockResolvedValueOnce(
+        buildRun({
+          id: 'x-ok-1',
+          taskKey: 'x-posts-sync',
+          trigger: 'manual',
+          status: 'success',
+        }),
+      );
+      await service.finishRun(
+        buildRun({
+          id: 'x-fail-3',
+          taskKey: 'x-posts-sync',
+          trigger: 'cron',
+        }),
+        {
+          status: 'failed',
+          error: '本批 X 账号同步未完成：SocialData 请求超时',
+        },
+      );
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to notifying when checking previous terminal run fails', async () => {
+      repository.findPreviousTerminal.mockRejectedValueOnce(
+        new Error('mongo read error'),
+      );
+      const warn = jest
+        .spyOn((service as any).logger, 'warn')
+        .mockImplementation(() => undefined);
+
+      await service.finishRun(
+        buildRun({
+          id: 'x-fail-db-err',
+          taskKey: 'x-posts-sync',
+          trigger: 'cron',
+        }),
+        {
+          status: 'failed',
+          error: '本批 X 账号同步未完成：SocialData 余额不足',
+        },
+      );
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('查询定时任务 x-posts-sync 上次执行状态失败'),
+      );
+      expect(notifications.notifyTaskFailure).toHaveBeenCalledTimes(1);
+      warn.mockRestore();
+    });
+
+    it('forwards includeManual policy when suppressing consecutive x-posts-sync failures', async () => {
+      const taskSchedules = {
+        getNotificationSettings: jest.fn().mockReturnValue({
+          onSuccess: false,
+          onFailure: true,
+          channels: [],
+          includeManual: true,
+        }),
+      };
+      const policyService = new TaskRunsService(
+        repository as never,
+        notifications as never,
+        taskSchedules as never,
+      );
+      repository.findPreviousTerminal.mockResolvedValueOnce(
+        buildRun({
+          id: 'x-manual-fail-1',
+          taskKey: 'x-posts-sync',
+          trigger: 'manual',
+          status: 'failed',
+        }),
+      );
+
+      await policyService.finishRun(
+        buildRun({
+          id: 'x-cron-fail-2',
+          taskKey: 'x-posts-sync',
+          trigger: 'cron',
+        }),
+        { status: 'failed', error: 'still broken' },
+      );
+
+      expect(repository.findPreviousTerminal).toHaveBeenCalledWith(
+        'x-posts-sync',
+        'x-cron-fail-2',
+        { includeManualFailures: true },
+      );
+      expect(notifications.notifyTaskFailure).not.toHaveBeenCalled();
     });
   });
 

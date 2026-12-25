@@ -26,6 +26,11 @@ export interface ScheduledTaskDefinition {
    * 下次触发前自动标记失败，避免正在运行锁永久挡住任务。
    */
   staleAfterMinutes: number;
+  /**
+   * 连续失败时是否仅首次触发失败告警，直到有后续执行成功后再恢复告警。
+   * 适用于高频轮询、失败后会自动反复重试的任务（如 X 帖子同步），避免同一故障持续刷屏。
+   */
+  notifyFailureOnceUntilRecovery?: boolean;
 }
 
 export const SCHEDULED_TASKS: readonly ScheduledTaskDefinition[] = [
@@ -57,6 +62,7 @@ export const SCHEDULED_TASKS: readonly ScheduledTaskDefinition[] = [
     label: 'X 帖子同步',
     description: '按当前扫描计划检查到期的监控账号，增量抓取并保存公开帖子。',
     staleAfterMinutes: 5,
+    notifyFailureOnceUntilRecovery: true,
   },
   {
     key: WORKFLOW_DISPATCH_TASK_KEY,

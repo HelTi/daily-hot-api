@@ -49,6 +49,7 @@ interface Counts {
 interface AccountOutcome extends Counts {
   state: 'success' | 'continued' | 'failed' | 'deferred' | 'skipped';
   reason?: string;
+  message?: string;
 }
 
 @Injectable()
@@ -231,7 +232,12 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
       return await this.readPages(account, context, counts);
     } catch (error) {
       if (context.signal.aborted) {
-        return { ...counts, state: 'deferred', reason: 'x_sync_deadline' };
+        return {
+          ...counts,
+          state: 'deferred',
+          reason: 'x_sync_deadline',
+          message: '本轮同步超时',
+        };
       }
       return {
         ...counts,
@@ -395,7 +401,7 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
     account: XPostAccount | null,
     context: RunContext,
     error: unknown,
-  ): Promise<Pick<AccountOutcome, 'state' | 'reason'>> {
+  ): Promise<Pick<AccountOutcome, 'state' | 'reason' | 'message'>> {
     const failure =
       error instanceof XPostsError ? error : xPostsStorageUnavailable();
     const reason = failure.code;
@@ -427,7 +433,7 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
         this.logger.warn('无法保存 X 账号同步结果，账号 ID ' + account._id);
       }
     }
-    return { state, reason };
+    return { state, reason, message: failure.message };
   }
 
   private async trimSafely(id: string): Promise<void> {
@@ -473,7 +479,9 @@ function summarize(outcomes: AccountOutcome[]): FinishTaskRunOptions {
     received += outcome.received;
     inserted += outcome.inserted;
   }
-  const stopReason = outcomes.find((outcome) => outcome.reason)?.reason;
+  const stopOutcome = outcomes.find((outcome) => outcome.reason);
+  const stopReason = stopOutcome?.reason;
+  const stopMessage = stopOutcome?.message?.trim();
   const summary = {
     accounts: outcomes.length,
     ...states,
@@ -483,6 +491,12 @@ function summarize(outcomes: AccountOutcome[]): FinishTaskRunOptions {
   };
   return states.failed + states.deferred > 0 &&
     states.success + states.continued === 0
-    ? { status: 'failed', summary, error: '本批 X 账号同步未完成' }
+    ? {
+        status: 'failed',
+        summary,
+        error: stopMessage
+          ? `本批 X 账号同步未完成：${stopMessage}`
+          : '本批 X 账号同步未完成',
+      }
     : { status: 'success', summary };
 }
