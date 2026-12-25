@@ -1,5 +1,8 @@
 import type {
   AdminCommitRequest,
+  AdminCustomTaskAiAssistRequest,
+  AdminCustomTaskAiAssistResponse,
+  AdminCustomTaskPortfolioHistoryResponse,
   AdminCustomTaskQuotePreviewResponse,
   AdminCustomTaskRunsResponse,
   AdminCustomTasksCapabilitiesResponse,
@@ -633,6 +636,14 @@ export function getCustomTaskRunDetail(
   );
 }
 
+export function getCustomTaskPortfolioHistory(
+  id: string,
+): Promise<AdminCustomTaskPortfolioHistoryResponse> {
+  return request<AdminCustomTaskPortfolioHistoryResponse>(
+    `/custom-tasks/${encodeURIComponent(id)}/portfolio-history`,
+  );
+}
+
 export function previewCustomTaskQuotes(body: {
   holdings: CustomTaskPortfolioHolding[];
   cashBalance?: number;
@@ -641,6 +652,16 @@ export function previewCustomTaskQuotes(body: {
     '/custom-tasks/quotes/preview',
     { method: 'POST', body },
   );
+}
+
+export function assistCustomTaskForm(
+  body: AdminCustomTaskAiAssistRequest,
+): Promise<AdminCustomTaskAiAssistResponse> {
+  return request<AdminCustomTaskAiAssistResponse>('/custom-tasks/ai-assist', {
+    method: 'POST',
+    body,
+    timeoutMs: AI_COMPILE_TIMEOUT_MS,
+  });
 }
 
 /**

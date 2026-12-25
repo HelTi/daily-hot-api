@@ -16,6 +16,11 @@ describe('AdminCustomTasksService', () => {
     aiConfigured?: boolean;
     emailInspect?: { ok: true } | { ok: false; message: string };
     fetchQuotes?: jest.Mock;
+    parsePortfolioText?: jest.Mock;
+    suggestPortfolioContextAndNotes?: jest.Mock;
+    craftAnalysisPrompt?: jest.Mock;
+    parseTradeText?: jest.Mock;
+    listPortfolioHistory?: jest.Mock;
     channelStatuses?: Record<string, boolean>;
     inspectChannel?: jest.Mock;
   }) => {
@@ -47,13 +52,22 @@ describe('AdminCustomTasksService', () => {
           Promise.resolve({ ...doc, _id: doc.id }),
         ),
       deleteByTaskId: jest.fn().mockResolvedValue(undefined),
+      listPortfolioHistory:
+        overrides?.listPortfolioHistory ?? jest.fn().mockResolvedValue([]),
     };
     const service = new AdminCustomTasksService(
       customTaskRepo as never,
       customTaskRunRepo as never,
       { ensureIndexesReady: jest.fn().mockResolvedValue(true) } as never,
       { executeRun: jest.fn().mockResolvedValue(undefined) } as never,
-      { isConfigured: () => overrides?.aiConfigured ?? true } as never,
+      {
+        isConfigured: () => overrides?.aiConfigured ?? true,
+        parsePortfolioText: overrides?.parsePortfolioText ?? jest.fn(),
+        suggestPortfolioContextAndNotes:
+          overrides?.suggestPortfolioContextAndNotes ?? jest.fn(),
+        craftAnalysisPrompt: overrides?.craftAnalysisPrompt ?? jest.fn(),
+        parseTradeText: overrides?.parseTradeText ?? jest.fn(),
+      } as never,
       {
         getAllSources: () => ['36kr', 'ithome', 'hackernews', 'cls'],
         getAllSourcesDetail: () => [
@@ -186,7 +200,14 @@ describe('AdminCustomTasksService', () => {
     });
 
     expect(fetchQuotes).toHaveBeenCalledWith(
-      [{ exchange: 'SH', code: '600519', symbol: 'SH600519' }],
+      [
+        { exchange: 'SH', code: '600519', symbol: 'SH600519' },
+        { exchange: 'SH', code: '000001', symbol: 'SH000001' },
+        { exchange: 'SZ', code: '399001', symbol: 'SZ399001' },
+        { exchange: 'SZ', code: '399006', symbol: 'SZ399006' },
+        { exchange: 'SH', code: '000688', symbol: 'SH000688' },
+        { exchange: 'SH', code: '000300', symbol: 'SH000300' },
+      ],
       { noCache: true },
     );
     expect(preview.totalMarketValue).toBe(150000);
@@ -231,5 +252,230 @@ describe('AdminCustomTasksService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(inspectChannel).toHaveBeenCalledWith('feishu', undefined);
     expect(inspectChannel).toHaveBeenCalledWith('telegram', undefined);
+  });
+
+  it('verifies AI-parsed portfolio holdings against live quotes and flags mismatches', async () => {
+    const parsePortfolioText = jest.fn().mockResolvedValue({
+      cashBalance: 50000,
+      items: [
+        {
+          code: '688018',
+          parsedName: '乐鑫科技',
+          shares: 1000,
+          costPrice: 165.31,
+        },
+        { code: '600519', parsedName: '安集科技', shares: 100 },
+        { code: '510300', parsedName: '沪深300ETF', shares: 5000 },
+        { code: 'NVDA', parsedName: '英伟达' },
+      ],
+      warnings: ['示例提示'],
+      usedModel: 'deepseek-v4-flash',
+    });
+    const fetchQuotes = jest.fn().mockResolvedValue({
+      quotes: new Map([
+        [
+          'SH688018',
+          {
+            symbol: 'SH688018',
+            exchange: 'SH',
+            code: '688018',
+            name: '乐鑫科技',
+            price: 170.5,
+            provider: 'eastmoney',
+          },
+        ],
+        [
+          'SH600519',
+          {
+            symbol: 'SH600519',
+            exchange: 'SH',
+            code: '600519',
+            name: '贵州茅台',
+            price: 1500,
+            provider: 'eastmoney',
+          },
+        ],
+      ]),
+      providersUsed: ['eastmoney'],
+      missingSymbols: ['SH510300'],
+    });
+
+    const noAi = buildService({ aiConfigured: false });
+    await expect(
+      noAi.service.assistForm({
+        scope: 'portfolio',
+        rawText: '乐鑫科技1000股',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    const { service } = buildService({ parsePortfolioText, fetchQuotes });
+    const res = await service.assistForm({
+      scope: 'portfolio',
+      rawText: '现金5万，乐鑫科技1000股',
+    });
+
+    expect(res.scope).toBe('portfolio');
+    if (res.scope === 'portfolio') {
+      expect(res.cashBalance).toBe(50000);
+      expect(res.items.map((i) => i.status)).toEqual([
+        'verified',
+        'name_mismatch',
+        'quote_missing',
+        'invalid_code',
+      ]);
+      expect(res.items[0].verifiedName).toBe('乐鑫科技');
+      expect(res.items[1].warning).toContain('贵州茅台');
+      expect(res.warnings).toEqual(['示例提示']);
+    }
+  });
+
+  it('orchestrates context/note suggestions and prompt crafting in assistForm', async () => {
+    const fetchQuotes = jest.fn().mockResolvedValue({
+      quotes: new Map([
+        [
+          'SH688018',
+          {
+            symbol: 'SH688018',
+            exchange: 'SH',
+            code: '688018',
+            name: '乐鑫科技',
+            price: 170,
+            provider: 'eastmoney',
+          },
+        ],
+      ]),
+      providersUsed: ['eastmoney'],
+      missingSymbols: [],
+    });
+    const suggestPortfolioContextAndNotes = jest.fn().mockResolvedValue({
+      privateContext: '聚焦 AIoT 与半导体景气度',
+      holdingNotes: [
+        {
+          symbol: 'SH688018',
+          code: '688018',
+          note: '关注芯片毛利率与新品放量',
+        },
+      ],
+      usedModel: 'deepseek-v4-flash',
+    });
+    const craftAnalysisPrompt = jest.fn().mockResolvedValue({
+      prompt: '请按极简 300 字输出复盘',
+      summary: '已切换为极简风格',
+      usedModel: 'deepseek-v4-flash',
+    });
+
+    const { service } = buildService({
+      fetchQuotes,
+      suggestPortfolioContextAndNotes,
+      craftAnalysisPrompt,
+    });
+
+    const ctxRes = await service.assistForm({
+      scope: 'context',
+      taskName: '每日持股仓位复盘',
+      portfolio: { holdings: [{ code: '688018', shares: 1000 }] },
+    });
+    expect(ctxRes).toEqual({
+      scope: 'context',
+      privateContext: '聚焦 AIoT 与半导体景气度',
+      holdingNotes: [
+        {
+          symbol: 'SH688018',
+          code: '688018',
+          name: '乐鑫科技',
+          note: '关注芯片毛利率与新品放量',
+        },
+      ],
+      usedModel: 'deepseek-v4-flash',
+    });
+
+    const promptRes = await service.assistForm({
+      scope: 'prompt',
+      style: 'concise',
+      hasPortfolio: true,
+      holdingNames: ['乐鑫科技'],
+      hasHotSources: true,
+      hasWebSearch: true,
+      includePreviousSummary: false,
+    });
+    expect(promptRes).toEqual({
+      scope: 'prompt',
+      prompt: '请按极简 300 字输出复盘',
+      summary: '已切换为极简风格',
+      usedModel: 'deepseek-v4-flash',
+    });
+  });
+
+  it('returns portfolio history and verifies AI-parsed trades', async () => {
+    const listPortfolioHistory = jest.fn().mockResolvedValue([
+      {
+        date: '2026-12-25',
+        runId: 'r1',
+        trigger: 'cron',
+        fetchedAt: '2026-12-25T08:30:00.000Z',
+        totalAssetValue: 200000,
+      },
+    ]);
+    const parseTradeText = jest.fn().mockResolvedValue({
+      trades: [
+        {
+          action: 'sell',
+          code: '688018',
+          name: '乐鑫科技',
+          shares: 200,
+          price: 158,
+          date: '2026-12-25',
+        },
+      ],
+      warnings: [],
+      usedModel: 'deepseek-v4-flash',
+    });
+    const fetchQuotes = jest.fn().mockResolvedValue({
+      quotes: new Map([
+        [
+          'SH688018',
+          {
+            symbol: 'SH688018',
+            exchange: 'SH',
+            code: '688018',
+            name: '乐鑫科技',
+            price: 157.8,
+            provider: 'eastmoney',
+          },
+        ],
+      ]),
+      providersUsed: ['eastmoney'],
+      missingSymbols: [],
+    });
+
+    const { service } = buildService({
+      findById: jest.fn().mockResolvedValue({
+        _id: 'ct-1',
+        schedule: { timezone: 'Asia/Shanghai' },
+      }),
+      listPortfolioHistory,
+      parseTradeText,
+      fetchQuotes,
+    });
+
+    const history = await service.getPortfolioHistory('ct-1');
+    expect(history.points).toHaveLength(1);
+    expect(history.points[0].totalAssetValue).toBe(200000);
+
+    const tradeRes = await service.assistForm({
+      scope: 'trade',
+      rawText: '今天158卖了200股乐鑫科技',
+      portfolio: { holdings: [{ code: '688018', shares: 1000 }] },
+    });
+    expect(tradeRes.scope).toBe('trade');
+    if (tradeRes.scope === 'trade') {
+      expect(tradeRes.trades[0]).toMatchObject({
+        action: 'sell',
+        symbol: 'SH688018',
+        verifiedName: '乐鑫科技',
+        shares: 200,
+        price: 158,
+      });
+    }
   });
 });

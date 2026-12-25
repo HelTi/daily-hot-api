@@ -1,7 +1,11 @@
 import type {
+  AShareExchange,
   AShareQuoteProviderName,
+  CustomTaskAiAssistHoldingNoteSuggestion,
   CustomTaskDeliveryChannel,
   CustomTaskPayload,
+  CustomTaskPortfolioHolding,
+  CustomTaskPortfolioHoldingSnapshot,
   CustomTaskPortfolioInput,
   CustomTaskSchedulePlan,
   CustomTaskSummary,
@@ -9,6 +13,8 @@ import type {
 import type { ScheduleFrequency } from './TaskSchedulePicker';
 
 export const MAX_PORTFOLIO_HOLDINGS = 25;
+export const MAX_WEB_SEARCH_QUERIES = 15;
+const MAX_PORTFOLIO_HOLDING_NAME_LENGTH = 32;
 
 export const DELIVERY_CHANNEL_OPTIONS: ReadonlyArray<{
   value: CustomTaskDeliveryChannel;
@@ -165,12 +171,264 @@ export function normalizePortfolioInput(
   return {
     enabled: Boolean(raw.enabled),
     ...(raw.cashBalance !== undefined ? { cashBalance: raw.cashBalance } : {}),
+    ...(raw.skipNonTradingDays !== undefined
+      ? { skipNonTradingDays: Boolean(raw.skipNonTradingDays) }
+      : {}),
+    ...(raw.recentTrades && raw.recentTrades.length > 0
+      ? { recentTrades: raw.recentTrades.map((t) => ({ ...t })) }
+      : {}),
     holdings: (raw.holdings ?? []).map((item) => ({ ...item })),
   };
 }
 
 export function isValidAShareCodeDraft(raw: string): boolean {
   return A_SHARE_CODE_PATTERN.test(raw.trim());
+}
+
+function inferDraftAShareExchange(code: string): AShareExchange | null {
+  if (!/^\d{6}$/.test(code)) return null;
+  if (code.startsWith('92') || code.startsWith('8') || code.startsWith('4')) {
+    return 'BJ';
+  }
+  if (code.startsWith('6') || code.startsWith('5') || code.startsWith('9')) {
+    return 'SH';
+  }
+  if (
+    code.startsWith('0') ||
+    code.startsWith('3') ||
+    code.startsWith('1') ||
+    code.startsWith('2')
+  ) {
+    return 'SZ';
+  }
+  return null;
+}
+
+export function normalizeDraftAShareSymbol(
+  rawCode: string,
+  explicitExchange?: AShareExchange,
+): string | null {
+  const cleaned = rawCode.trim().toUpperCase();
+  if (!cleaned) return null;
+
+  let code: string | null = null;
+  let embeddedExchange: AShareExchange | undefined;
+
+  const prefixMatch = cleaned.match(/^(SH|SZ|BJ)[._-]?(\d{6})$/);
+  const suffixMatch = cleaned.match(/^(\d{6})[._-]?(SH|SZ|BJ)$/);
+  const secidMatch = cleaned.match(/^([01])\.(\d{6})$/);
+  const bareMatch = cleaned.match(/^(\d{6})$/);
+
+  if (prefixMatch) {
+    embeddedExchange = prefixMatch[1] as AShareExchange;
+    code = prefixMatch[2];
+  } else if (suffixMatch) {
+    code = suffixMatch[1];
+    embeddedExchange = suffixMatch[2] as AShareExchange;
+  } else if (secidMatch) {
+    code = secidMatch[2];
+    if (secidMatch[1] === '1') {
+      embeddedExchange = 'SH';
+    }
+  } else if (bareMatch) {
+    code = bareMatch[1];
+  }
+
+  if (!code) return null;
+
+  const exchange =
+    explicitExchange ?? embeddedExchange ?? inferDraftAShareExchange(code);
+  if (!exchange) return null;
+
+  return `${exchange}${code}`;
+}
+
+export function patchPortfolioHolding(
+  holding: CustomTaskPortfolioHolding,
+  patch: Partial<CustomTaskPortfolioHolding>,
+): CustomTaskPortfolioHolding {
+  const shouldClearName =
+    ('code' in patch && patch.code !== holding.code) ||
+    ('exchange' in patch && patch.exchange !== holding.exchange);
+  const merged: CustomTaskPortfolioHolding = {
+    ...holding,
+    ...patch,
+  };
+  if (shouldClearName && !('name' in patch)) {
+    delete merged.name;
+  }
+  const next: CustomTaskPortfolioHolding = { code: merged.code };
+  if (merged.exchange !== undefined) next.exchange = merged.exchange;
+  if (merged.name !== undefined) next.name = merged.name;
+  if (merged.shares !== undefined) next.shares = merged.shares;
+  if (merged.costPrice !== undefined) next.costPrice = merged.costPrice;
+  if (merged.weightPercent !== undefined) {
+    next.weightPercent = merged.weightPercent;
+  }
+  if (merged.stopLossPrice !== undefined) {
+    next.stopLossPrice = merged.stopLossPrice;
+  }
+  if (merged.takeProfitPrice !== undefined) {
+    next.takeProfitPrice = merged.takeProfitPrice;
+  }
+  if (merged.note !== undefined) next.note = merged.note;
+  return next;
+}
+
+export function applyPortfolioQuotePreviewNames(
+  holdings: CustomTaskPortfolioHolding[],
+  snapshotHoldings: CustomTaskPortfolioHoldingSnapshot[],
+): CustomTaskPortfolioHolding[] {
+  const nameBySymbol = new Map<string, string>();
+  for (const item of snapshotHoldings) {
+    if (item.quoteStatus !== 'ok') continue;
+    const trimmed = item.name?.trim();
+    if (!trimmed || trimmed === item.symbol) continue;
+    nameBySymbol.set(
+      item.symbol,
+      trimmed.slice(0, MAX_PORTFOLIO_HOLDING_NAME_LENGTH),
+    );
+  }
+  if (nameBySymbol.size === 0) return holdings;
+
+  return holdings.map((holding) => {
+    const symbol = normalizeDraftAShareSymbol(holding.code, holding.exchange);
+    if (!symbol) return holding;
+    const matchedName = nameBySymbol.get(symbol);
+    if (!matchedName || holding.name === matchedName) return holding;
+    return { ...holding, name: matchedName };
+  });
+}
+
+function mergeHoldingFields(
+  base: CustomTaskPortfolioHolding,
+  incoming: CustomTaskPortfolioHolding,
+): CustomTaskPortfolioHolding {
+  const next: CustomTaskPortfolioHolding = {
+    ...base,
+    code: base.code || incoming.code,
+  };
+  if (incoming.exchange !== undefined) next.exchange = incoming.exchange;
+  if (incoming.name !== undefined && incoming.name.trim()) {
+    next.name = incoming.name
+      .trim()
+      .slice(0, MAX_PORTFOLIO_HOLDING_NAME_LENGTH);
+  }
+  if (incoming.shares !== undefined) next.shares = incoming.shares;
+  if (incoming.costPrice !== undefined) next.costPrice = incoming.costPrice;
+  if (incoming.weightPercent !== undefined) {
+    next.weightPercent = incoming.weightPercent;
+  }
+  if (incoming.note !== undefined && incoming.note.trim()) {
+    next.note = incoming.note.trim().slice(0, 120);
+  }
+  return next;
+}
+
+export function mergeImportedPortfolioHoldings(
+  existing: CustomTaskPortfolioHolding[],
+  imported: CustomTaskPortfolioHolding[],
+  mode: 'append' | 'replace',
+): { holdings: CustomTaskPortfolioHolding[]; truncatedCount: number } {
+  const dedupedImported: CustomTaskPortfolioHolding[] = [];
+  const importedIndexBySymbol = new Map<string, number>();
+
+  for (const item of imported) {
+    const symbol = normalizeDraftAShareSymbol(item.code, item.exchange);
+    if (!symbol) continue;
+    const prevIdx = importedIndexBySymbol.get(symbol);
+    if (prevIdx !== undefined) {
+      dedupedImported[prevIdx] = mergeHoldingFields(
+        dedupedImported[prevIdx],
+        item,
+      );
+      continue;
+    }
+    importedIndexBySymbol.set(symbol, dedupedImported.length);
+    dedupedImported.push({
+      ...item,
+      ...(item.name
+        ? { name: item.name.trim().slice(0, MAX_PORTFOLIO_HOLDING_NAME_LENGTH) }
+        : {}),
+      ...(item.note ? { note: item.note.trim().slice(0, 120) } : {}),
+    });
+  }
+
+  if (mode === 'replace') {
+    const sliced = dedupedImported.slice(0, MAX_PORTFOLIO_HOLDINGS);
+    return {
+      holdings: sliced,
+      truncatedCount: Math.max(0, dedupedImported.length - sliced.length),
+    };
+  }
+
+  const next = existing.map((item) => ({ ...item }));
+  const indexBySymbol = new Map<string, number>();
+  next.forEach((item, idx) => {
+    const symbol = normalizeDraftAShareSymbol(item.code, item.exchange);
+    if (symbol) indexBySymbol.set(symbol, idx);
+  });
+
+  let truncatedCount = 0;
+  for (const item of dedupedImported) {
+    const symbol = normalizeDraftAShareSymbol(item.code, item.exchange);
+    if (!symbol) continue;
+    const existingIdx = indexBySymbol.get(symbol);
+    if (existingIdx !== undefined) {
+      next[existingIdx] = mergeHoldingFields(next[existingIdx], item);
+      continue;
+    }
+    if (next.length >= MAX_PORTFOLIO_HOLDINGS) {
+      truncatedCount += 1;
+      continue;
+    }
+    indexBySymbol.set(symbol, next.length);
+    next.push(item);
+  }
+
+  return { holdings: next, truncatedCount };
+}
+
+export function applySuggestedHoldingNotes(
+  holdings: CustomTaskPortfolioHolding[],
+  suggestions: CustomTaskAiAssistHoldingNoteSuggestion[],
+  overwriteExisting: boolean,
+): CustomTaskPortfolioHolding[] {
+  const suggestionBySymbol = new Map<
+    string,
+    CustomTaskAiAssistHoldingNoteSuggestion
+  >();
+  for (const item of suggestions) {
+    const sym =
+      item.symbol.trim().toUpperCase() ||
+      normalizeDraftAShareSymbol(item.code) ||
+      '';
+    if (!sym || !item.note.trim()) continue;
+    suggestionBySymbol.set(sym, item);
+  }
+  if (suggestionBySymbol.size === 0) return holdings;
+
+  return holdings.map((holding) => {
+    const symbol = normalizeDraftAShareSymbol(holding.code, holding.exchange);
+    if (!symbol) return holding;
+    const suggestion = suggestionBySymbol.get(symbol);
+    if (!suggestion) return holding;
+
+    const next: CustomTaskPortfolioHolding = { ...holding };
+    const shouldWriteNote = overwriteExisting || !holding.note?.trim();
+    if (shouldWriteNote) {
+      next.note = suggestion.note.trim().slice(0, 120);
+    }
+    const suggestedName = suggestion.name?.trim();
+    if (
+      !next.name?.trim() &&
+      suggestedName &&
+      suggestedName !== suggestion.symbol
+    ) {
+      next.name = suggestedName.slice(0, MAX_PORTFOLIO_HOLDING_NAME_LENGTH);
+    }
+    return next;
+  });
 }
 
 export function formatCurrencyYuan(
@@ -251,6 +509,12 @@ export function validateCustomTaskDraft(
     payload.inputs.webSearch.queries.length === 0
   ) {
     return '固定关键词搜索模式下请至少填写 1 条搜索词';
+  }
+  if (
+    payload.inputs.webSearch.enabled &&
+    payload.inputs.webSearch.queries.length > MAX_WEB_SEARCH_QUERIES
+  ) {
+    return `最多配置 ${MAX_WEB_SEARCH_QUERIES} 条搜索词`;
   }
   if (
     payload.inputs.webSearch.enabled &&

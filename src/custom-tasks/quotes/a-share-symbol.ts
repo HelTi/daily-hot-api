@@ -6,6 +6,22 @@ export interface NormalizedAShareSymbol {
   symbol: string;
 }
 
+export const A_SHARE_BENCHMARK_SYMBOLS: readonly NormalizedAShareSymbol[] = [
+  { exchange: 'SH', code: '000001', symbol: 'SH000001' },
+  { exchange: 'SZ', code: '399001', symbol: 'SZ399001' },
+  { exchange: 'SZ', code: '399006', symbol: 'SZ399006' },
+  { exchange: 'SH', code: '000688', symbol: 'SH000688' },
+  { exchange: 'SH', code: '000300', symbol: 'SH000300' },
+];
+
+export const A_SHARE_BENCHMARK_LABELS: Record<string, string> = {
+  SH000001: '上证指数',
+  SZ399001: '深证成指',
+  SZ399006: '创业板指',
+  SH000688: '科创50',
+  SH000300: '沪深300',
+};
+
 /**
  * 根据 6 位 A 股代码规则推断交易所（支持股票与场内 ETF/LOF）。
  *
@@ -89,4 +105,41 @@ export function toEastmoneySecid(symbol: NormalizedAShareSymbol): string {
 
 export function toTencentCode(symbol: NormalizedAShareSymbol): string {
   return `${symbol.exchange.toLowerCase()}${symbol.code}`;
+}
+
+function normalizeStockNameForMatch(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[\s*()（）【】[\]—–\-_·・.]/g, '')
+    .replace(/^(?:ST|XD|XR|DR)+/, '');
+}
+
+/**
+ * 粗略判断解析出的股票名称与行情接口返回的真实简称是否指向同一标的。
+ * 仅用于提示潜在的「代码与名称张冠李戴」，纯代码或一方为空时不误报。
+ */
+export function isLikelySameStockName(
+  parsedName?: string,
+  verifiedName?: string,
+): boolean {
+  const rawParsed = parsedName?.trim() ?? '';
+  const rawVerified = verifiedName?.trim() ?? '';
+  if (!rawParsed || !rawVerified) return true;
+  if (parseAShareSymbol(rawParsed)) return true;
+
+  const a = normalizeStockNameForMatch(rawParsed);
+  const b = normalizeStockNameForMatch(rawVerified);
+  if (!a || !b) return true;
+  if (a.includes(b) || b.includes(a)) return true;
+
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  if (shorter.length < 2) return false;
+  let cursor = 0;
+  for (const ch of shorter) {
+    const found = longer.indexOf(ch, cursor);
+    if (found < 0) return false;
+    cursor = found + 1;
+  }
+  return true;
 }

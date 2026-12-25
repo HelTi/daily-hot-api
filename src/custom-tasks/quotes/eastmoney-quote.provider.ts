@@ -8,7 +8,7 @@ import {
 } from './a-share-symbol';
 
 const EASTMONEY_QUOTE_URL = 'https://push2.eastmoney.com/api/qt/ulist.np/get';
-const EASTMONEY_FIELDS = 'f2,f3,f4,f5,f6,f8,f12,f13,f14,f15,f16,f17,f18';
+const EASTMONEY_FIELDS = 'f2,f3,f4,f5,f6,f8,f12,f13,f14,f15,f16,f17,f18,f124';
 const EASTMONEY_BATCH_SIZE = 50;
 const EASTMONEY_TIMEOUT_MS = 8_000;
 
@@ -26,6 +26,7 @@ interface EastmoneyRawItem {
   f16?: number | string;
   f17?: number | string;
   f18?: number | string;
+  f124?: number | string;
 }
 
 interface EastmoneyQuoteResponse {
@@ -40,6 +41,32 @@ function parseOptionalNumber(
   if (value === undefined || value === null || value === '-') return undefined;
   const num = typeof value === 'number' ? value : Number(String(value).trim());
   return Number.isFinite(num) ? num : undefined;
+}
+
+function formatEastmoneyTimestamp(
+  value: number | string | undefined,
+): string | undefined {
+  const sec = parseOptionalNumber(value);
+  if (sec === undefined || sec <= 0) return undefined;
+  const date = new Date(sec * 1000);
+  if (Number.isNaN(date.getTime())) return undefined;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+    const get = (type: string) =>
+      parts.find((p) => p.type === type)?.value ?? '';
+    return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`;
+  } catch {
+    return undefined;
+  }
 }
 
 @Injectable()
@@ -140,6 +167,9 @@ export class EastmoneyQuoteProvider implements AShareQuoteProvider {
             : {}),
           ...(parseOptionalNumber(item.f8) !== undefined
             ? { turnoverPercent: parseOptionalNumber(item.f8) }
+            : {}),
+          ...(formatEastmoneyTimestamp(item.f124)
+            ? { quoteTime: formatEastmoneyTimestamp(item.f124) }
             : {}),
           provider: 'eastmoney',
         });

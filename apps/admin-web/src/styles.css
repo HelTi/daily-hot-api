@@ -938,8 +938,42 @@ body {
   }
 }
 
+/* 顶部导航右侧待处理事项铃铛入口 */
+.header-attention-btn.ant-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  line-height: 1;
+  color: #475569;
+}
+
+.header-attention-btn.ant-btn:hover {
+  color: #0f172a;
+}
+
+.header-attention-btn.is-active.ant-btn {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.header-attention-btn .ant-badge {
+  line-height: 1;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+}
+
+.header-attention-icon {
+  font-size: 16px;
+}
+
 /* 总览页（Dashboard）：Calm Editorial Mission Control */
-.dashboard-page {
+.dashboard-page,
+.attention-page {
   container: dashboard / inline-size;
   max-width: 1440px;
   margin: 0 auto;
@@ -962,6 +996,31 @@ body {
   color: #334155;
   font-size: 13px;
   max-width: 100%;
+}
+
+.dashboard-headline-pill.is-clickable {
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.dashboard-headline-pill.is-clickable:hover {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.dashboard-headline-pill.is-clickable:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.dashboard-headline-arrow {
+  color: #94a3b8;
+  font-size: 11px;
+  flex-shrink: 0;
 }
 
 .dashboard-headline-text {

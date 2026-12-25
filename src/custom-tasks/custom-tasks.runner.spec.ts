@@ -397,6 +397,11 @@ describe('CustomTasksRunnerService', () => {
 
     expect(quoteService.fetchQuotes).toHaveBeenCalledWith([
       { exchange: 'SH', code: '600519', symbol: 'SH600519' },
+      { exchange: 'SH', code: '000001', symbol: 'SH000001' },
+      { exchange: 'SZ', code: '399001', symbol: 'SZ399001' },
+      { exchange: 'SZ', code: '399006', symbol: 'SZ399006' },
+      { exchange: 'SH', code: '000688', symbol: 'SH000688' },
+      { exchange: 'SH', code: '000300', symbol: 'SH000300' },
     ]);
     expect(aiClient.generateReport).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -416,6 +421,94 @@ describe('CustomTasksRunnerService', () => {
           totalDayPnl: 2000,
           totalPnl: 12000,
         }),
+      }),
+    );
+  });
+
+  it('skips cron portfolio run on non-trading day when skipNonTradingDays is enabled', async () => {
+    const aiClient = {
+      planSearchQueries: jest.fn(),
+      generateReport: jest.fn(),
+    };
+    const quoteService = {
+      fetchQuotes: jest.fn().mockResolvedValue({
+        quotes: new Map([
+          [
+            'SH000001',
+            {
+              symbol: 'SH000001',
+              exchange: 'SH',
+              code: '000001',
+              name: '上证指数',
+              price: 3400,
+              quoteTime: '2026-12-15 15:00:00',
+              provider: 'tencent',
+            },
+          ],
+        ]),
+        providersUsed: ['tencent'],
+        missingSymbols: [],
+      }),
+    };
+    const customTaskRunRepo = {
+      findRecentDeliveredTopics: jest.fn().mockResolvedValue([]),
+      finish: jest.fn(),
+    };
+    const notifications = { sendCustomReportToChannels: jest.fn() };
+    const runner = new CustomTasksRunnerService(
+      { getSourceTitle: () => '36kr', getHotList: jest.fn() } as never,
+      { getDataByTimeRange: jest.fn() } as never,
+      { isConfigured: () => false } as never,
+      { isConfigured: () => false } as never,
+      aiClient as never,
+      { updateLastRun: jest.fn() } as never,
+      customTaskRunRepo as never,
+      notifications as never,
+      { recordCustomTaskTerminalAudit: jest.fn() } as never,
+      undefined,
+      quoteService as never,
+    );
+
+    const task = buildTask({
+      inputs: {
+        privateContext: '',
+        hotSources: {
+          enabled: false,
+          sources: [],
+          topPerSource: 5,
+          mode: 'live',
+          lookbackHours: 24,
+        },
+        webSearch: {
+          enabled: false,
+          mode: 'static',
+          queries: [],
+          maxQueries: 2,
+          timeRange: 'day',
+          providers: ['tavily'],
+        },
+        portfolio: {
+          enabled: true,
+          skipNonTradingDays: true,
+          holdings: [{ code: '600519', exchange: 'SH', shares: 100 }],
+        },
+      },
+      ai: {
+        prompt: '复盘',
+        model: '',
+        avoidRecentDuplicates: false,
+        recentHistoryDays: 3,
+      },
+    });
+
+    await runner.executeRun(task, buildRun('cron'), { sendDelivery: true });
+    expect(aiClient.generateReport).not.toHaveBeenCalled();
+    expect(notifications.sendCustomReportToChannels).not.toHaveBeenCalled();
+    expect(customTaskRunRepo.finish).toHaveBeenCalledWith(
+      'run-1',
+      expect.objectContaining({
+        status: 'success',
+        reportTitle: expect.stringContaining('非交易日已跳过'),
       }),
     );
   });

@@ -1,11 +1,19 @@
 import type {
   AShareQuote,
   AShareQuoteProviderName,
+  CustomTaskPortfolioAnnouncement,
+  CustomTaskPortfolioBenchmarkQuote,
+  CustomTaskPortfolioDisciplineAlert,
   CustomTaskPortfolioHoldingSnapshot,
   CustomTaskPortfolioInput,
   CustomTaskPortfolioSnapshot,
+  CustomTaskPortfolioTradeRecord,
 } from '../custom-tasks.types';
-import { parseAShareSymbol } from './a-share-symbol';
+import {
+  A_SHARE_BENCHMARK_LABELS,
+  A_SHARE_BENCHMARK_SYMBOLS,
+  parseAShareSymbol,
+} from './a-share-symbol';
 
 const PROVIDER_LABELS: Record<AShareQuoteProviderName, string> = {
   eastmoney: '东方财富',
@@ -70,15 +78,198 @@ function formatReadableTime(date: Date, timezone: string): string {
   }
 }
 
+export function extractBenchmarkQuotes(
+  quotes: ReadonlyMap<string, AShareQuote>,
+): CustomTaskPortfolioBenchmarkQuote[] {
+  const result: CustomTaskPortfolioBenchmarkQuote[] = [];
+  for (const sym of A_SHARE_BENCHMARK_SYMBOLS) {
+    const quote = quotes.get(sym.symbol);
+    if (!quote) continue;
+    result.push({
+      symbol: sym.symbol,
+      name: A_SHARE_BENCHMARK_LABELS[sym.symbol] || quote.name || sym.symbol,
+      price: quote.price,
+      ...(quote.change !== undefined ? { change: quote.change } : {}),
+      ...(quote.changePercent !== undefined
+        ? { changePercent: quote.changePercent }
+        : {}),
+      ...(quote.quoteTime ? { quoteTime: quote.quoteTime } : {}),
+      provider: quote.provider,
+    });
+  }
+  return result;
+}
+
+/**
+ * 依据行情最新成交时间戳判断 `todayYmd` 是否为 A 股交易日。
+ * 若全部行情均缺失 `quoteTime`，则退化为 `timezone` 下的周一至周五判断。
+ */
+export function isTradingDayFromQuotes(
+  quotes: ReadonlyMap<string, AShareQuote>,
+  todayYmd: string,
+  now: Date = new Date(),
+  timezone = 'Asia/Shanghai',
+): boolean {
+  let sawQuoteTime = false;
+  for (const quote of quotes.values()) {
+    const qTime = quote.quoteTime?.trim();
+    if (!qTime) continue;
+    sawQuoteTime = true;
+    if (qTime.startsWith(todayYmd)) {
+      return true;
+    }
+  }
+  if (sawQuoteTime) {
+    return false;
+  }
+  try {
+    const weekday = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      weekday: 'short',
+    }).format(now);
+    return weekday !== 'Sat' && weekday !== 'Sun';
+  } catch {
+    const day = now.getUTCDay();
+    return day !== 0 && day !== 6;
+  }
+}
+
+function formatAmountYi(amountYuan: number | undefined): string {
+  if (amountYuan === undefined || !Number.isFinite(amountYuan)) return '—';
+  if (amountYuan >= 100_000_000) {
+    return `${(amountYuan / 100_000_000).toFixed(2)}亿`;
+  }
+  if (amountYuan >= 10_000) {
+    return `${(amountYuan / 10_000).toFixed(0)}万`;
+  }
+  return `${round2(amountYuan)}元`;
+}
+
+export function formatPortfolioVolumeAndDisciplineContext(
+  snapshot: CustomTaskPortfolioSnapshot,
+  recentTrades?: readonly CustomTaskPortfolioTradeRecord[],
+): string {
+  const sections: string[] = [];
+
+  if (snapshot.benchmarks && snapshot.benchmarks.length > 0) {
+    const items = snapshot.benchmarks.map((b) => {
+      const priceText = b.price !== undefined ? ` ${formatPrice(b.price)}` : '';
+      const pctText =
+        b.changePercent !== undefined
+          ? ` (${formatPercent(b.changePercent, true)})`
+          : '';
+      return `${b.name}${priceText}${pctText}`;
+    });
+    const excessText =
+      snapshot.excessDayReturnVsHs300 !== undefined
+        ? `；组合当日相对沪深300超额收益 ${formatPercent(snapshot.excessDayReturnVsHs300, true)}`
+        : '';
+    sections.push(`【大盘与基准指数】：${items.join(' | ')}${excessText}`);
+  }
+
+  const volumeLines = snapshot.holdings
+    .filter((row) => row.quoteStatus === 'ok')
+    .map((row) => {
+      const parts: string[] = [];
+      if (row.changePercent !== undefined) {
+        parts.push(`涨跌 ${formatPercent(row.changePercent, true)}`);
+      }
+      if (row.actualWeightPercent !== undefined) {
+        parts.push(`仓位 ${formatPercent(row.actualWeightPercent, false)}`);
+      }
+      if (row.amplitudePercent !== undefined) {
+        parts.push(`振幅 ${formatPercent(row.amplitudePercent, false)}`);
+      }
+      if (row.turnoverPercent !== undefined) {
+        parts.push(`换手 ${formatPercent(row.turnoverPercent, false)}`);
+      }
+      if (row.amountYuan !== undefined) {
+        parts.push(`成交额 ${formatAmountYi(row.amountYuan)}`);
+      }
+      if (
+        row.open !== undefined &&
+        row.high !== undefined &&
+        row.low !== undefined
+      ) {
+        parts.push(
+          `开/高/低 ${formatPrice(row.open)}/${formatPrice(row.high)}/${formatPrice(row.low)}`,
+        );
+      }
+      if (row.stopLossPrice !== undefined) {
+        parts.push(`止损位 ${formatPrice(row.stopLossPrice)}`);
+      }
+      if (row.takeProfitPrice !== undefined) {
+        parts.push(`止盈位 ${formatPrice(row.takeProfitPrice)}`);
+      }
+      return `- ${row.name} (${row.symbol})：${parts.join(' · ')}`;
+    });
+  if (volumeLines.length > 0) {
+    sections.push(`【个股量价与观察位】：\n${volumeLines.join('\n')}`);
+  }
+
+  if (snapshot.disciplineAlerts && snapshot.disciplineAlerts.length > 0) {
+    sections.push(
+      `【纪律预警（系统按观察价确定性触发，请重点提示）】：\n${snapshot.disciplineAlerts
+        .map((a) => `- ${a.message}`)
+        .join('\n')}`,
+    );
+  }
+
+  if (snapshot.announcements && snapshot.announcements.length > 0) {
+    sections.push(
+      `【系统已直采的持仓近期官方公告（无需再消耗搜索配额重复检索这些公告）】：\n${snapshot.announcements
+        .map(
+          (ann) =>
+            `- [${ann.publishedAt}] ${ann.stockName} (${ann.code})${ann.category ? ` [${ann.category}]` : ''}：${ann.title}${ann.url ? ` (${ann.url})` : ''}`,
+        )
+        .join('\n')}`,
+    );
+  }
+
+  if (recentTrades && recentTrades.length > 0) {
+    const actionLabels: Record<
+      CustomTaskPortfolioTradeRecord['action'],
+      string
+    > = {
+      buy: '买入',
+      sell: '卖出',
+      dividend: '分红',
+      cash_in: '转入现金',
+      cash_out: '转出现金',
+    };
+    sections.push(
+      `【近期调仓流水（供复盘对照操作纪律）】：\n${recentTrades
+        .slice(0, 8)
+        .map((t) => {
+          const target = t.name || t.code || '';
+          const qty = t.shares !== undefined ? ` ${t.shares}股` : '';
+          const price =
+            t.price !== undefined ? ` @${formatPrice(t.price)}` : '';
+          const amt =
+            t.amount !== undefined ? ` 金额¥${formatMoney(t.amount)}` : '';
+          return `- [${t.date}] ${actionLabels[t.action]} ${target}${qty}${price}${amt}${t.note ? `（${t.note}）` : ''}`;
+        })
+        .join('\n')}`,
+    );
+  }
+
+  return sections.join('\n\n');
+}
+
 export function buildPortfolioSnapshot(
   portfolio: CustomTaskPortfolioInput,
   quotes: ReadonlyMap<string, AShareQuote>,
   providersUsed: readonly AShareQuoteProviderName[],
   fetchedAt: Date = new Date(),
   timezone = 'Asia/Shanghai',
+  options: {
+    benchmarks?: CustomTaskPortfolioBenchmarkQuote[];
+    announcements?: CustomTaskPortfolioAnnouncement[];
+  } = {},
 ): CustomTaskPortfolioSnapshot {
   const rows: CustomTaskPortfolioHoldingSnapshot[] = [];
   const missingCodes: string[] = [];
+  const disciplineAlerts: CustomTaskPortfolioDisciplineAlert[] = [];
 
   let totalMarketValueRaw = 0;
   let hasAnyMarketValue = false;
@@ -118,6 +309,12 @@ export function buildPortfolioSnapshot(
         ...(costPrice !== undefined ? { costPrice } : {}),
         ...(holding.weightPercent !== undefined
           ? { weightPercent: holding.weightPercent }
+          : {}),
+        ...(holding.stopLossPrice !== undefined
+          ? { stopLossPrice: holding.stopLossPrice }
+          : {}),
+        ...(holding.takeProfitPrice !== undefined
+          ? { takeProfitPrice: holding.takeProfitPrice }
           : {}),
         ...(holding.note ? { note: holding.note } : {}),
         quoteStatus: 'unavailable',
@@ -184,24 +381,88 @@ export function buildPortfolioSnapshot(
       totalCostForPnl += costPrice * shares;
     }
 
+    const resolvedName = quote.name?.trim() || holding.name?.trim() || symbol;
+    const amplitudePercent =
+      quote.prevClose !== undefined &&
+      quote.prevClose > 0 &&
+      quote.high !== undefined &&
+      quote.low !== undefined
+        ? round2(((quote.high - quote.low) / quote.prevClose) * 100)
+        : undefined;
+
+    if (
+      holding.stopLossPrice !== undefined &&
+      holding.stopLossPrice > 0 &&
+      price <= holding.stopLossPrice
+    ) {
+      const diffPercent = round2(
+        ((price - holding.stopLossPrice) / holding.stopLossPrice) * 100,
+      );
+      disciplineAlerts.push({
+        symbol,
+        code,
+        name: resolvedName,
+        kind: 'stop_loss',
+        price,
+        triggerPrice: holding.stopLossPrice,
+        diffPercent,
+        message: `${resolvedName} (${symbol}) 现价 ${formatPrice(price)} 已触及/跌破止损观察位 ${formatPrice(holding.stopLossPrice)}（${formatPercent(diffPercent, true)}）`,
+      });
+    }
+    if (
+      holding.takeProfitPrice !== undefined &&
+      holding.takeProfitPrice > 0 &&
+      price >= holding.takeProfitPrice
+    ) {
+      const diffPercent = round2(
+        ((price - holding.takeProfitPrice) / holding.takeProfitPrice) * 100,
+      );
+      disciplineAlerts.push({
+        symbol,
+        code,
+        name: resolvedName,
+        kind: 'take_profit',
+        price,
+        triggerPrice: holding.takeProfitPrice,
+        diffPercent,
+        message: `${resolvedName} (${symbol}) 现价 ${formatPrice(price)} 已触及/突破止盈观察位 ${formatPrice(holding.takeProfitPrice)}（${formatPercent(diffPercent, true)}）`,
+      });
+    }
+
     rows.push({
       symbol,
       exchange,
       code,
-      name: holding.name?.trim() || quote.name || symbol,
+      name: resolvedName,
       ...(shares !== undefined ? { shares } : {}),
       ...(costPrice !== undefined ? { costPrice } : {}),
       ...(holding.weightPercent !== undefined
         ? { weightPercent: holding.weightPercent }
+        : {}),
+      ...(holding.stopLossPrice !== undefined
+        ? { stopLossPrice: holding.stopLossPrice }
+        : {}),
+      ...(holding.takeProfitPrice !== undefined
+        ? { takeProfitPrice: holding.takeProfitPrice }
         : {}),
       ...(holding.note ? { note: holding.note } : {}),
       quoteStatus: 'ok',
       provider: quote.provider,
       price,
       ...(quote.prevClose !== undefined ? { prevClose: quote.prevClose } : {}),
+      ...(quote.open !== undefined ? { open: quote.open } : {}),
+      ...(quote.high !== undefined ? { high: quote.high } : {}),
+      ...(quote.low !== undefined ? { low: quote.low } : {}),
       ...(quote.change !== undefined ? { change: quote.change } : {}),
       ...(quote.changePercent !== undefined
         ? { changePercent: quote.changePercent }
+        : {}),
+      ...(amplitudePercent !== undefined ? { amplitudePercent } : {}),
+      ...(quote.amountYuan !== undefined
+        ? { amountYuan: quote.amountYuan }
+        : {}),
+      ...(quote.turnoverPercent !== undefined
+        ? { turnoverPercent: quote.turnoverPercent }
         : {}),
       ...(quote.quoteTime ? { quoteTime: quote.quoteTime } : {}),
       ...(marketValue !== undefined ? { marketValue } : {}),
@@ -249,6 +510,14 @@ export function buildPortfolioSnapshot(
       ? round2((totalPnlRaw / totalCostForPnl) * 100)
       : undefined;
 
+  const benchmarks = options.benchmarks ?? [];
+  const hs300 = benchmarks.find((b) => b.symbol === 'SH000300');
+  const excessDayReturnVsHs300 =
+    totalDayPnlPercent !== undefined && hs300?.changePercent !== undefined
+      ? round2(totalDayPnlPercent - hs300.changePercent)
+      : undefined;
+  const announcements = options.announcements ?? [];
+
   const markdownTable = formatPortfolioMarkdown({
     fetchedAt,
     timezone,
@@ -262,6 +531,9 @@ export function buildPortfolioSnapshot(
     totalDayPnlPercent,
     totalPnl,
     totalPnlPercent,
+    benchmarks,
+    excessDayReturnVsHs300,
+    disciplineAlerts,
   });
 
   return {
@@ -277,6 +549,10 @@ export function buildPortfolioSnapshot(
     ...(totalDayPnlPercent !== undefined ? { totalDayPnlPercent } : {}),
     ...(totalPnl !== undefined ? { totalPnl } : {}),
     ...(totalPnlPercent !== undefined ? { totalPnlPercent } : {}),
+    ...(benchmarks.length > 0 ? { benchmarks } : {}),
+    ...(excessDayReturnVsHs300 !== undefined ? { excessDayReturnVsHs300 } : {}),
+    ...(announcements.length > 0 ? { announcements } : {}),
+    ...(disciplineAlerts.length > 0 ? { disciplineAlerts } : {}),
     markdownTable,
   };
 }
@@ -294,6 +570,9 @@ function formatPortfolioMarkdown(input: {
   totalDayPnlPercent?: number;
   totalPnl?: number;
   totalPnlPercent?: number;
+  benchmarks?: readonly CustomTaskPortfolioBenchmarkQuote[];
+  excessDayReturnVsHs300?: number;
+  disciplineAlerts?: readonly CustomTaskPortfolioDisciplineAlert[];
 }): string {
   const header =
     '| 标的 | 代码 | 最新价 | 今日涨跌 | 成本价 | 累计盈亏 | 持仓市值 | 当日盈亏 | 仓位占比 | 备注 |';
@@ -359,6 +638,24 @@ function formatPortfolioMarkdown(input: {
   const footerLines: string[] = [];
   if (summaryParts.length > 0) {
     footerLines.push(`> **组合汇总**：${summaryParts.join(' · ')}`);
+  }
+  if (input.benchmarks && input.benchmarks.length > 0) {
+    const benchmarkText = input.benchmarks
+      .map(
+        (b) =>
+          `${b.name} ${b.price !== undefined ? formatPrice(b.price) : '—'} (${formatPercent(b.changePercent, true)})`,
+      )
+      .join(' · ');
+    const excessText =
+      input.excessDayReturnVsHs300 !== undefined
+        ? ` · 相对沪深300 ${formatPercent(input.excessDayReturnVsHs300, true)}`
+        : '';
+    footerLines.push(`> **大盘基准**：${benchmarkText}${excessText}`);
+  }
+  if (input.disciplineAlerts && input.disciplineAlerts.length > 0) {
+    footerLines.push(
+      `> **纪律预警**：${input.disciplineAlerts.map((a) => a.message).join('；')}`,
+    );
   }
   footerLines.push(
     `> 行情来源：${providerText} · 采集时间：${formatReadableTime(input.fetchedAt, input.timezone)}${

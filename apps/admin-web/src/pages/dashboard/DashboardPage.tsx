@@ -33,26 +33,21 @@ import {
   ReloadOutlined,
   SyncOutlined,
   ThunderboltOutlined,
-  WarningFilled,
 } from '@ant-design/icons';
 import type {
-  AdminDashboardResponse,
-  DashboardAttentionItem,
   DashboardDailyBriefSnapshot,
   DashboardIngestionRange,
   DashboardIngestionResponse,
   DashboardNewsBriefCategorySnapshot,
   DashboardWorkflowItemSnapshot,
 } from '@contracts';
-import {
-  describeAdminError,
-  getDashboard,
-  getDashboardIngestion,
-} from '../../api/admin';
+import { getDashboardIngestion } from '../../api/admin';
 import { ErrorState } from '../../components/Feedback';
+import { useDashboardSnapshot } from '../../hooks/useDashboardSnapshot';
 import { useSession } from '../../hooks/useSession';
 import { navigate } from '../../router';
 import {
+  formatClockTime,
   formatDateTime,
   formatDuration,
   formatRelativeToNow,
@@ -76,11 +71,6 @@ import {
   formatUptime,
   formatUsd,
 } from './dashboardHelpers';
-
-const POLL_RUNNING_MS = 10_000;
-const POLL_IDLE_MS = 60_000;
-const VISIBILITY_REFETCH_THRESHOLD_MS = 15_000;
-const DEFAULT_ATTENTION_VISIBLE = 4;
 
 const BRIEF_STATUS_META: Record<
   DashboardDailyBriefSnapshot['status'],
@@ -119,18 +109,6 @@ function onCardActivate(
   }
 }
 
-function formatClockTime(iso: string, timeZone?: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-    timeZone,
-  }).format(date);
-}
-
 function DashboardSkeleton() {
   return (
     <Flex vertical gap={16} className="dashboard-page">
@@ -161,88 +139,6 @@ function DashboardSkeleton() {
         </Flex>
       </div>
     </Flex>
-  );
-}
-
-function AttentionPanel({
-  items,
-}: {
-  items: readonly DashboardAttentionItem[];
-}) {
-  const [expanded, setExpanded] = useState(false);
-
-  if (items.length === 0) return null;
-
-  const hasOverflow = items.length > DEFAULT_ATTENTION_VISIBLE;
-  const visibleItems = expanded
-    ? items
-    : items.slice(0, DEFAULT_ATTENTION_VISIBLE);
-
-  return (
-    <Card
-      size="small"
-      className="dashboard-card dashboard-attention-card"
-      title={
-        <Flex align="center" justify="space-between" gap={8}>
-          <Space size={8}>
-            <WarningFilled style={{ color: '#d97706' }} />
-            <span>待处理事项（{items.length}）</span>
-          </Space>
-          {hasOverflow && (
-            <Button
-              type="link"
-              size="small"
-              onClick={() => setExpanded((value) => !value)}
-            >
-              {expanded ? '收起' : `展开全部（${items.length}）`}
-            </Button>
-          )}
-        </Flex>
-      }
-    >
-      <div className="dashboard-attention-list">
-        {visibleItems.map((item) => (
-          <div
-            key={item.id}
-            className={`dashboard-attention-item is-${item.level}`}
-          >
-            <div className="dashboard-attention-body">
-              <Flex align="center" gap={8} wrap>
-                <Tag
-                  color={item.level === 'blocking' ? 'error' : 'warning'}
-                  style={{ margin: 0 }}
-                >
-                  {item.level === 'blocking' ? '阻塞' : '提醒'}
-                </Tag>
-                <Typography.Text strong>{item.title}</Typography.Text>
-                {item.occurredAt && (
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {formatPastRelative(item.occurredAt)}
-                  </Typography.Text>
-                )}
-              </Flex>
-              <Typography.Text
-                type="secondary"
-                style={{ fontSize: 13 }}
-                className="dashboard-attention-detail"
-              >
-                {item.detail}
-              </Typography.Text>
-            </div>
-            <Button
-              size="small"
-              type={item.level === 'blocking' ? 'primary' : 'default'}
-              ghost={item.level === 'blocking'}
-              icon={<ArrowRightOutlined />}
-              iconPlacement="end"
-              onClick={() => navigate(item.actionRoute)}
-            >
-              {item.actionLabel}
-            </Button>
-          </div>
-        ))}
-      </div>
-    </Card>
   );
 }
 
@@ -370,13 +266,16 @@ function WorkflowSummaryRow({ wf }: { wf: DashboardWorkflowItemSnapshot }) {
 
 export function DashboardPage() {
   const { session } = useSession();
-  const [data, setData] = useState<AdminDashboardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [silentRefreshError, setSilentRefreshError] = useState<string | null>(
-    null,
-  );
+  const {
+    data,
+    loading,
+    refreshing,
+    loadError,
+    silentRefreshError,
+    hasRunningTask,
+    refresh,
+    refreshIfStale,
+  } = useDashboardSnapshot();
   const [compactHeartbeat, setCompactHeartbeat] = useState(false);
   const [ingestionRange, setIngestionRange] =
     useState<DashboardIngestionRange>('24h');
@@ -388,57 +287,31 @@ export function DashboardPage() {
   const contentBoardRef = useRef<HTMLDivElement | null>(null);
   const ingestionCardRef = useRef<HTMLDivElement | null>(null);
   const ingestionRangeRef = useRef<DashboardIngestionRange>('24h');
-  const lastFetchedAtRef = useRef<number>(0);
-  const inFlightRef = useRef<boolean>(false);
+  const lastSynced7dAtRef = useRef<string | null>(null);
 
-  const fetchSnapshot = useCallback(
-    async (opts?: { manual?: boolean; silent?: boolean }) => {
-      if (inFlightRef.current && !opts?.manual) return;
-      inFlightRef.current = true;
-      if (opts?.manual) {
-        setRefreshing(true);
-      } else if (!opts?.silent) {
-        setLoading(true);
-      }
+  useEffect(() => {
+    refreshIfStale();
+  }, [refreshIfStale]);
 
-      try {
-        const activeRange = ingestionRangeRef.current;
-        const [res, ingestion7d] = await Promise.all([
-          getDashboard({ refresh: opts?.manual }),
-          activeRange === '7d'
-            ? getDashboardIngestion('7d', { refresh: opts?.manual }).catch(
-                () => null,
-              )
-            : Promise.resolve(null),
-        ]);
-        setData(res);
-        if (activeRange === '7d' && ingestion7d) {
-          setIngestionOverride(ingestion7d);
-        }
-        setLoadError(null);
-        setSilentRefreshError(null);
-        lastFetchedAtRef.current = Date.now();
-      } catch (err) {
-        const message = describeAdminError(err);
-        if (opts?.silent) {
-          setSilentRefreshError(message);
-        } else {
-          setLoadError(message);
-        }
-      } finally {
-        inFlightRef.current = false;
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [],
-  );
+  const handleManualRefresh = useCallback(async () => {
+    const activeRange = ingestionRangeRef.current;
+    const [, ingestion7d] = await Promise.all([
+      refresh({ manual: true }),
+      activeRange === '7d'
+        ? getDashboardIngestion('7d', { refresh: true }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    if (activeRange === '7d' && ingestion7d) {
+      setIngestionOverride(ingestion7d);
+    }
+  }, [refresh]);
 
   const handleIngestionRangeChange = useCallback(
     async (nextRange: DashboardIngestionRange) => {
       ingestionRangeRef.current = nextRange;
       setIngestionRange(nextRange);
       if (nextRange === '24h') {
+        lastSynced7dAtRef.current = null;
         setIngestionOverride(null);
         return;
       }
@@ -447,6 +320,7 @@ export function DashboardPage() {
         const res = await getDashboardIngestion('7d');
         if (ingestionRangeRef.current === '7d') {
           setIngestionOverride(res);
+          lastSynced7dAtRef.current = data?.generatedAt ?? null;
         }
       } catch {
         // 切换失败时保持现有视图，不打断其它板块
@@ -454,12 +328,28 @@ export function DashboardPage() {
         setIngestionLoading(false);
       }
     },
-    [],
+    [data?.generatedAt],
   );
 
+  // 静默后台刷新后同步更新 7d 采集视图
   useEffect(() => {
-    void fetchSnapshot();
-  }, [fetchSnapshot]);
+    if (ingestionRange !== '7d' || !data?.generatedAt) return;
+    if (lastSynced7dAtRef.current === data.generatedAt) return;
+    lastSynced7dAtRef.current = data.generatedAt;
+    let cancelled = false;
+    void getDashboardIngestion('7d')
+      .then((res) => {
+        if (!cancelled && ingestionRangeRef.current === '7d') {
+          setIngestionOverride(res);
+        }
+      })
+      .catch(() => {
+        // 静默刷新失败时保留现有 7d 视图
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data?.generatedAt, ingestionRange]);
 
   // 响应式判断心跳条槽位数（移动端 10 槽，桌面端 14 槽）
   useEffect(() => {
@@ -469,56 +359,6 @@ export function DashboardPage() {
     query.addEventListener('change', sync);
     return () => query.removeEventListener('change', sync);
   }, []);
-
-  const hasRunningTask = useMemo(
-    () =>
-      data?.tasks.items.some((task) => task.running) === true ||
-      (data?.kpi.taskReliability24h.runningCount ?? 0) > 0,
-    [data],
-  );
-
-  // 自适应静默轮询 + 页面可见性暂停/切回补拉
-  useEffect(() => {
-    if (!data) return;
-
-    const intervalMs = hasRunningTask ? POLL_RUNNING_MS : POLL_IDLE_MS;
-    let timer: number | undefined;
-
-    const scheduleNext = () => {
-      if (document.hidden) return;
-      timer = window.setInterval(() => {
-        if (!document.hidden) {
-          void fetchSnapshot({ silent: true });
-        }
-      }, intervalMs);
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        if (timer !== undefined) {
-          window.clearInterval(timer);
-          timer = undefined;
-        }
-        return;
-      }
-      if (
-        Date.now() - lastFetchedAtRef.current >
-        VISIBILITY_REFETCH_THRESHOLD_MS
-      ) {
-        void fetchSnapshot({ silent: true });
-      }
-      if (timer === undefined) {
-        scheduleNext();
-      }
-    };
-
-    scheduleNext();
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      if (timer !== undefined) window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [data, hasRunningTask, fetchSnapshot]);
 
   const quickNavMenu: MenuProps = useMemo(() => {
     const items: NonNullable<MenuProps['items']> = [
@@ -550,7 +390,7 @@ export function DashboardPage() {
         <ErrorState
           title="无法加载系统总览"
           message={loadError}
-          onRetry={() => void fetchSnapshot()}
+          onRetry={() => void refresh()}
         />
       </div>
     );
@@ -605,13 +445,31 @@ export function DashboardPage() {
           <Typography.Title level={4} style={{ margin: 0 }}>
             总览
           </Typography.Title>
-          <span className="dashboard-headline-pill">
-            <span
-              className={`dashboard-vital-dot is-${data.overallStatus}${pulseAnimating ? ' is-pulsing' : ''}`}
-              aria-hidden="true"
-            />
-            <span className="dashboard-headline-text">{data.headline}</span>
-          </span>
+          {data.attention.length > 0 ? (
+            <button
+              type="button"
+              className="dashboard-headline-pill is-clickable"
+              onClick={() => navigate('/attention')}
+            >
+              <span
+                className={`dashboard-vital-dot is-${data.overallStatus}${pulseAnimating ? ' is-pulsing' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="dashboard-headline-text">{data.headline}</span>
+              <ArrowRightOutlined
+                className="dashboard-headline-arrow"
+                aria-hidden
+              />
+            </button>
+          ) : (
+            <span className="dashboard-headline-pill">
+              <span
+                className={`dashboard-vital-dot is-${data.overallStatus}${pulseAnimating ? ' is-pulsing' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="dashboard-headline-text">{data.headline}</span>
+            </span>
+          )}
         </Flex>
 
         <Space size={8} wrap>
@@ -621,7 +479,7 @@ export function DashboardPage() {
                 type="link"
                 size="small"
                 style={{ color: '#d97706', paddingInline: 4 }}
-                onClick={() => void fetchSnapshot({ manual: true })}
+                onClick={() => void handleManualRefresh()}
               >
                 自动刷新失败，点击重试
               </Button>
@@ -638,7 +496,7 @@ export function DashboardPage() {
           <Button
             icon={<ReloadOutlined />}
             loading={refreshing}
-            onClick={() => void fetchSnapshot({ manual: true })}
+            onClick={() => void handleManualRefresh()}
           >
             刷新
           </Button>
@@ -653,9 +511,6 @@ export function DashboardPage() {
           </Dropdown>
         </Space>
       </Flex>
-
-      {/* L1：待处理事项（健康时零 DOM 占位） */}
-      <AttentionPanel items={data.attention} />
 
       {/* L2：4 栏核心脉搏 KPI 带 */}
       <div className="dashboard-kpi-grid">

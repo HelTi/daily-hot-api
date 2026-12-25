@@ -1,10 +1,15 @@
 import {
+  applyPortfolioQuotePreviewNames,
+  applySuggestedHoldingNotes,
   createEmptyCustomTaskPayload,
   formatCurrencyYuan,
   formatSignedPercent,
   isSafeHttpUrl,
   isValidAShareCodeDraft,
+  mergeImportedPortfolioHoldings,
+  normalizeDraftAShareSymbol,
   parseQueriesText,
+  patchPortfolioHolding,
   switchCustomTaskFrequency,
   validateCustomTaskDraft,
 } from '../src/pages/tasks/customTaskHelpers';
@@ -82,5 +87,173 @@ describe('customTaskHelpers', () => {
 
     task.delivery.channels = ['feishu', 'telegram'];
     expect(validateCustomTaskDraft(task)).toBeNull();
+  });
+
+  it('normalizes draft A-share symbols consistently with backend rules', () => {
+    expect(normalizeDraftAShareSymbol('600519')).toBe('SH600519');
+    expect(normalizeDraftAShareSymbol('sh600519')).toBe('SH600519');
+    expect(normalizeDraftAShareSymbol('600519.SH')).toBe('SH600519');
+    expect(normalizeDraftAShareSymbol('1.600519')).toBe('SH600519');
+    expect(normalizeDraftAShareSymbol('0.000858')).toBe('SZ000858');
+    expect(normalizeDraftAShareSymbol('BJ832566')).toBe('BJ832566');
+    expect(normalizeDraftAShareSymbol('000001', 'SH')).toBe('SH000001');
+    expect(normalizeDraftAShareSymbol('000001', 'SZ')).toBe('SZ000001');
+    expect(normalizeDraftAShareSymbol('NVDA')).toBeNull();
+  });
+
+  it('clears cached name when code or exchange changes and preserves it otherwise', () => {
+    const initial = {
+      code: '600519',
+      exchange: 'SH' as const,
+      name: '贵州茅台',
+      shares: 100,
+      costPrice: 1400,
+      note: '底仓',
+    };
+
+    const sharesUpdated = patchPortfolioHolding(initial, { shares: 200 });
+    expect(sharesUpdated.name).toBe('贵州茅台');
+    expect(sharesUpdated.shares).toBe(200);
+
+    const costUpdated = patchPortfolioHolding(initial, { costPrice: 1450 });
+    expect(costUpdated.name).toBe('贵州茅台');
+
+    const noteCleared = patchPortfolioHolding(initial, { note: undefined });
+    expect(noteCleared.name).toBe('贵州茅台');
+    expect('note' in noteCleared).toBe(false);
+
+    const codeChanged = patchPortfolioHolding(initial, { code: '300750' });
+    expect('name' in codeChanged).toBe(false);
+
+    const exchangeChanged = patchPortfolioHolding(initial, {
+      exchange: undefined,
+    });
+    expect('exchange' in exchangeChanged).toBe(false);
+    expect('name' in exchangeChanged).toBe(false);
+  });
+
+  it('backfills holding names from successful quote snapshots only and clamps length', () => {
+    const longName = '超长标的名称'.repeat(10);
+    const holdings = [
+      { code: '600519' },
+      { code: '300750', exchange: 'SZ' as const, name: '旧简称' },
+      { code: '510300', exchange: 'SH' as const, name: '沪深300ETF' },
+      { code: '000001', exchange: 'SZ' as const },
+    ];
+
+    const updated = applyPortfolioQuotePreviewNames(holdings, [
+      {
+        symbol: 'SH600519',
+        exchange: 'SH',
+        code: '600519',
+        name: '贵州茅台',
+        quoteStatus: 'ok',
+      },
+      {
+        symbol: 'SZ300750',
+        exchange: 'SZ',
+        code: '300750',
+        name: longName,
+        quoteStatus: 'ok',
+      },
+      {
+        symbol: 'SH510300',
+        exchange: 'SH',
+        code: '510300',
+        name: 'SH510300',
+        quoteStatus: 'unavailable',
+      },
+      {
+        symbol: 'SZ000001',
+        exchange: 'SZ',
+        code: '000001',
+        name: 'SZ000001',
+        quoteStatus: 'ok',
+      },
+    ]);
+
+    expect(updated[0]).toEqual({ code: '600519', name: '贵州茅台' });
+    expect(updated[1]).toEqual({
+      code: '300750',
+      exchange: 'SZ',
+      name: longName.slice(0, 32),
+    });
+    expect(updated[2]).toEqual({
+      code: '510300',
+      exchange: 'SH',
+      name: '沪深300ETF',
+    });
+    expect(updated[3]).toEqual({ code: '000001', exchange: 'SZ' });
+    expect('exchange' in updated[0]).toBe(false);
+  });
+
+  it('merges imported portfolio holdings in append and replace modes with cap tracking', () => {
+    const existing = [
+      { code: '688018', exchange: 'SH' as const, name: '乐鑫科技', shares: 1000, note: '底仓' },
+    ];
+    const imported = [
+      { code: 'sh688018', costPrice: 165.31, shares: 1200 },
+      { code: '300750', exchange: 'SZ' as const, name: '宁德时代', shares: 200 },
+    ];
+
+    const appended = mergeImportedPortfolioHoldings(existing, imported, 'append');
+    expect(appended.truncatedCount).toBe(0);
+    expect(appended.holdings).toEqual([
+      {
+        code: '688018',
+        exchange: 'SH',
+        name: '乐鑫科技',
+        shares: 1200,
+        costPrice: 165.31,
+        note: '底仓',
+      },
+      {
+        code: '300750',
+        exchange: 'SZ',
+        name: '宁德时代',
+        shares: 200,
+      },
+    ]);
+
+    const replaced = mergeImportedPortfolioHoldings(
+      existing,
+      [
+        { code: '600519', exchange: 'SH' as const, name: '贵州茅台' },
+        { code: '600519', exchange: 'SH' as const, shares: 100 },
+      ],
+      'replace',
+    );
+    expect(replaced.holdings).toEqual([
+      { code: '600519', exchange: 'SH', name: '贵州茅台', shares: 100 },
+    ]);
+  });
+
+  it('applies suggested holding notes with fill-empty vs overwrite modes and backfills missing names', () => {
+    const holdings = [
+      { code: '688018', exchange: 'SH' as const, note: '已有备注' },
+      { code: '300750', exchange: 'SZ' as const },
+    ];
+    const suggestions = [
+      {
+        symbol: 'SH688018',
+        code: '688018',
+        name: '乐鑫科技',
+        note: 'AI 建议的新备注',
+      },
+      {
+        symbol: 'SZ300750',
+        code: '300750',
+        name: '宁德时代',
+        note: '关注排产与出海',
+      },
+    ];
+
+    const filledOnly = applySuggestedHoldingNotes(holdings, suggestions, false);
+    expect(filledOnly[0]).toMatchObject({ name: '乐鑫科技', note: '已有备注' });
+    expect(filledOnly[1]).toMatchObject({ name: '宁德时代', note: '关注排产与出海' });
+
+    const overwritten = applySuggestedHoldingNotes(holdings, suggestions, true);
+    expect(overwritten[0].note).toBe('AI 建议的新备注');
+    expect(overwritten[1].note).toBe('关注排产与出海');
   });
 });

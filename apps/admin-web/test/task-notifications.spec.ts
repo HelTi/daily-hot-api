@@ -66,14 +66,40 @@ describe('taskNotificationHelpers', () => {
 
     expect(
       describeTaskNotifications({
+        onSuccess: false,
+        onFailure: true,
+        channels: [],
+        includeManual: false,
+      }),
+    ).toEqual({
+      eventsText: '失败时告警',
+      channelsText: '全部已配置渠道',
+      enabled: true,
+    });
+
+    expect(
+      describeTaskNotifications({
         onSuccess: true,
         onFailure: true,
         channels: [],
         includeManual: false,
       }),
     ).toEqual({
-      eventsText: '成功 / 失败推送',
+      eventsText: '成功/失败均推送',
       channelsText: '全部已配置渠道',
+      enabled: true,
+    });
+
+    expect(
+      describeTaskNotifications({
+        onSuccess: true,
+        onFailure: true,
+        channels: ['email'],
+        includeManual: true,
+      }),
+    ).toEqual({
+      eventsText: '成功/失败均推送 · 含手动',
+      channelsText: '邮箱',
       enabled: true,
     });
 
@@ -85,7 +111,7 @@ describe('taskNotificationHelpers', () => {
         includeManual: true,
       }),
     ).toEqual({
-      eventsText: '成功推送',
+      eventsText: '成功时推送 · 含手动',
       channelsText: '飞书、Webhook',
       enabled: true,
     });

@@ -10,6 +10,7 @@ import { TaskRunsModule } from '../task-runs/task-runs.module';
 import { CustomTasksAiClient } from './custom-tasks.ai.client';
 import { CustomTasksDispatcherService } from './custom-tasks.dispatcher';
 import { CustomTasksRunnerService } from './custom-tasks.runner';
+import { AShareAnnouncementService } from './quotes/a-share-announcement.service';
 import { AShareQuoteService } from './quotes/a-share-quote.service';
 import { EastmoneyQuoteProvider } from './quotes/eastmoney-quote.provider';
 import { TencentQuoteProvider } from './quotes/tencent-quote.provider';
@@ -29,12 +30,14 @@ import { TencentQuoteProvider } from './quotes/tencent-quote.provider';
     EastmoneyQuoteProvider,
     TencentQuoteProvider,
     AShareQuoteService,
+    AShareAnnouncementService,
     CustomTasksAiClient,
     CustomTasksRunnerService,
     CustomTasksDispatcherService,
   ],
   exports: [
     AShareQuoteService,
+    AShareAnnouncementService,
     CustomTasksAiClient,
     CustomTasksRunnerService,
     CustomTasksDispatcherService,

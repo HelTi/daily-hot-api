@@ -93,17 +93,19 @@ export const CUSTOM_TASK_TEMPLATES: readonly CustomTaskTemplate[] = [
           enabled: true,
           mode: 'ai_planned',
           queries: [],
-          maxQueries: 5,
+          maxQueries: 8,
           timeRange: 'day',
           providers: ['tavily', 'deepseek'],
         },
         portfolio: {
           enabled: true,
           cashBalance: 50000,
+          skipNonTradingDays: true,
           holdings: [
             {
               code: '600519',
               exchange: 'SH',
+              name: '贵州茅台',
               shares: 100,
               costPrice: 1450,
               note: '核心底仓，关注批价与业绩预期',
@@ -111,6 +113,7 @@ export const CUSTOM_TASK_TEMPLATES: readonly CustomTaskTemplate[] = [
             {
               code: '300750',
               exchange: 'SZ',
+              name: '宁德时代',
               shares: 200,
               costPrice: 220,
               note: '关注动力电池排产与出海动态',
@@ -118,6 +121,7 @@ export const CUSTOM_TASK_TEMPLATES: readonly CustomTaskTemplate[] = [
             {
               code: '510300',
               exchange: 'SH',
+              name: '沪深300ETF',
               shares: 5000,
               costPrice: 3.85,
               note: '宽基 ETF 压舱石',

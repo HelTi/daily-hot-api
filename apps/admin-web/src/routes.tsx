@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import {
   App as AntdApp,
+  Badge,
   Breadcrumb,
   Button,
   Dropdown,
@@ -8,11 +9,13 @@ import {
   Layout,
   Menu,
   Result,
+  Tooltip,
   Typography,
   theme,
   type MenuProps,
 } from 'antd';
 import {
+  BellOutlined,
   BranchesOutlined,
   DashboardOutlined,
   DatabaseOutlined,
@@ -32,8 +35,17 @@ import {
 import type { AdminTaskKey } from '@contracts';
 import { describeAdminError } from './api/admin';
 import { LoadingState } from './components/Feedback';
+import {
+  DashboardSnapshotProvider,
+  useDashboardSnapshot,
+} from './hooks/useDashboardSnapshot';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
 import { useSession } from './hooks/useSession';
+import {
+  formatAttentionAriaLabel,
+  formatAttentionBadgeTooltip,
+  summarizeAttention,
+} from './pages/attention/attentionHelpers';
 import { DeploymentPage } from './pages/DeploymentPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
@@ -54,6 +66,12 @@ import { navigate, routeQuery, useRoute, useRouteLocation } from './router';
 const DashboardPage = lazy(() =>
   import('./pages/dashboard/DashboardPage').then(({ DashboardPage }) => ({
     default: DashboardPage,
+  })),
+);
+
+const AttentionPage = lazy(() =>
+  import('./pages/attention/AttentionPage').then(({ AttentionPage }) => ({
+    default: AttentionPage,
   })),
 );
 
@@ -82,6 +100,7 @@ const HotLivePage = lazy(() =>
 );
 
 const DASHBOARD_PATH = '/dashboard';
+const ATTENTION_PATH = '/attention';
 const HOT_LIVE_PATH = '/hot-live';
 const HOT_HISTORY_PATH = '/hot-history';
 const CONFIG_MENU_KEY = 'config';
@@ -109,6 +128,7 @@ const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
   [DASHBOARD_PATH]: '总览',
+  [ATTENTION_PATH]: '待处理事项',
   '/settings': '运行时配置',
   '/deployment': '部署配置',
   '/history': '变更记录',
@@ -150,6 +170,7 @@ function Redirect({ to }: { to: string }) {
 function canResumeAfterLogin(path: string) {
   return (
     path === DASHBOARD_PATH ||
+    path === ATTENTION_PATH ||
     path === '/tasks' ||
     path === HOT_LIVE_PATH ||
     path === HOT_HISTORY_PATH ||
@@ -163,6 +184,7 @@ function AppLayout({ children }: { children: ReactNode }) {
   const { token } = theme.useToken();
   const { message, modal } = AntdApp.useApp();
   const { session, logout } = useSession();
+  const { data: dashboardData } = useDashboardSnapshot();
   const { isDirty } = useLeaveGuard();
   const path = useRoute();
   const xPosts = isXPostsPath(path);
@@ -171,7 +193,8 @@ function AppLayout({ children }: { children: ReactNode }) {
     xPosts ||
     path === HOT_LIVE_PATH ||
     path === HOT_HISTORY_PATH ||
-    path === DASHBOARD_PATH;
+    path === DASHBOARD_PATH ||
+    path === ATTENTION_PATH;
   const [collapsed, setCollapsed] = useState(false);
   const [openKeys, setOpenKeys] = useState<string[]>(() =>
     isConfigPath(path) ? [CONFIG_MENU_KEY] : [],
@@ -216,6 +239,16 @@ function AppLayout({ children }: { children: ReactNode }) {
   if (workflows && path !== WORKFLOWS_PATH)
     breadcrumb.splice(1, 0, { title: '简报工作流' });
   const username = session?.username ?? '管理员';
+  const attentionLoaded = dashboardData !== null;
+  const attentionSummary = summarizeAttention(dashboardData?.attention ?? []);
+  const attentionTooltip = formatAttentionBadgeTooltip(
+    attentionSummary,
+    attentionLoaded,
+  );
+  const attentionAriaLabel = formatAttentionAriaLabel(
+    attentionSummary,
+    attentionLoaded,
+  );
 
   /**
    * 所有会离开当前页面的动作（站内跳转、退出）都经过这里。
@@ -403,11 +436,38 @@ function AppLayout({ children }: { children: ReactNode }) {
             />
             <Breadcrumb items={breadcrumb} />
           </Flex>
-          <Dropdown menu={userMenu} trigger={['click']} placement="bottomRight">
-            <Button type="text" icon={<UserOutlined />}>
-              {username}
-            </Button>
-          </Dropdown>
+          <Flex align="center" gap={6}>
+            <Tooltip title={attentionTooltip} placement="bottomRight">
+              <Button
+                type="text"
+                className={`header-attention-btn${path === ATTENTION_PATH ? ' is-active' : ''}`}
+                aria-label={attentionAriaLabel}
+                aria-current={path === ATTENTION_PATH ? 'page' : undefined}
+                onClick={() => handleMenuClick(ATTENTION_PATH)}
+              >
+                <Badge
+                  count={attentionSummary.total}
+                  size="small"
+                  overflowCount={99}
+                  color={
+                    attentionSummary.blockingCount > 0 ? '#ef4444' : '#d97706'
+                  }
+                  offset={[4, -3]}
+                >
+                  <BellOutlined className="header-attention-icon" />
+                </Badge>
+              </Button>
+            </Tooltip>
+            <Dropdown
+              menu={userMenu}
+              trigger={['click']}
+              placement="bottomRight"
+            >
+              <Button type="text" icon={<UserOutlined />}>
+                {username}
+              </Button>
+            </Dropdown>
+          </Flex>
         </Layout.Header>
 
         <Layout.Content
@@ -473,86 +533,66 @@ export function AdminApp() {
     return <Redirect to={'/login' + next} />;
   }
 
+  let pageContent: ReactNode;
   if (path === DASHBOARD_PATH) {
-    return (
-      <AppLayout>
-        <Suspense fallback={<LoadingState text="正在加载系统总览…" />}>
-          <DashboardPage />
-        </Suspense>
-      </AppLayout>
+    pageContent = (
+      <Suspense fallback={<LoadingState text="正在加载系统总览…" />}>
+        <DashboardPage />
+      </Suspense>
     );
-  }
-  if (path === '/settings') {
-    return (
-      <AppLayout>
-        <SettingsPage />
-      </AppLayout>
+  } else if (path === ATTENTION_PATH) {
+    pageContent = (
+      <Suspense fallback={<LoadingState text="正在加载待处理事项…" />}>
+        <AttentionPage />
+      </Suspense>
     );
-  }
-  if (path === '/deployment') {
-    return (
-      <AppLayout>
-        <DeploymentPage />
-      </AppLayout>
-    );
-  }
-  if (path === '/history') {
-    return (
-      <AppLayout>
-        <HistoryPage />
-      </AppLayout>
-    );
-  }
-  if (path === HOT_LIVE_PATH) {
+  } else if (path === '/settings') {
+    pageContent = <SettingsPage />;
+  } else if (path === '/deployment') {
+    pageContent = <DeploymentPage />;
+  } else if (path === '/history') {
+    pageContent = <HistoryPage />;
+  } else if (path === HOT_LIVE_PATH) {
     const initialSource =
       routeQuery(location).get('source')?.trim() || undefined;
-    return (
-      <AppLayout>
-        <Suspense fallback={<LoadingState text="正在加载实时热点…" />}>
-          <HotLivePage initialSource={initialSource} />
-        </Suspense>
-      </AppLayout>
+    pageContent = (
+      <Suspense fallback={<LoadingState text="正在加载实时热点…" />}>
+        <HotLivePage initialSource={initialSource} />
+      </Suspense>
     );
-  }
-  if (path === HOT_HISTORY_PATH) {
+  } else if (path === HOT_HISTORY_PATH) {
     const initialSource =
       routeQuery(location).get('source')?.trim() || undefined;
-    return (
-      <AppLayout>
-        <Suspense fallback={<LoadingState text="正在加载热点历史…" />}>
-          <HotHistoryPage
-            key={initialSource ?? 'all'}
-            initialSource={initialSource}
-          />
-        </Suspense>
-      </AppLayout>
+    pageContent = (
+      <Suspense fallback={<LoadingState text="正在加载热点历史…" />}>
+        <HotHistoryPage
+          key={initialSource ?? 'all'}
+          initialSource={initialSource}
+        />
+      </Suspense>
     );
-  }
-  if (path === '/tasks') {
+  } else if (path === '/tasks') {
     const taskKey = parseTaskKeyParam(routeQuery(location).get('taskKey'));
-    return (
-      <AppLayout>
-        <TasksPage key={taskKey ?? 'all'} initialTaskKey={taskKey} />
-      </AppLayout>
+    pageContent = <TasksPage key={taskKey ?? 'all'} initialTaskKey={taskKey} />;
+  } else if (isXPostsPath(path)) {
+    pageContent = (
+      <Suspense fallback={<LoadingState text="正在加载 X 帖子…" />}>
+        <XPostsPage enabled={session?.xPostsEnabled === true} />
+      </Suspense>
     );
-  }
-  if (isXPostsPath(path)) {
-    return (
-      <AppLayout>
-        <Suspense fallback={<LoadingState text="正在加载 X 帖子…" />}>
-          <XPostsPage enabled={session?.xPostsEnabled === true} />
-        </Suspense>
-      </AppLayout>
+  } else if (isWorkflowsPath(path)) {
+    pageContent = (
+      <Suspense fallback={<LoadingState text="正在加载简报工作流…" />}>
+        <WorkflowsPage enabled={session?.workflowsEnabled === true} />
+      </Suspense>
     );
+  } else {
+    return <Redirect to={DASHBOARD_PATH} />;
   }
-  if (isWorkflowsPath(path)) {
-    return (
-      <AppLayout>
-        <Suspense fallback={<LoadingState text="正在加载简报工作流…" />}>
-          <WorkflowsPage enabled={session?.workflowsEnabled === true} />
-        </Suspense>
-      </AppLayout>
-    );
-  }
-  return <Redirect to={DASHBOARD_PATH} />;
+
+  return (
+    <DashboardSnapshotProvider>
+      <AppLayout>{pageContent}</AppLayout>
+    </DashboardSnapshotProvider>
+  );
 }

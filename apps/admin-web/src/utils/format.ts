@@ -42,6 +42,19 @@ export function formatDateTime(iso: string, timeZone?: string): string {
   }).format(date);
 }
 
+/** 服务端的 ISO 时间转成 `HH:mm:ss`，解析失败时返回 `—`。 */
+export function formatClockTime(iso: string, timeZone?: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone,
+  }).format(date);
+}
+
 /** 毫秒耗时转成便于阅读的文本；任务尚未结束或没有耗时数据时显示「—」。 */
 export function formatDuration(durationMs: number | undefined): string {
   if (durationMs === undefined || !Number.isFinite(durationMs)) return '—';
