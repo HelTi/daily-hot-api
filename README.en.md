@@ -361,10 +361,10 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 
 ## Supported Sources
 
-**63 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
+**65 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
 
 <details>
-<summary>View all 63 supported sources</summary>
+<summary>View all 65 supported sources</summary>
 
 | Icon | Name | Type | Source ID |
 |:----:|------|------|-----------|
@@ -372,6 +372,7 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=51cto.com&sz=32" width="20" height="20" alt="" /> | 51CTO | Hot List | `51cto` |
 | <img src="https://www.google.com/s2/favicons?domain=52pojie.cn&sz=32" width="20" height="20" alt="" /> | 52pojie (吾爱破解) | Hot List | `52pojie` |
 | <img src="https://www.google.com/s2/favicons?domain=acfun.cn&sz=32" width="20" height="20" alt="" /> | AcFun | Ranking | `acfun` |
+| <img src="https://www.google.com/s2/favicons?domain=apps.apple.com&sz=32" width="20" height="20" alt="" /> | App Store | Charts | `app-store` |
 | <img src="https://www.google.com/s2/favicons?domain=baidu.com&sz=32" width="20" height="20" alt="" /> | Baidu (百度) | Hot List | `baidu` |
 | <img src="https://www.google.com/s2/favicons?domain=bilibili.com&sz=32" width="20" height="20" alt="" /> | Bilibili (哔哩哔哩) | Hot List | `bilibili` |
 | <img src="https://www.google.com/s2/favicons?domain=caixin.com&sz=32" width="20" height="20" alt="" /> | Caixin (财新网) | Ranking | `caixin` |
@@ -386,6 +387,7 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=geekpark.net&sz=32" width="20" height="20" alt="" /> | GeekPark (极客公园) | Popular Articles | `geekpark` |
 | <img src="https://www.google.com/s2/favicons?domain=gelonghui.com&sz=32" width="20" height="20" alt="" /> | Gelonghui (格隆汇) | Finance | `gelonghui` |
 | <img src="https://www.google.com/s2/favicons?domain=github.com&sz=32" width="20" height="20" alt="" /> | GitHub | Trending | `github` |
+| <img src="https://www.google.com/s2/favicons?domain=trends.google.com&sz=32" width="20" height="20" alt="" /> | Google Trends | Trends | `google-trends` |
 | <img src="https://www.google.com/s2/favicons?domain=guokr.com&sz=32" width="20" height="20" alt="" /> | Guokr (果壳) | Popular Articles | `guokr` |
 | <img src="https://www.google.com/s2/favicons?domain=news.ycombinator.com&sz=32" width="20" height="20" alt="" /> | Hacker News | Popular | `hackernews` |
 | <img src="https://www.google.com/s2/favicons?domain=hellogithub.com&sz=32" width="20" height="20" alt="" /> | HelloGitHub | Trending Repos | `hellogithub` |

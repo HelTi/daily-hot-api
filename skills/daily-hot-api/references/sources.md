@@ -43,6 +43,7 @@
 | `hellogithub` | HelloGitHub | 热门仓库 |
 | `hackernews` | Hacker News | Popular |
 | `producthunt` | Product Hunt | Feed（官方产品订阅） |
+| `app-store` | App Store | 排行榜 |
 | `sspai` | 少数派 | 热榜 |
 | `ifanr` | 爱范儿 | 快讯 |
 | `ithome` | IT之家 | 热榜 |
@@ -90,6 +91,7 @@
 | source | 名称 | 类型 |
 | --- | --- | --- |
 | `nytimes` | 纽约时报 | 新闻 |
+| `google-trends` | Google Trends | 热搜趋势 |
 
 ## 来源专属参数
 
@@ -98,6 +100,8 @@
 | source | 参数 | 示例 |
 | --- | --- | --- |
 | `nytimes` | `area`: `china`（中文网）/ `global`（全球版） | `--param area=global` |
+| `google-trends` | `geo`: 两位国家/地区代码（默认 `US`，支持 `US`/`HK`/`TW`/`JP`/`KR`/`SG`/`GB` 等） | `--param geo=JP` |
+| `app-store` | `type`: `free`（免费榜）/ `paid`（付费榜）/ `grossing`（畅销榜）；`geo`: 两位国家/地区代码（默认 `CN`，支持 `CN`/`US`/`HK`/`TW`/`JP`/`KR`/`SG`/`GB` 等） | `--type grossing --param geo=US` |
 | `history` | `month`、`day`（两位数字）或 `type=MM-DD` | `--param month=03 --param day=08` |
 | `weatheralarm` | `province`，如 `北京`；留空为全国 | `--param province=北京` |
 | `hupu` | `page`、`pageSize`、`cursor`；topicId 用专用选项 `--type` | `--param page=2 --param pageSize=10` |

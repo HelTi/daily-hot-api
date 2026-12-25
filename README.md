@@ -361,10 +361,10 @@ curl http://localhost:6689/api/briefs/latest
 
 ## 支持的数据源
 
-当前已内置并自动注册 **63 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
+当前已内置并自动注册 **65 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
 
 <details>
-<summary>查看全部 63 个支持平台</summary>
+<summary>查看全部 65 个支持平台</summary>
 
 | 图标 | 站点名称 | 类型 | 数据源 ID |
 |:----:|----------|------|-----------|
@@ -372,6 +372,7 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=51cto.com&sz=32" width="20" height="20" alt="" /> | 51CTO | 热榜 | `51cto` |
 | <img src="https://www.google.com/s2/favicons?domain=52pojie.cn&sz=32" width="20" height="20" alt="" /> | 吾爱破解 | 热榜 | `52pojie` |
 | <img src="https://www.google.com/s2/favicons?domain=acfun.cn&sz=32" width="20" height="20" alt="" /> | AcFun | 排行榜 | `acfun` |
+| <img src="https://www.google.com/s2/favicons?domain=apps.apple.com&sz=32" width="20" height="20" alt="" /> | App Store | 排行榜 | `app-store` |
 | <img src="https://www.google.com/s2/favicons?domain=baidu.com&sz=32" width="20" height="20" alt="" /> | 百度 | 热榜 | `baidu` |
 | <img src="https://www.google.com/s2/favicons?domain=bilibili.com&sz=32" width="20" height="20" alt="" /> | 哔哩哔哩 | 热榜 | `bilibili` |
 | <img src="https://www.google.com/s2/favicons?domain=caixin.com&sz=32" width="20" height="20" alt="" /> | 财新网 | 排行榜 | `caixin` |
@@ -386,6 +387,7 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=geekpark.net&sz=32" width="20" height="20" alt="" /> | 极客公园 | 热门文章 | `geekpark` |
 | <img src="https://www.google.com/s2/favicons?domain=gelonghui.com&sz=32" width="20" height="20" alt="" /> | 格隆汇 | 财经 | `gelonghui` |
 | <img src="https://www.google.com/s2/favicons?domain=github.com&sz=32" width="20" height="20" alt="" /> | GitHub | 趋势 | `github` |
+| <img src="https://www.google.com/s2/favicons?domain=trends.google.com&sz=32" width="20" height="20" alt="" /> | Google Trends | 热搜趋势 | `google-trends` |
 | <img src="https://www.google.com/s2/favicons?domain=guokr.com&sz=32" width="20" height="20" alt="" /> | 果壳 | 热门文章 | `guokr` |
 | <img src="https://www.google.com/s2/favicons?domain=news.ycombinator.com&sz=32" width="20" height="20" alt="" /> | Hacker News | Popular | `hackernews` |
 | <img src="https://www.google.com/s2/favicons?domain=hellogithub.com&sz=32" width="20" height="20" alt="" /> | HelloGitHub | 热门仓库 | `hellogithub` |

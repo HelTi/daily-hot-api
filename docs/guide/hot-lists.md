@@ -46,9 +46,11 @@ curl 'http://localhost:6689/hot-lists/zhihu?limit=10'
 
 不同来源还可能声明额外参数，可查看响应中的 `params` 字段。
 
-当前支持的来源特定查询参数包括：纽约时报 `area`、历史上的今天 `month/day`、气象预警 `province`、虎扑 `page/pageSize/cursor`、米游社 `game`。这些参数按字符串传入；未知参数会被全局校验拒绝并返回 400。新增来源参数时需同步扩展 `HotListQueryDto`。
+当前支持的来源特定查询参数包括：纽约时报 `area`、Google Trends `geo`、App Store `geo`、历史上的今天 `month/day`、气象预警 `province`、虎扑 `page/pageSize/cursor`、米游社 `game`。这些参数按字符串传入；未知参数会被全局校验拒绝并返回 400。新增来源参数时需同步扩展 `HotListQueryDto`。
 
 - `nytimes` 默认读取中文网 RSS，传 `area=global` 可读取全球版国际新闻 RSS。
+- `google-trends` 读取 Google Trends 官方 RSS，默认 `geo=US`；支持两位 ISO 国家/地区代码（如 `US`/`HK`/`TW`/`JP`/`KR`/`SG`/`GB` 等，也兼容用 `type` 传入）。条目的 `url` 优先取关联新闻链接，缺失或重复时回退到 Google Trends 搜索趋势页，并将 `ht:approx_traffic` 解析为热度值。
+- `app-store` 读取 Apple iTunes RSS 排行榜（默认 `type=free`、`geo=CN`），支持 `type=free|paid|grossing`（免费榜/付费榜/畅销榜）及两位 ISO 国家/地区代码（`CN`/`US`/`HK`/`TW`/`JP` 等）。`free`/`paid` 在 iTunes 接口失败时回退至 Apple Marketing Tools RSS；条目按榜单顺序返回，省略 `hot`。
 - `producthunt` 读取官方 Atom 订阅，响应的 `type` 为 `Feed`。条目按订阅顺序返回，订阅未提供 `hot`。
 - `linuxdo` 依次尝试官方周榜 JSON 和 RSS。两个入口都失败时，按镜像的订阅顺序返回 `热门话题（社区镜像）`，有订阅生成时间时将其用作 `updateTime`。两份 RSS 均省略 `hot`。遇到官方接口限流会返回错误信息。[Linux.do 社区 RSS 镜像](https://linuxdorss.longpink.com/)
 

@@ -71,6 +71,10 @@ export class AdminHotListQueryDto {
   @IsOptional()
   @IsString()
   game?: string;
+
+  @IsOptional()
+  @IsString()
+  geo?: string;
 }
 
 export class AdminHotListInterpretDto {

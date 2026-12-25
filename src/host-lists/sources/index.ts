@@ -3,11 +3,13 @@ import { ZhihuSource } from './zhihu.source';
 import { BaiduSource } from './baidu.source';
 import { BilibiliSource } from './bilibili.source';
 import { GitHubSource } from './github.source';
+import { GoogleTrendsSource } from './google-trends.source';
 import { JuejinSource } from './juejin.source';
 import { Kr36Source } from './36kr.source';
 import { _51ctoSource } from './51cto.source';
 import { PojieSource } from './52pojie.source';
 import { AcFunSource } from './acfun.source';
+import { AppStoreSource } from './app-store.source';
 import { CaixinSource } from './caixin.source';
 import { ClsSource } from './cls.source';
 import { CoolapkSource } from './coolapk.source';
@@ -69,11 +71,13 @@ export const HOT_LIST_SOURCES: Provider[] = [
   BaiduSource,
   BilibiliSource,
   GitHubSource,
+  GoogleTrendsSource,
   JuejinSource,
   Kr36Source,
   _51ctoSource,
   PojieSource,
   AcFunSource,
+  AppStoreSource,
   CaixinSource,
   ClsSource,
   CoolapkSource,

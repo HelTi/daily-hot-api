@@ -108,7 +108,7 @@ GET /hot-lists/:source
 | `type` | 部分来源支持的榜单类型 |
 | `rss` | 返回 RSS XML（脚本未封装） |
 
-来源专属参数（脚本用 `--param key=value` 透传）：`nytimes.area`、`history.month/day`、`weatheralarm.province`、`hupu.page/pageSize/cursor`、`miyoushe.game`。key 允许字母开头的字母/数字/`_`/`-`（含驼峰，如 `pageSize`）；`limit` / `type` / `noCache` / `rss` 是保留参数，要用专用选项。未知参数会被服务端 400 拒绝，且参数校验先于连服务完成，用法错误直接返回退出码 2。
+来源专属参数（脚本用 `--param key=value` 透传）：`nytimes.area`、`google-trends.geo`、`app-store.geo`、`history.month/day`、`weatheralarm.province`、`hupu.page/pageSize/cursor`、`miyoushe.game`。key 允许字母开头的字母/数字/`_`/`-`（含驼峰，如 `pageSize`）；`limit` / `type` / `noCache` / `rss` 是保留参数，要用专用选项。未知参数会被服务端 400 拒绝，且参数校验先于连服务完成，用法错误直接返回退出码 2。
 
 典型响应：
 

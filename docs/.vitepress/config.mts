@@ -106,8 +106,16 @@ export default defineConfig({
           text: '数据源维护',
           items: [
             {
+              text: 'App Store 榜单',
+              link: '/development/sources/app-store',
+            },
+            {
               text: '东方财富热股排行',
               link: '/development/sources/eastmoney-stock',
+            },
+            {
+              text: 'Google Trends',
+              link: '/development/sources/google-trends',
             },
             { text: '京东热销总榜', link: '/development/sources/jd' },
           ],
