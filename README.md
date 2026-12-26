@@ -361,10 +361,10 @@ curl http://localhost:6689/api/briefs/latest
 
 ## 支持的数据源
 
-当前已内置并自动注册 **63 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
+当前已内置并自动注册 **69 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
 
 <details>
-<summary>查看全部 63 个支持平台</summary>
+<summary>查看全部 69 个支持平台</summary>
 
 | 图标 | 站点名称 | 类型 | 数据源 ID |
 |:----:|----------|------|-----------|
@@ -372,6 +372,7 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=51cto.com&sz=32" width="20" height="20" alt="" /> | 51CTO | 热榜 | `51cto` |
 | <img src="https://www.google.com/s2/favicons?domain=52pojie.cn&sz=32" width="20" height="20" alt="" /> | 吾爱破解 | 热榜 | `52pojie` |
 | <img src="https://www.google.com/s2/favicons?domain=acfun.cn&sz=32" width="20" height="20" alt="" /> | AcFun | 排行榜 | `acfun` |
+| <img src="https://www.google.com/s2/favicons?domain=apps.apple.com&sz=32" width="20" height="20" alt="" /> | App Store | 排行榜 | `app-store` |
 | <img src="https://www.google.com/s2/favicons?domain=baidu.com&sz=32" width="20" height="20" alt="" /> | 百度 | 热榜 | `baidu` |
 | <img src="https://www.google.com/s2/favicons?domain=bilibili.com&sz=32" width="20" height="20" alt="" /> | 哔哩哔哩 | 热榜 | `bilibili` |
 | <img src="https://www.google.com/s2/favicons?domain=caixin.com&sz=32" width="20" height="20" alt="" /> | 财新网 | 排行榜 | `caixin` |
@@ -386,12 +387,14 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=geekpark.net&sz=32" width="20" height="20" alt="" /> | 极客公园 | 热门文章 | `geekpark` |
 | <img src="https://www.google.com/s2/favicons?domain=gelonghui.com&sz=32" width="20" height="20" alt="" /> | 格隆汇 | 财经 | `gelonghui` |
 | <img src="https://www.google.com/s2/favicons?domain=github.com&sz=32" width="20" height="20" alt="" /> | GitHub | 趋势 | `github` |
+| <img src="https://www.google.com/s2/favicons?domain=trends.google.com&sz=32" width="20" height="20" alt="" /> | Google Trends | 热搜趋势 | `google-trends` |
 | <img src="https://www.google.com/s2/favicons?domain=guokr.com&sz=32" width="20" height="20" alt="" /> | 果壳 | 热门文章 | `guokr` |
 | <img src="https://www.google.com/s2/favicons?domain=news.ycombinator.com&sz=32" width="20" height="20" alt="" /> | Hacker News | Popular | `hackernews` |
 | <img src="https://www.google.com/s2/favicons?domain=hellogithub.com&sz=32" width="20" height="20" alt="" /> | HelloGitHub | 热门仓库 | `hellogithub` |
 | <img src="https://www.google.com/s2/favicons?domain=baike.baidu.com&sz=32" width="20" height="20" alt="" /> | 历史上的今天 | 历史 | `history` |
 | <img src="https://www.google.com/s2/favicons?domain=miyoushe.com&sz=32" width="20" height="20" alt="" /> | 崩坏3 | 最新动态 | `honkai` |
 | <img src="https://www.google.com/s2/favicons?domain=hostloc.com&sz=32" width="20" height="20" alt="" /> | 全球主机交流论坛 | 最新动态 | `hostloc` |
+| <img src="https://www.google.com/s2/favicons?domain=huggingface.co&sz=32" width="20" height="20" alt="" /> | Hugging Face | Trending Models | `huggingface` |
 | <img src="https://www.google.com/s2/favicons?domain=hupu.com&sz=32" width="20" height="20" alt="" /> | 虎扑 | 步行街热帖 | `hupu` |
 | <img src="https://www.google.com/s2/favicons?domain=huxiu.com&sz=32" width="20" height="20" alt="" /> | 虎嗅 | 24小时 | `huxiu` |
 | <img src="https://www.google.com/s2/favicons?domain=ifanr.com&sz=32" width="20" height="20" alt="" /> | 爱范儿 | 快讯 | `ifanr` |
@@ -404,12 +407,15 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=kuaishou.com&sz=32" width="20" height="20" alt="" /> | 快手 | 热榜 | `kuaishou` |
 | <img src="https://www.google.com/s2/favicons?domain=linux.do&sz=32" width="20" height="20" alt="" /> | Linux.do | 热门文章 | `linuxdo` |
 | <img src="https://www.google.com/s2/favicons?domain=lol.qq.com&sz=32" width="20" height="20" alt="" /> | 英雄联盟 | 更新公告 | `lol` |
+| <img src="https://www.google.com/s2/favicons?domain=maoyan.com&sz=32" width="20" height="20" alt="" /> | 猫眼电影 | 实时票房榜 | `maoyan` |
 | <img src="https://www.google.com/s2/favicons?domain=miyoushe.com&sz=32" width="20" height="20" alt="" /> | 米游社 | 最新动态 | `miyoushe` |
+| <img src="https://www.google.com/s2/favicons?domain=music.163.com&sz=32" width="20" height="20" alt="" /> | 网易云音乐 | 热歌榜 | `netease-music` |
 | <img src="https://www.google.com/s2/favicons?domain=163.com&sz=32" width="20" height="20" alt="" /> | 网易新闻 | 热点榜 | `netease-news` |
 | <img src="https://www.google.com/s2/favicons?domain=ngabbs.com&sz=32" width="20" height="20" alt="" /> | NGA | 论坛热帖 | `ngabbs` |
 | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" alt="" /> | NodeSeek | 最新 | `nodeseek` |
 | <img src="https://www.google.com/s2/favicons?domain=nytimes.com&sz=32" width="20" height="20" alt="" /> | 纽约时报 | 新闻 | `nytimes` |
 | <img src="https://www.google.com/s2/favicons?domain=producthunt.com&sz=32" width="20" height="20" alt="" /> | Product Hunt | Feed | `producthunt` |
+| <img src="https://www.google.com/s2/favicons?domain=y.qq.com&sz=32" width="20" height="20" alt="" /> | QQ 音乐 | 热歌榜 | `qq-music` |
 | <img src="https://www.google.com/s2/favicons?domain=qq.com&sz=32" width="20" height="20" alt="" /> | 腾讯新闻 | 热点榜 | `qq-news` |
 | <img src="https://www.google.com/s2/favicons?domain=sina.cn&sz=32" width="20" height="20" alt="" /> | 新浪网 | 热榜 | `sina` |
 | <img src="https://www.google.com/s2/favicons?domain=sina.cn&sz=32" width="20" height="20" alt="" /> | 新浪新闻 | 榜单 | `sina-news` |

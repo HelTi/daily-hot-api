@@ -361,10 +361,10 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 
 ## Supported Sources
 
-**63 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
+**69 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
 
 <details>
-<summary>View all 63 supported sources</summary>
+<summary>View all 69 supported sources</summary>
 
 | Icon | Name | Type | Source ID |
 |:----:|------|------|-----------|
@@ -372,6 +372,7 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=51cto.com&sz=32" width="20" height="20" alt="" /> | 51CTO | Hot List | `51cto` |
 | <img src="https://www.google.com/s2/favicons?domain=52pojie.cn&sz=32" width="20" height="20" alt="" /> | 52pojie (吾爱破解) | Hot List | `52pojie` |
 | <img src="https://www.google.com/s2/favicons?domain=acfun.cn&sz=32" width="20" height="20" alt="" /> | AcFun | Ranking | `acfun` |
+| <img src="https://www.google.com/s2/favicons?domain=apps.apple.com&sz=32" width="20" height="20" alt="" /> | App Store | Charts | `app-store` |
 | <img src="https://www.google.com/s2/favicons?domain=baidu.com&sz=32" width="20" height="20" alt="" /> | Baidu (百度) | Hot List | `baidu` |
 | <img src="https://www.google.com/s2/favicons?domain=bilibili.com&sz=32" width="20" height="20" alt="" /> | Bilibili (哔哩哔哩) | Hot List | `bilibili` |
 | <img src="https://www.google.com/s2/favicons?domain=caixin.com&sz=32" width="20" height="20" alt="" /> | Caixin (财新网) | Ranking | `caixin` |
@@ -386,12 +387,14 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=geekpark.net&sz=32" width="20" height="20" alt="" /> | GeekPark (极客公园) | Popular Articles | `geekpark` |
 | <img src="https://www.google.com/s2/favicons?domain=gelonghui.com&sz=32" width="20" height="20" alt="" /> | Gelonghui (格隆汇) | Finance | `gelonghui` |
 | <img src="https://www.google.com/s2/favicons?domain=github.com&sz=32" width="20" height="20" alt="" /> | GitHub | Trending | `github` |
+| <img src="https://www.google.com/s2/favicons?domain=trends.google.com&sz=32" width="20" height="20" alt="" /> | Google Trends | Trends | `google-trends` |
 | <img src="https://www.google.com/s2/favicons?domain=guokr.com&sz=32" width="20" height="20" alt="" /> | Guokr (果壳) | Popular Articles | `guokr` |
 | <img src="https://www.google.com/s2/favicons?domain=news.ycombinator.com&sz=32" width="20" height="20" alt="" /> | Hacker News | Popular | `hackernews` |
 | <img src="https://www.google.com/s2/favicons?domain=hellogithub.com&sz=32" width="20" height="20" alt="" /> | HelloGitHub | Trending Repos | `hellogithub` |
 | <img src="https://www.google.com/s2/favicons?domain=baike.baidu.com&sz=32" width="20" height="20" alt="" /> | Today in History (历史上的今天) | History | `history` |
 | <img src="https://www.google.com/s2/favicons?domain=miyoushe.com&sz=32" width="20" height="20" alt="" /> | Honkai Impact 3rd (崩坏3) | Updates | `honkai` |
 | <img src="https://www.google.com/s2/favicons?domain=hostloc.com&sz=32" width="20" height="20" alt="" /> | HostLoc (全球主机交流论坛) | Latest Posts | `hostloc` |
+| <img src="https://www.google.com/s2/favicons?domain=huggingface.co&sz=32" width="20" height="20" alt="" /> | Hugging Face | Trending Models | `huggingface` |
 | <img src="https://www.google.com/s2/favicons?domain=hupu.com&sz=32" width="20" height="20" alt="" /> | Hupu (虎扑) | Forum Hot Posts | `hupu` |
 | <img src="https://www.google.com/s2/favicons?domain=huxiu.com&sz=32" width="20" height="20" alt="" /> | Huxiu (虎嗅) | 24h | `huxiu` |
 | <img src="https://www.google.com/s2/favicons?domain=ifanr.com&sz=32" width="20" height="20" alt="" /> | ifanr (爱范儿) | Express | `ifanr` |
@@ -404,12 +407,15 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=kuaishou.com&sz=32" width="20" height="20" alt="" /> | Kuaishou (快手) | Hot List | `kuaishou` |
 | <img src="https://www.google.com/s2/favicons?domain=linux.do&sz=32" width="20" height="20" alt="" /> | Linux.do | Popular Articles | `linuxdo` |
 | <img src="https://www.google.com/s2/favicons?domain=lol.qq.com&sz=32" width="20" height="20" alt="" /> | League of Legends (英雄联盟) | Patch Notes | `lol` |
+| <img src="https://www.google.com/s2/favicons?domain=maoyan.com&sz=32" width="20" height="20" alt="" /> | Maoyan (猫眼电影) | Box Office | `maoyan` |
 | <img src="https://www.google.com/s2/favicons?domain=miyoushe.com&sz=32" width="20" height="20" alt="" /> | Miyoushe (米游社) | Updates | `miyoushe` |
+| <img src="https://www.google.com/s2/favicons?domain=music.163.com&sz=32" width="20" height="20" alt="" /> | NetEase Cloud Music (网易云音乐) | Hot Songs | `netease-music` |
 | <img src="https://www.google.com/s2/favicons?domain=163.com&sz=32" width="20" height="20" alt="" /> | NetEase News (网易新闻) | Hot News | `netease-news` |
 | <img src="https://www.google.com/s2/favicons?domain=ngabbs.com&sz=32" width="20" height="20" alt="" /> | NGA | Forum Hot Posts | `ngabbs` |
 | <img src="https://www.google.com/s2/favicons?domain=nodeseek.com&sz=32" width="20" height="20" alt="" /> | NodeSeek | Latest | `nodeseek` |
 | <img src="https://www.google.com/s2/favicons?domain=nytimes.com&sz=32" width="20" height="20" alt="" /> | The New York Times (纽约时报) | News | `nytimes` |
 | <img src="https://www.google.com/s2/favicons?domain=producthunt.com&sz=32" width="20" height="20" alt="" /> | Product Hunt | Feed | `producthunt` |
+| <img src="https://www.google.com/s2/favicons?domain=y.qq.com&sz=32" width="20" height="20" alt="" /> | QQ Music (QQ 音乐) | Hot Songs | `qq-music` |
 | <img src="https://www.google.com/s2/favicons?domain=qq.com&sz=32" width="20" height="20" alt="" /> | Tencent News (腾讯新闻) | Hot News | `qq-news` |
 | <img src="https://www.google.com/s2/favicons?domain=sina.cn&sz=32" width="20" height="20" alt="" /> | Sina (新浪网) | Hot List | `sina` |
 | <img src="https://www.google.com/s2/favicons?domain=sina.cn&sz=32" width="20" height="20" alt="" /> | Sina News (新浪新闻) | Ranking | `sina-news` |

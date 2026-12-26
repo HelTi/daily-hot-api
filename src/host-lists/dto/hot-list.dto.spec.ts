@@ -14,10 +14,15 @@ describe('HotListQueryDto', () => {
 
   it('accepts and preserves supported source parameters', async () => {
     const query = await pipe.transform(
-      { area: 'global', page: '2', game: '3' },
+      { area: 'global', page: '2', game: '3', geo: 'JP' },
       metadata,
     );
-    expect(query).toMatchObject({ area: 'global', page: '2', game: '3' });
+    expect(query).toMatchObject({
+      area: 'global',
+      page: '2',
+      game: '3',
+      geo: 'JP',
+    });
   });
 
   it('rejects unknown parameters', async () => {

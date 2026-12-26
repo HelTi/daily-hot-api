@@ -60,4 +60,8 @@ export class HotListQueryDto {
   @IsOptional()
   @IsString()
   game?: string;
+
+  @IsOptional()
+  @IsString()
+  geo?: string;
 }

@@ -6,7 +6,7 @@ import { HOT_LIST_SOURCES } from './index';
 
 describe('hot list source registry', () => {
   it('registers every source once with a unique metadata name', () => {
-    expect(HOT_LIST_SOURCES).toHaveLength(64);
+    expect(HOT_LIST_SOURCES).toHaveLength(70);
     const names = HOT_LIST_SOURCES.map((provider) => {
       expect(typeof provider).toBe('function');
       const metadata = Reflect.getMetadata(HOT_SOURCE_METADATA, provider) as

@@ -3,11 +3,13 @@ import { ZhihuSource } from './zhihu.source';
 import { BaiduSource } from './baidu.source';
 import { BilibiliSource } from './bilibili.source';
 import { GitHubSource } from './github.source';
+import { GoogleTrendsSource } from './google-trends.source';
 import { JuejinSource } from './juejin.source';
 import { Kr36Source } from './36kr.source';
 import { _51ctoSource } from './51cto.source';
 import { PojieSource } from './52pojie.source';
 import { AcFunSource } from './acfun.source';
+import { AppStoreSource } from './app-store.source';
 import { CaixinSource } from './caixin.source';
 import { ClsSource } from './cls.source';
 import { CoolapkSource } from './coolapk.source';
@@ -22,6 +24,7 @@ import { GeekparkSource } from './geekpark.source';
 import { GuokrSource } from './guokr.source';
 import { HackerNewsSource } from './hackernews.source';
 import { HelloGitHubSource } from './hellogithub.source';
+import { HuggingFaceSource } from './huggingface.source';
 import { HistorySource } from './history.source';
 import { HonkaiSource } from './honkai.source';
 import { HostlocSource } from './hostloc.source';
@@ -35,12 +38,15 @@ import { Jin10Source } from './jin10.source';
 import { KuaishouSource } from './kuaishou.source';
 import { LinuxdoSource } from './linuxdo.source';
 import { LolSource } from './lol.source';
+import { MaoyanSource } from './maoyan.source';
 import { MiyousheSource } from './miyoushe.source';
+import { NeteaseMusicSource } from './netease-music.source';
 import { NeteaseNewsSource } from './netease-news.source';
 import { NgabbsSource } from './ngabbs.source';
 import { NodeseekSource } from './nodeseek.source';
 import { NyTimesSource } from './nytimes.source';
 import { ProductHuntSource } from './producthunt.source';
+import { QqMusicSource } from './qq-music.source';
 import { QQNewsSource } from './qq-news.source';
 import { SinaNewsSource } from './sina-news.source';
 import { SinaSource } from './sina.source';
@@ -69,11 +75,13 @@ export const HOT_LIST_SOURCES: Provider[] = [
   BaiduSource,
   BilibiliSource,
   GitHubSource,
+  GoogleTrendsSource,
   JuejinSource,
   Kr36Source,
   _51ctoSource,
   PojieSource,
   AcFunSource,
+  AppStoreSource,
   CaixinSource,
   ClsSource,
   CoolapkSource,
@@ -88,6 +96,7 @@ export const HOT_LIST_SOURCES: Provider[] = [
   GuokrSource,
   HackerNewsSource,
   HelloGitHubSource,
+  HuggingFaceSource,
   HistorySource,
   HonkaiSource,
   HostlocSource,
@@ -101,12 +110,15 @@ export const HOT_LIST_SOURCES: Provider[] = [
   KuaishouSource,
   LinuxdoSource,
   LolSource,
+  MaoyanSource,
   MiyousheSource,
+  NeteaseMusicSource,
   NeteaseNewsSource,
   NgabbsSource,
   NodeseekSource,
   NyTimesSource,
   ProductHuntSource,
+  QqMusicSource,
   QQNewsSource,
   SinaNewsSource,
   SinaSource,

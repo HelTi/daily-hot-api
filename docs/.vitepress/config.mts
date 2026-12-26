@@ -106,10 +106,34 @@ export default defineConfig({
           text: '数据源维护',
           items: [
             {
+              text: 'App Store 榜单',
+              link: '/development/sources/app-store',
+            },
+            {
               text: '东方财富热股排行',
               link: '/development/sources/eastmoney-stock',
             },
+            {
+              text: 'Google Trends',
+              link: '/development/sources/google-trends',
+            },
+            {
+              text: 'Hugging Face',
+              link: '/development/sources/huggingface',
+            },
             { text: '京东热销总榜', link: '/development/sources/jd' },
+            {
+              text: '猫眼实时票房榜',
+              link: '/development/sources/maoyan',
+            },
+            {
+              text: '网易云音乐榜单',
+              link: '/development/sources/netease-music',
+            },
+            {
+              text: 'QQ 音乐榜单',
+              link: '/development/sources/qq-music',
+            },
           ],
         },
       ],
