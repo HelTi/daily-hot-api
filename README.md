@@ -9,11 +9,12 @@
 </p>
 
 <p align="center">
-  一个基于 NestJS 的每日热榜聚合与 AI 简报服务：聚合 <strong>63 个平台</strong>实时热榜并持久化历史数据，内置可视化管理后台、自定义简报工作流、X 帖子监控、多渠道消息通知，以及开箱即用的 CLI 与 Agent Skill。
+  一个基于 NestJS 的每日热榜聚合与 AI 简报服务：聚合 <strong>69 个平台</strong>实时热榜并持久化历史数据，内置可视化管理后台、自定义简报工作流、AI 智能监控、X 帖子监控、多渠道消息通知，以及开箱即用的 CLI 与 Agent Skill。
 </p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@ttkit/daily-hot-api"><img alt="npm version" src="https://img.shields.io/npm/v/@ttkit/daily-hot-api?style=flat-square&color=2563eb&label=npm" /></a>
+  <a href="https://www.npmjs.com/package/@ttkit/daily-hot-api"><img alt="npm total downloads" src="https://img.shields.io/npm/dt/@ttkit/daily-hot-api?style=flat-square&color=2563eb&label=downloads" /></a>
   <a href="https://github.com/HelTi/daily-hot-api/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/HelTi/daily-hot-api/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="https://hub.docker.com/r/ttkit/daily-hot-api"><img alt="Docker" src="https://img.shields.io/docker/v/ttkit/daily-hot-api?sort=semver&style=flat-square&logo=docker&logoColor=white&label=docker&color=0db7ed" /></a>
   <img alt="Node 24+" src="https://img.shields.io/badge/node-%3E%3D24-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
@@ -27,6 +28,7 @@
   <a href="./docs/reference/api.md">API 参考</a> ·
   <a href="./docs/guide/admin-console.md">管理后台</a> ·
   <a href="./docs/guide/brief-workflow.md">自定义工作流</a> ·
+  <a href="./docs/guide/monitors.md">智能监控</a> ·
   <a href="./docs/guide/cli.md">CLI 文档</a> ·
   <a href="./docs/guide/agent-skill.md">Agent Skill</a>
 </p>
@@ -52,6 +54,7 @@
 - [快速开始](#快速开始)
 - [管理后台](#管理后台)
 - [自定义简报工作流](#自定义简报工作流)
+- [智能监控](#智能监控)
 - [X 帖子监控](#x-帖子监控)
 - [API 速览](#api-速览)
 - [支持的数据源](#支持的数据源)
@@ -65,9 +68,10 @@
 
 ## 核心能力
 
-- 🔥 **多源实时热榜与历史归档**：统一聚合 63 个平台（综合、科技、财经、娱乐、国际）实时热榜；支持 Redis 缓存（不可用时降级内存）、MongoDB 历史持久化与 URL 去重、全文/条件检索、定时备份与 RSS 订阅。
+- 🔥 **多源实时热榜与历史归档**：统一聚合 69 个平台（综合、科技、财经、娱乐、国际）实时热榜；支持 Redis 缓存（不可用时降级内存）、MongoDB 历史持久化与 URL 去重、全文/条件检索、定时备份与 RSS 订阅。
 - 🤖 **AI 智能简报矩阵**：覆盖面向产业与 A 股关联的 AI 每日简报、按财经/综合新闻/科技/体育板块组织的通用新闻简报、可自定义编排并交付 `/feeds` 与版本化 JSON API 的简报工作流，以及单条热点 AI 解读（可选搜索增强，6 小时缓存）。
-- 🛠️ **可视化管理后台与多渠道通知**：登录后进入总览 Dashboard 掌握健康态势、今日产出与采集遥测；内置实时热点、热点历史与手动抓取、6 大分组 30 个运行时热更新配置、可视化调度器，以及邮箱（SMTP）、飞书、钉钉、Telegram、自定义 Webhook 五大通知渠道。
+- 🚨 **AI 智能监控与联网预警**：统一监听 X 帖子与热榜/快讯新入库内容，经零成本内存粗筛与 AI 批量语义判定，命中后按需联网补充背景；支持按规则合并邮件推送、跨零点静音时段与夜间汇总、历史数据只读试跑预览，以及管理后台在线一键启停（无需修改 `.env` 或重启）。
+- 🛠️ **可视化管理后台与多渠道通知**：登录后进入总览 Dashboard 掌握健康态势、今日产出与采集遥测；内置实时热点、热点历史与手动抓取、7 大分组 31 个运行时热更新配置、可视化调度器，以及邮箱（SMTP）、飞书、钉钉、Telegram、自定义 Webhook 五大通知渠道。
 - 📡 **X 帖子监控与私人自定义任务**：按用户名增量存档 X 公开账号帖子与引用帖，内置日请求额度护栏；自定义定时任务支持四段式配置私有上下文、A 股持仓双源行情（东方财富主源 + 腾讯财经备源）与盈亏表、近几天去重记忆与上期摘要连续跟踪，并行推送至选定渠道。
 - 🖥️ **开箱即用的多形态接入**：提供已发布 npm 的全局 CLI（`@ttkit/daily-hot-api`）、内置 Agent Skill（支持 Claude Code / Codex / Cursor 等），以及 Docker / PM2 自托管部署方案。
 
@@ -207,7 +211,7 @@ docker run -d --name daily-hot-api \
     <td width="33%"><img src="docs/public/images/admin/tasks-schedule.png" alt="调度与消息推送编辑器" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>运行时配置：6 大分组 30 个配置项独立保存</sub></td>
+    <td align="center"><sub>运行时配置：7 大分组 31 个配置项独立保存</sub></td>
     <td align="center"><sub>定时任务：自动调度、执行计划与推送状态</sub></td>
     <td align="center"><sub>调度与推送编辑器：周期 + 通知渠道选择</sub></td>
   </tr>
@@ -220,9 +224,10 @@ docker run -d --name daily-hot-api \
 | **总览 Dashboard** | `/admin/#/dashboard` | 服务健康态势、待处理事项一键下钻、4 张 KPI 卡、今日内容产出板、近 14 次调度心跳、24h / 7d 采集遥测、基础设施态势与外部额度护栏；只读聚合，自动轮询刷新 |
 | **实时热点** | `/admin/#/hot-live` | 60+ 平台热榜切换、常用/收藏平台、子分类下拉、强刷与关键词筛选；配置 `OPENAI_API_KEY` 后支持单条热点 AI 解读（可选附带搜索证据，6 小时缓存） |
 | **热点历史** | `/admin/#/hot-history` | 按来源、关键词与日期检索已存热榜，支持排序与分页，点标题打开原文；可提交一次「手动抓取」并与定时任务共用执行记录和并发锁 |
-| **运行时配置** | 配置 → 运行时配置 | 30 个配置项分 6 组（热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子 / 消息通知）独立保存，支持「继承启动配置 / 后台覆盖」、密钥只写不读与乐观锁冲突保护；5 大通知渠道支持逐渠道在线测试并内置 SSRF 防护 |
+| **运行时配置** | 配置 → 运行时配置 | 31 个配置项分 7 组（热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子 / 智能监控 / 消息通知）独立保存，支持「继承启动配置 / 后台覆盖」、密钥只写不读与乐观锁冲突保护；5 大通知渠道支持逐渠道在线测试并内置 SSRF 防护 |
 | **部署配置与变更记录** | 配置 → 部署配置 / 变更记录 | 管理 MongoDB / Redis 连接参数并写入 `deployment-settings.json`（测试连接、脱敏、备份 `.bak`，重启生效）；变更记录审计每次保存的版本、时间、操作人与键名，可一键恢复继承 |
 | **定时任务与自定义任务** | 定时任务 | 「系统任务 / 自定义任务 / 执行记录」三标签页；系统任务支持分钟/小时/天/周/月执行计划与成功/失败/手动消息推送；自定义任务支持私有上下文、A 股持仓双源行情（东方财富主源 + 腾讯财经备源）、近几天去重与上期摘要连续跟踪 |
+| **智能监控** | `/admin/#/monitors` | 侧栏常驻入口，**支持后台在线一键启停**（无需配置 `.env` 或重启）；双源（X 帖子 + 热榜/快讯）AI 条件监控、命中后联网补充背景、按规则合并推送、跨零点静音时段与历史数据只读试跑 |
 | **简报工作流** | 简报工作流 | 需 `WORKFLOWS_ENABLED=true` 且 `ADMIN_MODE=manage`；提供栏目列表、7 类节点画布编排、即时校验、实时试跑、运行详情与下架/归档操作 |
 
 > **安全与降级**：管理员凭据仅从 `.env` 读取（scrypt 哈希），会话摘要存 MongoDB，内置 Origin + CSRF 校验、登录限流与 HttpOnly Cookie。`ADMIN_MODE=off` 时管理入口一律 404 且不读库；误开但 MongoDB 不可用时，启动日志与前端 503 文案均会提示。
@@ -313,6 +318,47 @@ GET /api/feeds/{slug}/v1/status         内容 / 覆盖 / 更新三轴状态与�
 - **生命周期与可观测**：期次可撤回，栏目可暂停、下架或归档（曾公开过的栏目不可物理删除，`slug` 永不复用）；每次运行记录节点漏斗、证据、用量与延迟并同步任务中心审计行。
 
 详见[自定义简报工作流指南](./docs/guide/brief-workflow.md)、[技术架构](./docs/development/brief-workflow-architecture.md)、[实施与验收](./docs/development/brief-workflow-implementation.md)及[API 参考](./docs/reference/api.md#自定义简报-feed-公开只读)。
+
+---
+
+## 智能监控
+
+事件驱动的「X 帖子 + 热榜/快讯」双源统一监控引擎：用自然语言定义监控条件（例如追踪马斯克的 SpaceX 实质性动态、突发宏观政策异动或重磅 AI 开源发布），系统对**真正新入库**的内容自动完成粗筛、AI 批量判定、联网背景补充与按规则合并邮件推送。
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/public/images/admin/monitors-rules.png" alt="智能监控规则列表" /></td>
+    <td width="50%"><img src="docs/public/images/admin/monitors-hits.png" alt="智能监控命中与推送记录" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>监控规则：3 套内置模板、开关状态与今日漏斗统计</sub></td>
+    <td align="center"><sub>命中与推送：联网背景引用、邮件预览、反馈标记与手动重发</sub></td>
+  </tr>
+</table>
+
+```mermaid
+flowchart LR
+  A["新入库内容<br/>X 帖子 · 热榜/快讯"] --> B["Stage 0<br/>内存粗筛"]
+  B --> C["Stage 1<br/>AI 批量判定"]
+  C --> D["Stage 2<br/>命中联网补背景"]
+  D --> E["Stage 3<br/>按规则合并 · 静音顺延"]
+  E --> F["邮件等多渠道推送"]
+```
+
+### 内置模板
+
+| 模板 | 适用场景 | 默认数据源 |
+| --- | --- | --- |
+| **X 人物专题追踪** | 追踪指定 X 账号（如马斯克）的原创与引用帖实质进展 | X 帖子（含引用原文） |
+| **财经快讯突发异动** | 捕捉央行利率、宏观政策、关税变动与重大突发事件 | 财联社 / 金十 / 华尔街见闻 |
+| **科技 / AI 重大发布** | 追踪前沿大模型发布、重磅开源项目与重要定价变化 | 36氪 / Hacker News / GitHub |
+
+- **在线一键启停**：无需修改 `.env` 或重启服务，登录管理后台进入左侧 **「智能监控」**（`/admin/#/monitors`）点击「立即启用智能监控」，或在「配置 → 运行时配置 → 智能监控」切换 `MONITORS_ENABLED`（直接复用现有 `OPENAI_*` / `AI_MODEL`、`TAVILY_*` / `DEEPSEEK_SEARCH_*` 与通知渠道，零新增密钥）。
+- **成本与噪声护栏**：X 账号首次同步回填不触发；单次 AI 调用最多打包 10 条候选（未命中零搜索开销）；搜索结果缓存 15 分钟且失败自动降级；支持全局 + 单规则两级日配额上限。
+- **合并邮件与静音时段**：按规则各自合并（默认 15 分钟或满 10 条提前发）并在顶部生成「本批动态总览」；支持跨零点静音时段（如 `23:00–07:30`），静音期间照常分析入库并顺延为晨间监控汇总（可选高紧急度突破静音）。
+- **只读试跑与闭环反馈**：编辑器内置 **「历史数据试跑」**（使用库内真实 X 帖子与热榜预览粗筛、AI、联网背景与 HTML 邮件，不落库不发信）；命中列表支持准确/误报反馈与单条/整批手动重发。
+
+详见[智能监控使用指南](./docs/guide/monitors.md)与[智能监控模块设计](./docs/development/monitors.md)。
 
 ---
 
@@ -493,8 +539,8 @@ export class ExampleSource implements HotListSource {
 | --- | --- |
 | 快速开始与配置 | [快速开始](./docs/guide/getting-started.md) · [环境配置](./docs/guide/configuration.md) · [环境变量参考](./docs/reference/environment-variables.md) |
 | API 与简报 | [API 参考](./docs/reference/api.md) · [AI 每日简报](./docs/guide/daily-brief.md) · [通用新闻简报](./docs/guide/news-brief.md) |
-| 历史与调度 | [历史热点](./docs/guide/history.md) · [定时任务](./docs/guide/scheduler.md) |
-| 架构与开发 | [系统架构](./docs/development/architecture.md) · [管理后台设计](./docs/development/admin-console-design.md) · [消息通知模块](./docs/development/notifications.md) · [自定义定时任务](./docs/development/custom-tasks.md) |
+| 历史与调度 | [历史热点](./docs/guide/history.md) · [定时任务](./docs/guide/scheduler.md) · [智能监控](./docs/guide/monitors.md) |
+| 架构与开发 | [系统架构](./docs/development/architecture.md) · [管理后台设计](./docs/development/admin-console-design.md) · [智能监控模块](./docs/development/monitors.md) · [消息通知模块](./docs/development/notifications.md) · [自定义定时任务](./docs/development/custom-tasks.md) |
 | 部署与运维 | [Docker 部署](./docs/operations/docker.md) · [PM2 部署](./docs/operations/pm2.md) · [故障排查](./docs/operations/troubleshooting.md) |
 
 ---

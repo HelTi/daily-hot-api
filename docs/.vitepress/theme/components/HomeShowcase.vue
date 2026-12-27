@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
         <div class="hero-copy">
           <div class="hero-eyebrow hero-stagger s1">
             <span class="eyebrow-dot" />
-            <span>AGGREGATE · ARCHIVE · BRIEF WITH AI</span>
+            <span>AGGREGATE · MONITOR · BRIEF WITH AI</span>
           </div>
 
           <div class="hero-brand-row hero-stagger s2">
@@ -262,7 +262,7 @@ onBeforeUnmount(() => {
           </h2>
 
           <p class="hero-desc hero-stagger s4">
-            聚合 60+ 平台实时热榜并归档历史快照，内置可视化管理后台、自定义简报工作流、
+            聚合 69 个平台实时热榜并归档历史快照，内置可视化管理后台、自定义简报工作流、AI 智能监控、
             X 帖子监控与多渠道推送，通过 API、CLI 与 Agent Skill 开箱即用。
           </p>
 
@@ -529,8 +529,8 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="showcase-caption-bar">
-        <strong>工作流、后台与公开交付，共享同一套契约与数据底座</strong>
-        <span>默认关闭高开销与管理能力，按需开启 MongoDB、AI 模型密钥与消息通知渠道。</span>
+        <strong>工作流、智能监控、后台与公开交付，共享同一套契约与数据底座</strong>
+        <span>高开销能力默认关闭，支持在管理后台在线启停并按需配置 MongoDB、AI 模型与通知渠道。</span>
       </div>
 
       <!-- 4 Access Mode Cards -->
@@ -561,7 +561,7 @@ onBeforeUnmount(() => {
     <!-- 4. 60+ Platforms Infinite Marquee -->
     <section id="platforms" class="platforms-section">
       <div class="platforms-header">
-        <span class="section-kicker">60+ BUILT-IN SOURCES</span>
+        <span class="section-kicker">69 BUILT-IN SOURCES</span>
         <h2>覆盖综合、科技、财经、娱乐与国际平台</h2>
         <p>启动时通过 NestJS 装饰器自动发现并注册，全部以统一结构与缓存策略返回。</p>
       </div>
@@ -598,7 +598,7 @@ onBeforeUnmount(() => {
       <div class="spotlight-card">
         <div class="spotlight-left">
           <h3>准备好部署你的信息聚合服务了吗？</h3>
-          <p>支持本地、CLI、Agent Skill、PM2 与 Docker Compose，按需开启管理后台、简报与通知。</p>
+          <p>支持本地、CLI、Agent Skill、PM2 与 Docker Compose，按需开启管理后台、AI 简报、智能监控与多渠道通知。</p>
         </div>
         <div class="spotlight-links">
           <a :href="withBase('/guide/getting-started')" class="pill-link is-primary">快速开始</a>
