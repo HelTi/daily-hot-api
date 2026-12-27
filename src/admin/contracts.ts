@@ -145,7 +145,13 @@ export type AdminMode = 'off' | 'read' | 'manage';
 
 /** 设置分组，决定设置页的标签页。 */
 export type AdminSettingGroup =
-  'hot' | 'daily-brief' | 'news-brief' | 'model' | 'x-posts' | 'notifications';
+  | 'hot'
+  | 'daily-brief'
+  | 'news-brief'
+  | 'model'
+  | 'x-posts'
+  | 'monitors'
+  | 'notifications';
 
 /** 设置控件类型。 */
 export type AdminSettingType = 'integer' | 'boolean' | 'string' | 'list';

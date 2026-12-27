@@ -4,14 +4,17 @@
 
 ## 启用前置与门控
 
-新增环境变量（默认关闭）：
+智能监控开关支持**管理后台在线热开关**（已加入 `settings.registry.ts` 运行时配置白名单），**无需在 `.env` 中配置或重启服务**：
 
-```dotenv
-MONITORS_ENABLED=false
-```
+- 登录管理后台后，左侧边栏常驻「智能监控」（`/monitors`）入口；
+- 未启用时页面提供 **「立即启用智能监控」** 一键按钮，也可在「配置 → 运行时配置 → 智能监控」中切换 `MONITORS_ENABLED`；
+- 已启用后可在「智能监控 → 全局设置与概览」顶部的总开关卡片内随时关闭（不会删除已有规则与历史记录）；
+- `.env` 中的 `MONITORS_ENABLED=false` 仅作为可选启动基线，后台覆盖优先。
 
-- `active = MONITORS_ENABLED && ADMIN_MODE !== 'off'`：为 `true` 时按需创建集合索引、注册 `MonitorIngestBus` 采集监听并启动后台评估/推送循环；`MONITORS_ENABLED=true` 且 `ADMIN_MODE=off` 时仅打印 warn 并跳过。
-- `manageEnabled = MONITORS_ENABLED && ADMIN_MODE === 'manage'`：登录会话返回 `monitorsEnabled: true`，管理后台侧边栏显示独立菜单「智能监控」（`/monitors`），后端开放 `/api/admin/monitors/*`；未启用时相关接口统一返回 `404`。
+门控规则（实时求值）：
+
+- `active = enabledFlag && ADMIN_MODE !== 'off'`：为 `true` 时按需创建集合索引并运行后台评估/推送循环；`MonitorIngestBus.hasListeners()` 通过 `isActive()` 动态切换，关闭时抓取零开销、开启即刻生效。`ADMIN_MODE=off` 且基线 `MONITORS_ENABLED=true` 时仅打印 warn 并跳过。
+- `manageEnabled = enabledFlag && ADMIN_MODE === 'manage'`：登录会话返回 `monitorsEnabled: true`，开放 `/api/admin/monitors/*`；未启用时相关接口统一返回 `404`。
 - **零新增密钥**：AI 判定与总结复用 `RuntimeSettingsService` 的 `OPENAI_API_KEY` / `OPENAI_API_BASE_URL` / `AI_MODEL` / `AI_MAX_RETRIES`（及 `AI_TIMEOUT_MS`）；联网背景补充复用 `TavilySearchClient` / `DeepseekSearchClient`；消息推送复用 `NotificationsService`（新增 `monitor_alert` 事件）。
 
 ## 架构与数据流

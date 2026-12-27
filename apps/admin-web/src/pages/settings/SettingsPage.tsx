@@ -26,6 +26,7 @@ import {
 } from '../../api/admin';
 import { ErrorState } from '../../components/Feedback';
 import { useLeaveGuard } from '../../hooks/useLeaveGuard';
+import { useSession } from '../../hooks/useSession';
 import { useSettingsDraft } from '../../hooks/useSettingsDraft';
 import { navigate, routeQuery, useRouteLocation } from '../../router';
 import { NotificationsSettingsPanel } from './NotificationsSettingsPanel';
@@ -63,6 +64,7 @@ function fallbackGroups(fields: AdminSettingField[]): AdminSettingGroupView[] {
 export function SettingsPage() {
   const draft = useSettingsDraft();
   const { setGuard } = useLeaveGuard();
+  const { refreshSession } = useSession();
   const { message, modal } = AntdApp.useApp();
   const location = useRouteLocation();
   const [savingGroup, setSavingGroup] = useState<string | null>(null);
@@ -191,6 +193,9 @@ export function SettingsPage() {
         keys: group.fields.map((field) => field.key),
         label: group.label,
       });
+      if (group.group === 'monitors' || group.group === 'x-posts') {
+        void refreshSession();
+      }
     } finally {
       setSavingGroup(null);
     }

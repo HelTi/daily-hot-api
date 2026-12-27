@@ -172,6 +172,7 @@ const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
   { key: HOT_LIVE_PATH, icon: <ThunderboltOutlined />, label: '实时热点' },
   { key: HOT_HISTORY_PATH, icon: <FireOutlined />, label: '热点历史' },
   { key: '/x-posts', icon: <ReadOutlined />, label: 'X 帖子' },
+  { key: MONITORS_PATH, icon: <RadarChartOutlined />, label: '智能监控' },
 ];
 
 function Redirect({ to }: { to: string }) {
@@ -228,15 +229,6 @@ function AppLayout({ children }: { children: ReactNode }) {
 
   const menuItems: NonNullable<MenuProps['items']> = [
     ...BASE_MENU_ITEMS,
-    ...(session?.monitorsEnabled === true
-      ? [
-          {
-            key: MONITORS_PATH,
-            icon: <RadarChartOutlined />,
-            label: '智能监控',
-          },
-        ]
-      : []),
     ...(session?.workflowsEnabled === true
       ? [
           {

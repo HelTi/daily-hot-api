@@ -1,10 +1,25 @@
 import { useEffect, useState } from 'react';
-import { Flex, Result, Tabs, Typography } from 'antd';
+import {
+  App as AntdApp,
+  Button,
+  Card,
+  Flex,
+  Result,
+  Space,
+  Tabs,
+  Typography,
+} from 'antd';
 import type {
   AdminMonitorCapabilitiesResponse,
   MonitorRuleTemplate,
 } from '@contracts';
-import { getMonitorCapabilities } from '../../api/admin';
+import {
+  describeAdminError,
+  getMonitorCapabilities,
+  getSettings,
+  updateSettings,
+} from '../../api/admin';
+import { useSession } from '../../hooks/useSession';
 import { navigate, routeQuery, useRoute, useRouteLocation } from '../../router';
 import { HitsTab } from './HitsTab';
 import {
@@ -28,6 +43,8 @@ interface MonitorsPageProps {
 }
 
 export function MonitorsPage({ enabled }: MonitorsPageProps) {
+  const { message } = AntdApp.useApp();
+  const { refreshSession } = useSession();
   const path = useRoute();
   const location = useRouteLocation();
   const match = monitorRouteMatch(path);
@@ -36,6 +53,7 @@ export function MonitorsPage({ enabled }: MonitorsPageProps) {
     useState<AdminMonitorCapabilitiesResponse | null>(null);
   const [selectedTemplate, setSelectedTemplate] =
     useState<MonitorRuleTemplate | null>(null);
+  const [enabling, setEnabling] = useState(false);
 
   const activeTab = parseMonitorTab(routeQuery(location).get('tab'));
 
@@ -46,13 +64,47 @@ export function MonitorsPage({ enabled }: MonitorsPageProps) {
       .catch(() => undefined);
   }, [enabled]);
 
+  const handleEnableNow = async () => {
+    setEnabling(true);
+    try {
+      const current = await getSettings();
+      await updateSettings({
+        baseRevision: current.revision,
+        set: { MONITORS_ENABLED: true },
+        reset: [],
+      });
+      await refreshSession();
+      message.success('智能监控已启用');
+    } catch (err) {
+      message.error(`启用失败：${describeAdminError(err)}`);
+    } finally {
+      setEnabling(false);
+    }
+  };
+
   if (!enabled) {
     return (
-      <Result
-        status="info"
-        title="智能监控功能未启用"
-        subTitle="请在服务端环境变量中设置 MONITORS_ENABLED=true（并确保 ADMIN_MODE=manage 且已连接 MongoDB），重启服务后即可使用。"
-      />
+      <Card>
+        <Result
+          status="info"
+          title="智能监控尚未启用"
+          subTitle="无需修改 .env 或重启服务，可直接在此一键启用，或在「配置 → 运行时配置 → 智能监控」中切换。"
+          extra={
+            <Space wrap>
+              <Button
+                type="primary"
+                loading={enabling}
+                onClick={() => void handleEnableNow()}
+              >
+                立即启用智能监控
+              </Button>
+              <Button onClick={() => navigate('/settings?tab=monitors')}>
+                前往运行时配置
+              </Button>
+            </Space>
+          }
+        />
+      </Card>
     );
   }
 

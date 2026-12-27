@@ -1,4 +1,5 @@
 import { MonitorIngestBus } from '../monitor-events/monitor-ingest.bus';
+import { MonitorsConfigService } from './monitors.config';
 import { MonitorsIngestService } from './monitors.ingest.service';
 import { MONITOR_RULE_TEMPLATES } from './monitors.templates';
 import { MonitorsWorkerService } from './monitors.worker.service';
@@ -338,5 +339,74 @@ describe('monitors ingest & worker engine', () => {
     expect(res.status).toBe('failed');
     expect(markFailed).toHaveBeenCalledTimes(1);
     expect(updateDelivery).not.toHaveBeenCalled();
+  });
+
+  it('dynamically toggles MonitorsConfigService and MonitorIngestBus via runtime override', () => {
+    let override: Record<string, unknown> = {};
+    const configService = {
+      getOrThrow: (key: string) => {
+        if (key === 'MONITORS_ENABLED') return false;
+        if (key === 'ADMIN_MODE') return 'manage';
+        throw new Error(`unexpected key: ${key}`);
+      },
+    };
+    const runtimeSettings = {
+      isReady: () => true,
+      getCurrentOverrides: () => override,
+    };
+    const monitorsConfig = new MonitorsConfigService(
+      configService as never,
+      runtimeSettings as never,
+      {} as never,
+    );
+    expect(monitorsConfig.enabledFlag).toBe(false);
+    expect(monitorsConfig.active).toBe(false);
+    expect(monitorsConfig.manageEnabled).toBe(false);
+
+    const bus = new MonitorIngestBus();
+    const onHotItems = jest.fn();
+    bus.registerListener({
+      isActive: () => monitorsConfig.active,
+      onHotItems,
+    });
+    expect(bus.hasListeners()).toBe(false);
+    bus.emitHotItems({
+      source: 'cls',
+      sourceTitle: '财联社',
+      fetchedAt: new Date(),
+      items: [
+        {
+          id: '1',
+          title: 'test',
+          url: 'https://example.com/1',
+          mobileUrl: 'https://example.com/1',
+          timestamp: Date.now(),
+          createdAt: new Date(),
+        },
+      ],
+    });
+    expect(onHotItems).not.toHaveBeenCalled();
+
+    override = { MONITORS_ENABLED: true };
+    expect(monitorsConfig.enabledFlag).toBe(true);
+    expect(monitorsConfig.active).toBe(true);
+    expect(monitorsConfig.manageEnabled).toBe(true);
+    expect(bus.hasListeners()).toBe(true);
+    bus.emitHotItems({
+      source: 'cls',
+      sourceTitle: '财联社',
+      fetchedAt: new Date(),
+      items: [
+        {
+          id: '1',
+          title: 'test',
+          url: 'https://example.com/1',
+          mobileUrl: 'https://example.com/1',
+          timestamp: Date.now(),
+          createdAt: new Date(),
+        },
+      ],
+    });
+    expect(onHotItems).toHaveBeenCalledTimes(1);
   });
 });

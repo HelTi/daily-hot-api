@@ -56,7 +56,9 @@ export class MonitorsWorkerService
   private indexesReady = false;
   private indexPromise: Promise<boolean> | null = null;
   private readonly onConnectionReady = (): void => {
-    void this.ensureIndexesReady();
+    if (this.config.active) {
+      void this.ensureIndexesReady();
+    }
   };
 
   constructor(
@@ -74,11 +76,13 @@ export class MonitorsWorkerService
   ) {}
 
   onApplicationBootstrap(): void {
-    if (!this.config.active) return;
+    // ADMIN_MODE=off 时完全跳过；read/manage 下支持运行时配置热开关。
+    if (this.config.adminMode === 'off') return;
     this.connection?.on('connected', this.onConnectionReady);
     if (
-      !this.connection ||
-      this.connection.readyState === ConnectionStates.connected
+      this.config.active &&
+      (!this.connection ||
+        this.connection.readyState === ConnectionStates.connected)
     ) {
       void this.ensureIndexesReady();
     }

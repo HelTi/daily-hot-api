@@ -179,7 +179,7 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
-| `MONITORS_ENABLED` | `false` | 是否启用智能监控模块（X 帖子 + 热榜/快讯 AI 筛选、联网补充背景与邮件合并推送；需配合 `ADMIN_MODE=read\|manage` 与 MongoDB，`ADMIN_MODE=off` 时启动告警并自动跳过）。复用现有 `OPENAI_*` / `AI_*`、`TAVILY_*` / `DEEPSEEK_SEARCH_*` 与通知渠道变量 |
+| `MONITORS_ENABLED` | `false` | 可选启动基线：是否默认启用智能监控模块。可在管理后台「智能监控」或「运行时配置 → 智能监控」**在线一键启停**（无需修改 `.env` 或重启服务，后台覆盖优先；仍需 `ADMIN_MODE=read\|manage` 与 MongoDB）。复用现有 `OPENAI_*` / `AI_*`、`TAVILY_*` / `DEEPSEEK_SEARCH_*` 与通知渠道变量 |
 
 ## 修改配置
 

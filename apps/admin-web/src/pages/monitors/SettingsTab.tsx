@@ -26,10 +26,13 @@ import {
   describeAdminError,
   getMonitorOverview,
   getMonitorSettings,
+  getSettings,
   saveMonitorSettings,
+  updateSettings,
 } from '../../api/admin';
 import { ErrorState, LoadingState } from '../../components/Feedback';
 import { useLeaveGuard } from '../../hooks/useLeaveGuard';
+import { useSession } from '../../hooks/useSession';
 import { computeQuotaPercent } from './monitorHelpers';
 
 const TIMEZONE_OPTIONS = [
@@ -43,8 +46,9 @@ const TIMEZONE_OPTIONS = [
 ].map((value) => ({ label: value, value }));
 
 export function SettingsTab() {
-  const { message } = AntdApp.useApp();
+  const { message, modal } = AntdApp.useApp();
   const { setGuard } = useLeaveGuard();
+  const { refreshSession } = useSession();
   const [overview, setOverview] = useState<AdminMonitorOverviewResponse | null>(
     null,
   );
@@ -52,7 +56,36 @@ export function SettingsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [toggling, setToggling] = useState(false);
   const [dirty, setDirty] = useState(false);
+
+  const handleDisableModule = () => {
+    modal.confirm({
+      title: '关闭智能监控',
+      content:
+        '关闭后将立即停止后台监听、AI 评估与推送，已有规则与历史记录不会被删除，可随时重新开启。',
+      okText: '确认关闭',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setToggling(true);
+        try {
+          const current = await getSettings();
+          await updateSettings({
+            baseRevision: current.revision,
+            set: { MONITORS_ENABLED: false },
+            reset: [],
+          });
+          await refreshSession();
+          message.success('智能监控已关闭');
+        } catch (err) {
+          message.error(`操作失败：${describeAdminError(err)}`);
+        } finally {
+          setToggling(false);
+        }
+      },
+    });
+  };
 
   useEffect(() => {
     setGuard(() => dirty);
@@ -81,7 +114,7 @@ export function SettingsTab() {
     void loadAll();
   }, [loadAll]);
 
-  const updateSettings = (
+  const patchSettings = (
     updater: (prev: MonitorGlobalSettings) => MonitorGlobalSettings,
   ) => {
     setDirty(true);
@@ -125,6 +158,27 @@ export function SettingsTab() {
 
   return (
     <Flex vertical gap={16}>
+      <Card
+        size="small"
+        title="智能监控总开关"
+        extra={
+          <Switch
+            checked
+            loading={toggling}
+            checkedChildren="已启用"
+            unCheckedChildren="已关闭"
+            onChange={(checked) => {
+              if (!checked) handleDisableModule();
+            }}
+          />
+        }
+      >
+        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+          开关保存在系统运行时配置中（即时生效，无需修改 .env
+          或重启服务）；关闭后不会删除已有规则与历史命中记录。
+        </Typography.Text>
+      </Card>
+
       {overview && (
         <Card size="small" title="今日监控漏斗">
           <Flex
@@ -244,7 +298,7 @@ export function SettingsTab() {
                   checkedChildren="开启"
                   unCheckedChildren="关闭"
                   onChange={(checked) =>
-                    updateSettings((prev) => ({
+                    patchSettings((prev) => ({
                       ...prev,
                       quietHours: {
                         ...prev.quietHours,
@@ -258,7 +312,7 @@ export function SettingsTab() {
                   value={settings.quietHours.start}
                   placeholder="23:00"
                   onChange={(e) =>
-                    updateSettings((prev) => ({
+                    patchSettings((prev) => ({
                       ...prev,
                       quietHours: {
                         ...prev.quietHours,
@@ -273,7 +327,7 @@ export function SettingsTab() {
                   value={settings.quietHours.end}
                   placeholder="07:30"
                   onChange={(e) =>
-                    updateSettings((prev) => ({
+                    patchSettings((prev) => ({
                       ...prev,
                       quietHours: {
                         ...prev.quietHours,
@@ -287,7 +341,7 @@ export function SettingsTab() {
                   options={TIMEZONE_OPTIONS}
                   value={settings.quietHours.timezone}
                   onChange={(val) =>
-                    updateSettings((prev) => ({
+                    patchSettings((prev) => ({
                       ...prev,
                       quietHours: {
                         ...prev.quietHours,
@@ -306,7 +360,7 @@ export function SettingsTab() {
                   max={50000}
                   value={settings.dailyEvalLimit}
                   onChange={(val) =>
-                    updateSettings((prev) => ({
+                    patchSettings((prev) => ({
                       ...prev,
                       dailyEvalLimit: Number(val ?? 300),
                     }))
@@ -319,7 +373,7 @@ export function SettingsTab() {
                   max={5000}
                   value={settings.dailySearchLimit}
                   onChange={(val) =>
-                    updateSettings((prev) => ({
+                    patchSettings((prev) => ({
                       ...prev,
                       dailySearchLimit: Number(val ?? 60),
                     }))
@@ -332,7 +386,7 @@ export function SettingsTab() {
                   max={5000}
                   value={settings.dailyPushLimit}
                   onChange={(val) =>
-                    updateSettings((prev) => ({
+                    patchSettings((prev) => ({
                       ...prev,
                       dailyPushLimit: Number(val ?? 50),
                     }))
