@@ -92,7 +92,9 @@ jobs:
             /^README\.[^/]+\.md$/.test(file) ||
             file === 'LICENSE' ||
             file === 'AGENTS.md' ||
+            file.endsWith('/AGENTS.md') ||
             file === 'CLAUDE.md' ||
+            file.endsWith('/CLAUDE.md') ||
             file === '.gitignore' ||
             file === '.github/workflows/docs.yml';
 
