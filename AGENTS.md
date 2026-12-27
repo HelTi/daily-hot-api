@@ -27,6 +27,7 @@ apps/admin-web/           Private React + Vite workspace, bundled into dist/admi
   src/pages/hot-history/  热点历史查询与手动抓取
   src/pages/settings/     运行时配置与消息通知渠道设置
   src/pages/tasks/        定时任务调度、推送策略与自定义任务
+  src/pages/monitors/     智能监控（规则列表 / 五段式编辑器 / 命中与推送记录 / 全局设置与在线启停）
   src/pages/workflows/    自定义简报工作流管理页（列表 / 画布 / 详情 / 运行详情）
 views/
   home.hbs                服务首页模板
@@ -41,14 +42,18 @@ src/
   database/               Mongoose schemas and repositories
     schemas/workflow*.schema.ts        6 个工作流集合（自定义简报）
     repositories/workflow*.repository.ts
+    schemas/monitor-*.schema.ts        6 个智能监控集合（autoCreate/autoIndex 关闭，按需建索引）
+    repositories/monitor-*.repository.ts
   host-lists/             Hot list sources and source registry
   history/                Historical hot item query APIs
   scheduler/              Scheduled hot data fetch tasks
   daily-brief/            AI daily brief module
   news-brief/             Generic multi-category news brief module
   workflows/              自定义简报工作流：定义 / 执行 / 调度 / 公开 Feed
+  monitor-events/         零依赖事件桥（解耦热榜/X 抓取与智能监控）
+  monitors/               智能监控引擎（预筛 / 批量 AI 判定 / 联网背景 / 合并邮件与静音时段 / 试跑）
   custom-tasks/           自定义定时任务（私人 AI 每日报告、近几天防重复与邮件推送）
-  admin/                  Admin console（含 admin/dashboard/ 总览只读 BFF、admin/workflows/、admin/custom-tasks/ 管理 API）
+  admin/                  Admin console（含 admin/dashboard/ 总览只读 BFF、admin/monitors/、admin/workflows/、admin/custom-tasks/ 管理 API）
   cli/                    npm CLI: start/stop/status/restart/logs
   http/                   Shared HTTP client for source fetching
   token/                  Token/signature helpers for selected sources
@@ -99,7 +104,7 @@ DAILY_HOT_API_HOME=/tmp/dha-home node bin/daily-hot-api.js stop
 
 ## CLI（npm 包）
 
-`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。**当前仓库版本为 `0.11.0`（发版中），npm 最新发布版本为 `0.10.0`**（新增 Google Trends、App Store 榜单、Hugging Face、猫眼实时票房榜、网易云音乐榜单、QQ 音乐榜单共 6 个数据源，以及管理后台热点历史查询收口到 `/api/admin/hot-history`）；Agent Skill 的 `CLI_PIN` / `cli-version` 暂时保持 `0.7.0`，等 `0.11.0` 在 npmjs 上确认可安装后再统一升级。下次 CLI 发版后仍须先确认新版本可从 npmjs 安装，再更新 pin（见下文「`CLI_PIN` 的升级时机」）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
+`package.json` 已配置为可发布的 CLI 包：npm 包名 `@ttkit/daily-hot-api`（scoped），bin 命令名 `daily-hot-api`，`files` 白名单（`bin/ dist/ views/ .env.example`）、`main: dist/main.js`、`publishConfig.access: public`、`publishConfig.registry: https://registry.npmjs.org/`、`prepublishOnly` 构建，并移除了 `private`。**当前仓库版本为 `0.12.0`（发版中），npm 最新发布版本为 `0.11.0`**（新增智能监控模块、管理后台在线一键启停与 7 组 31 项运行时配置，以及文档首页交互式改版与实景截图）；Agent Skill 的 `CLI_PIN` / `cli-version` 暂时保持 `0.7.0`，等 `0.12.0` 在 npmjs 上确认可安装后再统一升级。下次 CLI 发版后仍须先确认新版本可从 npmjs 安装，再更新 pin（见下文「`CLI_PIN` 的升级时机」）。非 scoped 的 `daily-hot-api` 与 npm 上已有的 `dailyhotapi` 太相似而无法注册，不要改回；npm 若把首版/新版本放入 staged 队列，需要维护者在 npmjs.com 的 Staged Packages 页面用 2FA 审批。发布推荐 Trusted Publishing：`.github/workflows/publish.yml` 通过 GitHub Actions OIDC 发布（npm 包设置里的 Trusted Publisher 填写 `HelTi` / `daily-hot-api` / `publish.yml`，Allowed actions 勾选 `npm publish`），本地 token 发布仍可用。CLI 文档在 `docs/guide/cli.md`。
 
 代码结构：
 

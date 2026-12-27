@@ -262,7 +262,7 @@ onBeforeUnmount(() => {
           </h2>
 
           <p class="hero-desc hero-stagger s4">
-            聚合 69 个平台实时热榜并归档历史快照，内置可视化管理后台、自定义简报工作流、AI 智能监控、
+            聚合 70 个平台实时热榜并归档历史快照，内置可视化管理后台、自定义简报工作流、AI 智能监控、
             X 帖子监控与多渠道推送，通过 API、CLI 与 Agent Skill 开箱即用。
           </p>
 
@@ -561,7 +561,7 @@ onBeforeUnmount(() => {
     <!-- 4. 60+ Platforms Infinite Marquee -->
     <section id="platforms" class="platforms-section">
       <div class="platforms-header">
-        <span class="section-kicker">69 BUILT-IN SOURCES</span>
+        <span class="section-kicker">70 BUILT-IN SOURCES</span>
         <h2>覆盖综合、科技、财经、娱乐与国际平台</h2>
         <p>启动时通过 NestJS 装饰器自动发现并注册，全部以统一结构与缓存策略返回。</p>
       </div>

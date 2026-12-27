@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  一个基于 NestJS 的每日热榜聚合与 AI 简报服务：聚合 <strong>69 个平台</strong>实时热榜并持久化历史数据，内置可视化管理后台、自定义简报工作流、AI 智能监控、X 帖子监控、多渠道消息通知，以及开箱即用的 CLI 与 Agent Skill。
+  一个基于 NestJS 的每日热榜聚合与 AI 简报服务：聚合 <strong>70 个平台</strong>实时热榜并持久化历史数据，内置可视化管理后台、自定义简报工作流、AI 智能监控、X 帖子监控、多渠道消息通知，以及开箱即用的 CLI 与 Agent Skill。
 </p>
 
 <p align="center">
@@ -68,7 +68,7 @@
 
 ## 核心能力
 
-- 🔥 **多源实时热榜与历史归档**：统一聚合 69 个平台（综合、科技、财经、娱乐、国际）实时热榜；支持 Redis 缓存（不可用时降级内存）、MongoDB 历史持久化与 URL 去重、全文/条件检索、定时备份与 RSS 订阅。
+- 🔥 **多源实时热榜与历史归档**：统一聚合 70 个平台（综合、科技、财经、娱乐、国际）实时热榜；支持 Redis 缓存（不可用时降级内存）、MongoDB 历史持久化与 URL 去重、全文/条件检索、定时备份与 RSS 订阅。
 - 🤖 **AI 智能简报矩阵**：覆盖面向产业与 A 股关联的 AI 每日简报、按财经/综合新闻/科技/体育板块组织的通用新闻简报、可自定义编排并交付 `/feeds` 与版本化 JSON API 的简报工作流，以及单条热点 AI 解读（可选搜索增强，6 小时缓存）。
 - 🚨 **AI 智能监控与联网预警**：统一监听 X 帖子与热榜/快讯新入库内容，经零成本内存粗筛与 AI 批量语义判定，命中后按需联网补充背景；支持按规则合并邮件推送、跨零点静音时段与夜间汇总、历史数据只读试跑预览，以及管理后台在线一键启停（无需修改 `.env` 或重启）。
 - 🛠️ **可视化管理后台与多渠道通知**：登录后进入总览 Dashboard 掌握健康态势、今日产出与采集遥测；内置实时热点、热点历史与手动抓取、7 大分组 31 个运行时热更新配置、可视化调度器，以及邮箱（SMTP）、飞书、钉钉、Telegram、自定义 Webhook 五大通知渠道。
@@ -407,10 +407,10 @@ curl http://localhost:6689/api/briefs/latest
 
 ## 支持的数据源
 
-当前已内置并自动注册 **69 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
+当前已内置并自动注册 **70 个数据源**（以 `GET /hot-lists/all` 实时返回为准）：
 
 <details>
-<summary>查看全部 69 个支持平台</summary>
+<summary>查看全部 70 个支持平台</summary>
 
 | 图标 | 站点名称 | 类型 | 数据源 ID |
 |:----:|----------|------|-----------|
@@ -426,6 +426,7 @@ curl http://localhost:6689/api/briefs/latest
 | <img src="https://www.google.com/s2/favicons?domain=coolapk.com&sz=32" width="20" height="20" alt="" /> | 酷安 | 热榜 | `coolapk` |
 | <img src="https://www.google.com/s2/favicons?domain=csdn.net&sz=32" width="20" height="20" alt="" /> | CSDN | 排行榜 | `csdn` |
 | <img src="https://www.google.com/s2/favicons?domain=dgtle.com&sz=32" width="20" height="20" alt="" /> | 数字尾巴 | 热门文章 | `dgtle` |
+| <img src="https://www.google.com/s2/favicons?domain=douyin.com&sz=32" width="20" height="20" alt="" /> | 抖音 | 热榜 | `douyin` |
 | <img src="https://www.google.com/s2/favicons?domain=douban.com&sz=32" width="20" height="20" alt="" /> | 豆瓣讨论 | 讨论精选 | `douban-group` |
 | <img src="https://www.google.com/s2/favicons?domain=douban.com&sz=32" width="20" height="20" alt="" /> | 豆瓣电影 | 新片榜 | `douban-movie` |
 | <img src="https://www.google.com/s2/favicons?domain=eastmoney.com&sz=32" width="20" height="20" alt="" /> | 东方财富 | 热点 | `eastmoney` |

@@ -258,7 +258,7 @@ export const heroCommands: HeroCommandItem[] = [
 export const heroTiles: HeroTile[] = [
   {
     id: 'sources',
-    title: '69 Sources',
+    title: '70 Sources',
     label: '多源热榜',
     caption: '覆盖综合、科技、财经、娱乐与国际平台，统一接口返回。',
     icon: 'sources',
@@ -358,7 +358,7 @@ export const galleryCards: GalleryCard[] = [
   {
     id: 'hot-live',
     title: '实时热点与 AI 解读',
-    subtitle: '69 个平台快速切换 · 收藏筛选 · 单条深度解读',
+    subtitle: '70 个平台快速切换 · 收藏筛选 · 单条深度解读',
     description: '支持子分类、强刷与关键词检索；配置模型密钥后可为任意热点生成带检索证据的解读，自动缓存 6 小时。',
     image: '/images/admin/hot-live.png',
     alt: '实时热点与 AI 解读管理界面',
