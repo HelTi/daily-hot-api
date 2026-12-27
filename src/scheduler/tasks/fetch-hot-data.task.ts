@@ -1,9 +1,15 @@
-import { BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
+import {
+  BeforeApplicationShutdown,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { HotListsService } from '../../host-lists/hot-lists.service';
 import { HotItemRepository } from '../../database/repositories/hot-item.repository';
 import { SourceConfigRepository } from '../../database/repositories/source-config.repository';
 import { ConfigService } from '@nestjs/config';
 import { HotListItem } from '../../host-lists/interfaces/hot-list.interface';
+import { MonitorIngestBus } from '../../monitor-events/monitor-ingest.bus';
 
 export interface FetchResult {
   sourceName: string;
@@ -30,6 +36,7 @@ export class FetchHotDataTask implements BeforeApplicationShutdown {
     private readonly hotItemRepository: HotItemRepository,
     private readonly sourceConfigRepository: SourceConfigRepository,
     configService: ConfigService,
+    @Optional() private readonly monitorIngest?: MonitorIngestBus,
   ) {
     this.ignoredSaveSources = new Set(
       (configService.get<string>('IGNORE_SAVE_SOURCES') ?? '')
@@ -144,12 +151,36 @@ export class FetchHotDataTask implements BeforeApplicationShutdown {
       result.totalCount = hotListData.data.length;
       result.items = hotListData.data;
 
-      const savedCount = this.ignoredSaveSources.has(sourceName)
-        ? 0
-        : await this.hotItemRepository.saveHotItems(
+      let savedCount = 0;
+      if (!this.ignoredSaveSources.has(sourceName)) {
+        const shouldEmit = Boolean(this.monitorIngest?.hasListeners());
+        if (
+          shouldEmit &&
+          typeof this.hotItemRepository.saveHotItemsDetailed === 'function'
+        ) {
+          const detailed = await this.hotItemRepository.saveHotItemsDetailed(
             hotListData.data,
             sourceName,
           );
+          savedCount = detailed.savedCount;
+          if (detailed.insertedItems.length > 0) {
+            const meta = this.hotListsService
+              .getAllSourcesWithMetadata?.()
+              .find((entry) => entry.name === sourceName);
+            this.monitorIngest?.emitHotItems({
+              source: sourceName,
+              sourceTitle: meta?.title ?? sourceName,
+              items: detailed.insertedItems,
+              fetchedAt: new Date(),
+            });
+          }
+        } else {
+          savedCount = await this.hotItemRepository.saveHotItems(
+            hotListData.data,
+            sourceName,
+          );
+        }
+      }
 
       result.savedCount = savedCount;
       result.success = true;

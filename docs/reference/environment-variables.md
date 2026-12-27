@@ -175,6 +175,12 @@ Redis 使用延迟连接，连接失败时不会阻止进程启动。历史热�
 
 `WORKFLOWS_OFFICIAL_SOURCES` 的每个 URL 前缀还必须不含 `localhost`、用户名密码、query 与 hash；策略名需字母/数字开头（可含 `_`、`-`，≤ 64 字符），值必须是非空数组。JSON 或任一 URL 不合法会在**启动时**失败而不是运行中静默跳过。环境变量修改后需重启进程；若在管理后台「简报工作流 → 官网白名单」配置策略，会存入 MongoDB 并与 `.env` 基线合并（同名以管理后台为准）。启用流程见[自定义简报工作流](/guide/brief-workflow#启用前置)。
 
+## 智能监控
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MONITORS_ENABLED` | `false` | 是否启用智能监控模块（X 帖子 + 热榜/快讯 AI 筛选、联网补充背景与邮件合并推送；需配合 `ADMIN_MODE=read\|manage` 与 MongoDB，`ADMIN_MODE=off` 时启动告警并自动跳过）。复用现有 `OPENAI_*` / `AI_*`、`TAVILY_*` / `DEEPSEEK_SEARCH_*` 与通知渠道变量 |
+
 ## 修改配置
 
 默认值和校验规则只定义在 `src/config/validation.schema.ts`。`configuration.ts` 从这张 Schema 读取运行时配置。新增环境变量时同步修改：

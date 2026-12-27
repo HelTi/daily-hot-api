@@ -9,6 +9,7 @@ import { CacheModule } from '../cache/cache.module';
 import { RuntimeSettingsModule } from '../runtime-settings/runtime-settings.module';
 import { TaskRunsModule } from '../task-runs/task-runs.module';
 import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
+import { MonitorEventsModule } from '../monitor-events/monitor-events.module';
 
 @Module({
   imports: [
@@ -21,6 +22,8 @@ import { TaskSchedulesModule } from '../task-schedules/task-schedules.module';
     // Cron 执行记录（与任务中心共用）
     TaskRunsModule,
     TaskSchedulesModule,
+    // 零依赖采集事件桥（供智能监控监听新入库条目）
+    MonitorEventsModule,
   ],
   controllers: [SchedulerController],
   providers: [SchedulerService, FetchHotDataTask],
