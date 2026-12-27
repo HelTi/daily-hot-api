@@ -50,8 +50,10 @@ export class MonitorsIngestService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    if (!this.config.active) return;
+    // ADMIN_MODE=off 时完全跳过；read/manage 下常驻监听并按动态开关即时启停。
+    if (this.config.adminMode === 'off') return;
     this.unsubscribe = this.ingestBus.registerListener({
+      isActive: () => this.config.active,
       onHotItems: async (event) => {
         await this.handleHotItems(event);
       },

@@ -31,7 +31,14 @@ export class MonitorsConfigService implements OnModuleInit {
     }
   }
 
+  /** 后台运行时覆盖优先；未覆盖或未就绪时回退启动配置（默认 false）。 */
   get enabledFlag(): boolean {
+    if (this.runtimeSettings.isReady()) {
+      const overrides = this.runtimeSettings.getCurrentOverrides();
+      if (Object.prototype.hasOwnProperty.call(overrides, 'MONITORS_ENABLED')) {
+        return Boolean(overrides.MONITORS_ENABLED);
+      }
+    }
     return this.configService.getOrThrow<boolean>('MONITORS_ENABLED');
   }
 

@@ -27,6 +27,8 @@ export interface MonitorIngestXPostsEvent {
 }
 
 export interface MonitorIngestListener {
+  /** 可选动态开关；返回 false 时忽略该监听器，避免功能关闭时产生额外开销。 */
+  isActive?(): boolean;
   onHotItems?(event: MonitorIngestHotItemsEvent): void | Promise<void>;
   onXPosts?(event: MonitorIngestXPostsEvent): void | Promise<void>;
 }
@@ -51,13 +53,17 @@ export class MonitorIngestBus {
   }
 
   hasListeners(): boolean {
-    return this.listeners.size > 0;
+    for (const listener of this.listeners) {
+      if (!listener.isActive || listener.isActive()) return true;
+    }
+    return false;
   }
 
   emitHotItems(event: MonitorIngestHotItemsEvent): void {
     if (event.items.length === 0 || this.listeners.size === 0) return;
     for (const listener of [...this.listeners]) {
       if (!listener.onHotItems) continue;
+      if (listener.isActive && !listener.isActive()) continue;
       try {
         const res = listener.onHotItems(event);
         if (res instanceof Promise) {
@@ -79,6 +85,7 @@ export class MonitorIngestBus {
     if (event.posts.length === 0 || this.listeners.size === 0) return;
     for (const listener of [...this.listeners]) {
       if (!listener.onXPosts) continue;
+      if (listener.isActive && !listener.isActive()) continue;
       try {
         const res = listener.onXPosts(event);
         if (res instanceof Promise) {

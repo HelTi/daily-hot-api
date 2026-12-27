@@ -37,6 +37,8 @@ interface SessionContextValue {
   /** 失败会抛出 AdminApiError，由调用方决定是否提示。 */
   logout: () => Promise<void>;
   retryRestore: () => void;
+  /** 静默刷新当前会话能力标记（如在线切换 X 帖子 / 智能监控总开关后），不触发整页 loading。 */
+  refreshSession: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -103,9 +105,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setRestoreAttempt((attempt) => attempt + 1);
   }, []);
 
+  const refreshSession = useCallback(async () => {
+    try {
+      const info = await getSession();
+      setSession(info);
+    } catch {
+      // 静默刷新失败不打断当前操作；会话若真已失效，后续请求会通过 401 统一跳转登录页。
+    }
+  }, []);
+
   const value = useMemo<SessionContextValue>(
-    () => ({ status, session, error, login, logout, retryRestore }),
-    [status, session, error, login, logout, retryRestore],
+    () => ({
+      status,
+      session,
+      error,
+      login,
+      logout,
+      retryRestore,
+      refreshSession,
+    }),
+    [status, session, error, login, logout, retryRestore, refreshSession],
   );
 
   return (
