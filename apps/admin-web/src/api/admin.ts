@@ -21,6 +21,13 @@ import type {
   AdminHotListInterpretResponse,
   AdminHotListResponse,
   AdminHotListSourcesResponse,
+  AdminMonitorCapabilitiesResponse,
+  AdminMonitorDispatchesResponse,
+  AdminMonitorDryRunRequest,
+  AdminMonitorDryRunResponse,
+  AdminMonitorHitsResponse,
+  AdminMonitorOverviewResponse,
+  AdminMonitorRulesResponse,
   AdminNotificationChannelId,
   AdminNotificationTestChannelResponse,
   AdminNotificationTestEmailResponse,
@@ -65,6 +72,16 @@ import type {
   CustomTaskPayload,
   CustomTaskPortfolioHolding,
   CustomTaskRunDetail,
+  MonitorDispatchDetail,
+  MonitorDispatchItem,
+  MonitorFeedback,
+  MonitorGlobalSettings,
+  MonitorGlobalSettingsPayload,
+  MonitorHitDetail,
+  MonitorRuleCreatePayload,
+  MonitorRuleDetail,
+  MonitorRuleTogglePayload,
+  MonitorRuleUpdatePayload,
   WorkflowDeliveryMode,
   WorkflowEditorDraft,
   WorkflowEditorLayout,
@@ -1213,4 +1230,165 @@ export function interpretAdminHotListItem(
     signal,
     timeoutMs: AI_COMPILE_TIMEOUT_MS,
   });
+}
+
+/* ==================== 智能监控 ==================== */
+
+export function getMonitorCapabilities(): Promise<AdminMonitorCapabilitiesResponse> {
+  return request<AdminMonitorCapabilitiesResponse>('/monitors/capabilities');
+}
+
+export function getMonitorOverview(): Promise<AdminMonitorOverviewResponse> {
+  return request<AdminMonitorOverviewResponse>('/monitors/overview');
+}
+
+export function getMonitorSettings(): Promise<MonitorGlobalSettings> {
+  return request<MonitorGlobalSettings>('/monitors/settings');
+}
+
+export function saveMonitorSettings(
+  payload: MonitorGlobalSettingsPayload,
+): Promise<MonitorGlobalSettings> {
+  return request<MonitorGlobalSettings>('/monitors/settings', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function listMonitorRules(): Promise<AdminMonitorRulesResponse> {
+  return request<AdminMonitorRulesResponse>('/monitors/rules');
+}
+
+export function getMonitorRule(id: string): Promise<MonitorRuleDetail> {
+  return request<MonitorRuleDetail>(
+    `/monitors/rules/${encodeURIComponent(id)}`,
+  );
+}
+
+export function createMonitorRule(
+  payload: MonitorRuleCreatePayload,
+): Promise<MonitorRuleDetail> {
+  return request<MonitorRuleDetail>('/monitors/rules', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateMonitorRule(
+  id: string,
+  payload: MonitorRuleUpdatePayload,
+): Promise<MonitorRuleDetail> {
+  return request<MonitorRuleDetail>(
+    `/monitors/rules/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: payload,
+    },
+  );
+}
+
+export function toggleMonitorRule(
+  id: string,
+  payload: MonitorRuleTogglePayload,
+): Promise<MonitorRuleDetail> {
+  return request<MonitorRuleDetail>(
+    `/monitors/rules/${encodeURIComponent(id)}/toggle`,
+    { method: 'PATCH', body: payload },
+  );
+}
+
+export function deleteMonitorRule(
+  id: string,
+  baseRevision: number,
+): Promise<void> {
+  return request<void>(
+    `/monitors/rules/${encodeURIComponent(id)}?baseRevision=${encodeURIComponent(String(baseRevision))}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function dryRunMonitorDraft(
+  payload: AdminMonitorDryRunRequest,
+): Promise<AdminMonitorDryRunResponse> {
+  return request<AdminMonitorDryRunResponse>('/monitors/dry-run', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: AI_COMPILE_TIMEOUT_MS,
+  });
+}
+
+export function dryRunMonitorRule(
+  id: string,
+  payload: { sampleLimit?: number; includeWebSearch?: boolean },
+): Promise<AdminMonitorDryRunResponse> {
+  return request<AdminMonitorDryRunResponse>(
+    `/monitors/rules/${encodeURIComponent(id)}/dry-run`,
+    {
+      method: 'POST',
+      body: payload,
+      timeoutMs: AI_COMPILE_TIMEOUT_MS,
+    },
+  );
+}
+
+export function listMonitorHits(
+  params: Record<string, string | number | undefined> = {},
+): Promise<AdminMonitorHitsResponse> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  }
+  const qs = query.toString();
+  return request<AdminMonitorHitsResponse>(
+    `/monitors/hits${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export function getMonitorHit(id: string): Promise<MonitorHitDetail> {
+  return request<MonitorHitDetail>(`/monitors/hits/${encodeURIComponent(id)}`);
+}
+
+export function updateMonitorHitFeedback(
+  id: string,
+  feedback: MonitorFeedback,
+): Promise<MonitorHitDetail> {
+  return request<MonitorHitDetail>(
+    `/monitors/hits/${encodeURIComponent(id)}/feedback`,
+    { method: 'PATCH', body: { feedback } },
+  );
+}
+
+export function resendMonitorHit(id: string): Promise<MonitorDispatchItem> {
+  return request<MonitorDispatchItem>(
+    `/monitors/hits/${encodeURIComponent(id)}/resend`,
+    { method: 'POST', body: {} },
+  );
+}
+
+export function listMonitorDispatches(
+  params: Record<string, string | number | undefined> = {},
+): Promise<AdminMonitorDispatchesResponse> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  }
+  const qs = query.toString();
+  return request<AdminMonitorDispatchesResponse>(
+    `/monitors/dispatches${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export function getMonitorDispatch(id: string): Promise<MonitorDispatchDetail> {
+  return request<MonitorDispatchDetail>(
+    `/monitors/dispatches/${encodeURIComponent(id)}`,
+  );
+}
+
+export function resendMonitorDispatch(
+  id: string,
+): Promise<MonitorDispatchItem> {
+  return request<MonitorDispatchItem>(
+    `/monitors/dispatches/${encodeURIComponent(id)}/resend`,
+    { method: 'POST', body: {} },
+  );
 }

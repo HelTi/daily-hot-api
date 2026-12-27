@@ -49,7 +49,7 @@
 
 ![总览页](/images/admin/dashboard.png)
 
-登录后默认进入总览（`/admin/#/dashboard`），用于在打开后台时回答三个问题：现在是否正常、今天该出的内容是否出刊、采集与调度是否稳定。总览**只读**：不会触发任务，也不会消耗 AI 或搜索额度；需要手动触发任务时请前往「定时任务」页。侧栏依次为总览、配置（运行时配置 / 部署配置）、变更记录、定时任务、实时热点、热点历史、X 帖子，启用自定义简报工作流后追加「简报工作流」。
+登录后默认进入总览（`/admin/#/dashboard`），用于在打开后台时回答三个问题：现在是否正常、今天该出的内容是否出刊、采集与调度是否稳定。总览**只读**：不会触发任务，也不会消耗 AI 或搜索额度；需要手动触发任务时请前往「定时任务」页。侧栏依次为总览、配置（运行时配置 / 部署配置）、变更记录、定时任务、实时热点、热点历史、X 帖子、智能监控（常驻入口，可在线一键启停），启用自定义简报工作流后追加「简报工作流」。
 
 页面自上而下包含以下区块：
 
@@ -78,7 +78,7 @@
 
 ![运行时配置字段](/images/admin/settings.png)
 
-可以在线修改 30 个配置键，覆盖项保存到 MongoDB，按各自的「生效时机」被业务读取（多数是下一次请求，简报与通知类在下次任务）。配置按六组分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子 / 消息通知」六个标签页：
+可以在线修改 31 个配置键，覆盖项保存到 MongoDB，按各自的「生效时机」被业务读取（多数是下一次请求，简报与通知类在下次任务）。配置按七组分成「热榜与缓存 / 每日简报 / 新闻简报 / 共用模型 / X 帖子 / 智能监控 / 消息通知」七个标签页：
 
 | 分组 | 配置键 |
 | --- | --- |
@@ -87,6 +87,7 @@
 | 新闻简报 | `NEWS_BRIEF_CATEGORIES`、`NEWS_BRIEF_TOP_ITEMS_PER_SOURCE`、`NEWS_BRIEF_MAX_ITEMS_PER_CATEGORY` |
 | 共用模型 | `AI_MODEL`、`OPENAI_API_BASE_URL`、`OPENAI_API_KEY`、`AI_MAX_RETRIES` |
 | X 帖子 | `X_POSTS_ENABLED`、`SOCIALDATA_API_KEY`、`SOCIALDATA_TIMEOUT_MS`、`X_POSTS_DAILY_REQUEST_LIMIT` |
+| 智能监控 | `MONITORS_ENABLED`（在线一键启停，无需修改 `.env` 或重启服务） |
 | 消息通知 | `EMAIL_SMTP_HOST`、`EMAIL_USER`、`EMAIL_PASS`、`EMAIL_TO`、`FEISHU_WEBHOOK_URL`、`FEISHU_WEBHOOK_SECRET`、`DINGTALK_WEBHOOK_URL`、`DINGTALK_WEBHOOK_SECRET`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`WEBHOOK_URL`、`WEBHOOK_SECRET` |
 
 「消息通知」标签页按 **邮箱（SMTP）/ 飞书 / 钉钉 / Telegram / 自定义 Webhook** 五个平台卡片分类展示，顶部圆点显示各平台是否已就绪，并提供对应的测试按钮即时验证连通性；所有 Webhook 地址与密钥字段均**只写不读**，服务端内置 HTTPS 与防 SSRF 校验，错误信息脱敏后返回。
@@ -236,6 +237,18 @@ MongoDB 与 Redis 的连接参数不能像业务配置那样即时生效：运�
 - **写接口鉴权**：`/api/admin/workflows/*` 的写请求要求会话 + `Origin` + `X-CSRF-Token`，`/api/admin` 保持同源；排期保存使用栏目当前的 `editRevision` 作为 `baseRevision`。曾公开过的栏目只能下架/归档，不能物理删除，slug 永不复用。
 
 操作流程与常见问题见[自定义简报工作流](/guide/brief-workflow)。
+
+### 智能监控
+
+左侧栏常驻「智能监控」（`/admin/#/monitors`）入口，**无需修改 `.env` 或重启服务**。未启用时页面提供「立即启用智能监控」按钮，也可在「配置 → 运行时配置 → 智能监控」中切换 `MONITORS_ENABLED`；启用后可随时在「全局设置与概览」总开关卡片内关闭（保留已有规则与历史记录）。
+
+![智能监控规则列表](/images/admin/monitors-rules.png)
+
+- **监控规则**（`/admin/#/monitors`）：统一监听 X 帖子与热榜/快讯增量，提供 3 套内置模板（X 人物专题追踪、财经快讯突发异动、科技 / AI 重大发布），支持关键词预筛、批量 AI 判定、命中后按需联网补充背景与历史数据只读试跑预览。
+- **命中与推送**（`/admin/#/monitors?tab=hits`）：按规则、来源、置信度与投递状态筛选，支持查看联网背景引用与 HTML 邮件快照、标注「准确 / 误报」反馈，以及单条/整批手动重发。
+- **全局设置与概览**（`/admin/#/monitors?tab=settings`）：集中配置跨零点静音时段、全局日配额上限并查看今日漏斗统计。
+
+完整说明与排查指引见[智能监控使用指南](/guide/monitors)与[智能监控模块设计](../development/monitors)。
 
 ## 安全说明
 

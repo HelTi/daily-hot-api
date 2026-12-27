@@ -86,6 +86,30 @@ import {
 } from './schemas/custom-task-run.schema';
 import { CustomTaskRepository } from './repositories/custom-task.repository';
 import { CustomTaskRunRepository } from './repositories/custom-task-run.repository';
+import { MonitorRule, MonitorRuleSchema } from './schemas/monitor-rule.schema';
+import {
+  MonitorSettings,
+  MonitorSettingsSchema,
+} from './schemas/monitor-settings.schema';
+import {
+  MonitorCandidate,
+  MonitorCandidateSchema,
+} from './schemas/monitor-candidate.schema';
+import { MonitorHit, MonitorHitSchema } from './schemas/monitor-hit.schema';
+import {
+  MonitorDispatch,
+  MonitorDispatchSchema,
+} from './schemas/monitor-dispatch.schema';
+import {
+  MonitorQuotaUsage,
+  MonitorQuotaUsageSchema,
+} from './schemas/monitor-quota-usage.schema';
+import { MonitorRuleRepository } from './repositories/monitor-rule.repository';
+import { MonitorSettingsRepository } from './repositories/monitor-settings.repository';
+import { MonitorCandidateRepository } from './repositories/monitor-candidate.repository';
+import { MonitorHitRepository } from './repositories/monitor-hit.repository';
+import { MonitorDispatchRepository } from './repositories/monitor-dispatch.repository';
+import { MonitorQuotaUsageRepository } from './repositories/monitor-quota-usage.repository';
 
 @Module({
   imports: [
@@ -136,6 +160,12 @@ import { CustomTaskRunRepository } from './repositories/custom-task-run.reposito
       },
       { name: CustomTask.name, schema: CustomTaskSchema },
       { name: CustomTaskRun.name, schema: CustomTaskRunSchema },
+      { name: MonitorRule.name, schema: MonitorRuleSchema },
+      { name: MonitorSettings.name, schema: MonitorSettingsSchema },
+      { name: MonitorCandidate.name, schema: MonitorCandidateSchema },
+      { name: MonitorHit.name, schema: MonitorHitSchema },
+      { name: MonitorDispatch.name, schema: MonitorDispatchSchema },
+      { name: MonitorQuotaUsage.name, schema: MonitorQuotaUsageSchema },
     ]),
   ],
   providers: [
@@ -160,6 +190,12 @@ import { CustomTaskRunRepository } from './repositories/custom-task-run.reposito
     WorkflowOfficialSourceRepository,
     CustomTaskRepository,
     CustomTaskRunRepository,
+    MonitorRuleRepository,
+    MonitorSettingsRepository,
+    MonitorCandidateRepository,
+    MonitorHitRepository,
+    MonitorDispatchRepository,
+    MonitorQuotaUsageRepository,
   ],
   exports: [
     HotItemRepository,
@@ -183,6 +219,12 @@ import { CustomTaskRunRepository } from './repositories/custom-task-run.reposito
     WorkflowOfficialSourceRepository,
     CustomTaskRepository,
     CustomTaskRunRepository,
+    MonitorRuleRepository,
+    MonitorSettingsRepository,
+    MonitorCandidateRepository,
+    MonitorHitRepository,
+    MonitorDispatchRepository,
+    MonitorQuotaUsageRepository,
   ],
 })
 export class DatabaseModule {}

@@ -3,7 +3,7 @@ import { defineConfig } from 'vitepress';
 export default defineConfig({
   lang: 'zh-CN',
   title: 'Daily Hot API',
-  description: '每日热榜聚合、历史热点与 AI 每日简报 API 文档',
+  description: '每日热榜聚合、历史热点、AI 简报与智能监控 API 文档',
   base: '/daily-hot-api/',
   lastUpdated: true,
   head: [
@@ -40,6 +40,7 @@ export default defineConfig({
             { text: 'AI 每日简报', link: '/guide/daily-brief' },
             { text: '通用新闻简报', link: '/guide/news-brief' },
             { text: '自定义简报工作流', link: '/guide/brief-workflow' },
+            { text: '智能监控', link: '/guide/monitors' },
           ],
         },
       ],
@@ -94,6 +95,7 @@ export default defineConfig({
               link: '/development/brief-workflow-product-review',
             },
             { text: 'X 帖子模块设计', link: '/development/x-posts-design' },
+            { text: '智能监控模块', link: '/development/monitors' },
             { text: '消息通知模块', link: '/development/notifications' },
             { text: '自定义定时任务', link: '/development/custom-tasks' },
             {

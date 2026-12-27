@@ -4,7 +4,11 @@ export type NotificationChannelId =
 
 /** 通知事件类型；后续新增推送事件在此扩展。 */
 export type NotificationEvent =
-  'task_failed' | 'task_succeeded' | 'test' | 'custom_task_report';
+  | 'task_failed'
+  | 'task_succeeded'
+  | 'test'
+  | 'custom_task_report'
+  | 'monitor_alert';
 
 /** 统一的通知消息体，由各个推送渠道各自渲染或投递。 */
 export interface NotificationMessage {

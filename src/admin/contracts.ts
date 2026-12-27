@@ -145,7 +145,13 @@ export type AdminMode = 'off' | 'read' | 'manage';
 
 /** 设置分组，决定设置页的标签页。 */
 export type AdminSettingGroup =
-  'hot' | 'daily-brief' | 'news-brief' | 'model' | 'x-posts' | 'notifications';
+  | 'hot'
+  | 'daily-brief'
+  | 'news-brief'
+  | 'model'
+  | 'x-posts'
+  | 'monitors'
+  | 'notifications';
 
 /** 设置控件类型。 */
 export type AdminSettingType = 'integer' | 'boolean' | 'string' | 'list';
@@ -248,7 +254,65 @@ export interface AdminSessionInfo {
   csrfToken: string;
   xPostsEnabled?: true;
   workflowsEnabled?: true;
+  monitorsEnabled?: true;
 }
+
+export type {
+  AdminMonitorCapabilitiesResponse,
+  AdminMonitorDispatchesResponse,
+  AdminMonitorDryRunItem,
+  AdminMonitorDryRunRequest,
+  AdminMonitorDryRunResponse,
+  AdminMonitorHitsResponse,
+  AdminMonitorOverviewResponse,
+  AdminMonitorRulesResponse,
+  MonitorAiConfig,
+  MonitorCandidateStatus,
+  MonitorCapabilityHotSource,
+  MonitorCapabilityXAccount,
+  MonitorConfidence,
+  MonitorDeliveryConfig,
+  MonitorDeliveryMode,
+  MonitorDeliveryStatus,
+  MonitorDispatchChannelReceipt,
+  MonitorDispatchDetail,
+  MonitorDispatchItem,
+  MonitorDispatchKind,
+  MonitorDispatchStatus,
+  MonitorEvaluationSnapshot,
+  MonitorFeedback,
+  MonitorFilterConfig,
+  MonitorGlobalSettings,
+  MonitorGlobalSettingsPayload,
+  MonitorHitDetail,
+  MonitorHitItem,
+  MonitorHotItemsSourceConfig,
+  MonitorItemSnapshot,
+  MonitorNotificationChannel,
+  MonitorQuietAction,
+  MonitorQuietHoursConfig,
+  MonitorQuietHoursMode,
+  MonitorQuoteSnapshot,
+  MonitorRawConfidence,
+  MonitorRuleConfig,
+  MonitorRuleCreatePayload,
+  MonitorRuleDetail,
+  MonitorRuleSummary,
+  MonitorRuleTemplate,
+  MonitorRuleTogglePayload,
+  MonitorRuleUpdatePayload,
+  MonitorRuleUsageToday,
+  MonitorSearchProvider,
+  MonitorSourceType,
+  MonitorSourcesConfig,
+  MonitorUrgency,
+  MonitorWebCitation,
+  MonitorWebSearchConfig,
+  MonitorWebSearchResult,
+  MonitorXPostScope,
+  MonitorXPostTypeFilter,
+  MonitorXPostsSourceConfig,
+} from '../monitors/monitors.types';
 
 /** 提交一组变更。省略的键保留原有覆盖状态。 */
 export interface AdminCommitRequest {

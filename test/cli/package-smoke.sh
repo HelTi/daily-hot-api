@@ -36,7 +36,7 @@ for (const file of ['bin/daily-hot-api.js', 'dist/main.js', 'dist/cli/index.js',
 assert.ok(paths.some(path => /^dist\/admin-web\/assets\/.+-[\w-]+\.js$/.test(path)));
 // 自定义简报工作流的管理端页面按路由懒加载拆成独立 chunk；视图模板与这些 chunk
 // 都必须出现在 npm tarball 里，否则全局安装后 /feeds 与管理后台会 404 / 白屏。
-for (const chunk of ['WorkflowCanvas', 'WorkflowsPage']) {
+for (const chunk of ['WorkflowCanvas', 'WorkflowsPage', 'MonitorsPage']) {
   assert.ok(
     paths.some(path => new RegExp(`^dist/admin-web/assets/${chunk}-[\\w-]+\\.js$`).test(path)),
     'Missing ' + chunk + ' chunk',

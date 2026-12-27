@@ -31,6 +31,7 @@ describe('AdminSettingsService', () => {
     SOCIALDATA_API_KEY: 'baseline-socialdata-key',
     SOCIALDATA_TIMEOUT_MS: 15000,
     X_POSTS_DAILY_REQUEST_LIMIT: 600,
+    MONITORS_ENABLED: false,
     EMAIL_SMTP_HOST: 'smtp.example.com',
     EMAIL_USER: 'sender@example.com',
     EMAIL_PASS: 'baseline-email-pass',

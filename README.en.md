@@ -9,11 +9,12 @@
 </p>
 
 <p align="center">
-  A NestJS-based trending hot-list aggregator and AI briefing service: aggregate real-time hot lists from <strong>63 platforms</strong> with historical persistence, a built-in visual admin console, customizable brief workflows, X (Twitter) posts monitoring, multi-channel notifications, plus a ready-to-use CLI and Agent Skill.
+  A NestJS-based trending hot-list aggregator and AI briefing service: aggregate real-time hot lists from <strong>70 platforms</strong> with historical persistence, a built-in visual admin console, customizable brief workflows, AI smart monitoring, X (Twitter) posts monitoring, multi-channel notifications, plus a ready-to-use CLI and Agent Skill.
 </p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@ttkit/daily-hot-api"><img alt="npm version" src="https://img.shields.io/npm/v/@ttkit/daily-hot-api?style=flat-square&color=2563eb&label=npm" /></a>
+  <a href="https://www.npmjs.com/package/@ttkit/daily-hot-api"><img alt="npm total downloads" src="https://img.shields.io/npm/dt/@ttkit/daily-hot-api?style=flat-square&color=2563eb&label=downloads" /></a>
   <a href="https://github.com/HelTi/daily-hot-api/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/HelTi/daily-hot-api/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="https://hub.docker.com/r/ttkit/daily-hot-api"><img alt="Docker" src="https://img.shields.io/docker/v/ttkit/daily-hot-api?sort=semver&style=flat-square&logo=docker&logoColor=white&label=docker&color=0db7ed" /></a>
   <img alt="Node 24+" src="https://img.shields.io/badge/node-%3E%3D24-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
@@ -27,6 +28,7 @@
   <a href="./docs/reference/api.md">API Reference (ZH)</a> ·
   <a href="./docs/guide/admin-console.md">Admin Console (ZH)</a> ·
   <a href="./docs/guide/brief-workflow.md">Workflows (ZH)</a> ·
+  <a href="./docs/guide/monitors.md">Smart Monitoring (ZH)</a> ·
   <a href="./docs/guide/cli.md">CLI (ZH)</a> ·
   <a href="./docs/guide/agent-skill.md">Agent Skill (ZH)</a>
 </p>
@@ -52,6 +54,7 @@
 - [Quick Start](#quick-start)
 - [Admin Console](#admin-console)
 - [Custom Brief Workflows](#custom-brief-workflows)
+- [Smart Monitoring](#smart-monitoring)
 - [X Posts Monitoring](#x-posts-monitoring)
 - [API Overview](#api-overview)
 - [Supported Sources](#supported-sources)
@@ -65,9 +68,10 @@
 
 ## Features
 
-- 🔥 **Multi-Source Hot Lists & History**: Aggregate real-time hot lists from 63 platforms across general, tech, finance, entertainment, and international categories. Includes Redis caching (with in-memory fallback), MongoDB historical persistence and URL deduplication, full-text/filtered search, scheduled backups, and RSS feeds.
+- 🔥 **Multi-Source Hot Lists & History**: Aggregate real-time hot lists from 70 platforms across general, tech, finance, entertainment, and international categories. Includes Redis caching (with in-memory fallback), MongoDB historical persistence and URL deduplication, full-text/filtered search, scheduled backups, and RSS feeds.
 - 🤖 **AI Briefings Suite**: Covers AI daily industry briefs (with A-share mapping), multi-category general news briefs (finance / general / tech / sports), customizable visual brief workflows delivering public `/feeds` reader pages and versioned JSON APIs, plus single-item AI explanations (optional search enrichment with 6-hour caching).
-- 🛠️ **Admin Console & Multi-Channel Notifications**: Land on the Dashboard overview for service health, pending issues, daily outputs, and collection telemetry. Manage live hot lists, historical queries with manual fetch, 30 runtime-overridable settings across 6 tabs, visual task scheduling, and 5 notification channels (Email/SMTP, Feishu, DingTalk, Telegram, and custom Webhook).
+- 🚨 **AI Smart Monitoring & Web-Enriched Alerts**: Watch newly ingested X posts and hot lists with zero-cost prefiltering and batched AI semantic matching. Matched hits automatically fetch optional web-search background context, support per-rule batched email digests, overnight quiet hours, read-only historical dry-runs, and zero-restart online toggling in the Admin Console (no `.env` edits required).
+- 🛠️ **Admin Console & Multi-Channel Notifications**: Land on the Dashboard overview for service health, pending issues, daily outputs, and collection telemetry. Manage live hot lists, historical queries with manual fetch, 31 runtime-overridable settings across 7 tabs, visual task scheduling, and 5 notification channels (Email/SMTP, Feishu, DingTalk, Telegram, and custom Webhook).
 - 📡 **X Posts Monitoring & Personal Custom Tasks**: Incrementally archive public X accounts' posts and quoted snapshots with a shared daily request quota guardrail. Personal custom tasks combine private context, dual-source A-share quotes (Eastmoney primary + Tencent Finance fallback) with PnL tables, multi-day deduplication memory, and previous-report continuity across parallel notification channels.
 - 🖥️ **CLI, Agent Skill & Self-Hosting**: Shipped as a globally installable npm CLI (`@ttkit/daily-hot-api`), a built-in Agent Skill for Claude Code / Codex / Cursor, and ready-to-run Docker / PM2 self-hosting setups.
 
@@ -207,7 +211,7 @@ Accessible at `/admin/`. After signing in, you land on the **Dashboard** overvie
     <td width="33%"><img src="docs/public/images/admin/tasks-schedule.png" alt="Schedule & Notification Editor" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>Runtime Settings: 30 keys across 6 independent tabs</sub></td>
+    <td align="center"><sub>Runtime Settings: 31 keys across 7 independent tabs</sub></td>
     <td align="center"><sub>Scheduled Tasks: automation, schedules, and notification status</sub></td>
     <td align="center"><sub>Schedule & Notification Editor: cadence + target channels</sub></td>
   </tr>
@@ -220,9 +224,10 @@ Accessible at `/admin/`. After signing in, you land on the **Dashboard** overvie
 | **Dashboard** | `/admin/#/dashboard` | Health banner, actionable pending items with drill-downs, 4 KPI cards, daily content board, last 14 scheduler heartbeats, 24h / 7d ingestion telemetry, runtime status, and external quota guardrails. Read-only with automatic polling. |
 | **Live Hot Lists** | `/admin/#/hot-live` | Switch across 60+ platforms, pin favorites, toggle subcategories, force-refresh, filter by keyword, and trigger single-item AI explanations (optional search evidence, 6h cache) when `OPENAI_API_KEY` is configured. |
 | **Hot History** | `/admin/#/hot-history` | Search saved hot items by source, keyword, and date with sorting and pagination. Includes a one-click manual fetch sharing execution logs and locks with scheduled jobs. |
-| **Runtime Settings** | Settings → Runtime | 30 keys grouped into 6 tabs (Hot Lists & Cache / Daily Brief / News Brief / Shared AI Model / X Posts / Notifications). Save per tab independently with "inherit startup / override" modes, write-only secrets, optimistic concurrency checks, per-channel tests, and SSRF protection. |
+| **Runtime Settings** | Settings → Runtime | 31 keys grouped into 7 tabs (Hot Lists & Cache / Daily Brief / News Brief / Shared AI Model / X Posts / Smart Monitoring / Notifications). Save per tab independently with "inherit startup / override" modes, write-only secrets, optimistic concurrency checks, per-channel tests, and SSRF protection. |
 | **Deployment & Audit** | Settings → Deployment / Audit Log | Configure MongoDB / Redis connection overrides written to `deployment-settings.json` (connection test, secret masking, `.bak` backup, takes effect on restart). Audit log tracks version, timestamp, actor, and keys with one-click reset to inherit. |
 | **Tasks & Custom Tasks** | Scheduled Tasks | Three tabs: System Tasks, Custom Tasks, and Run History. Configure minute/hour/day/week/month schedules and success/failure/manual notification policies. Custom tasks generate private AI reports combining personal context, dual-source A-share quotes (Eastmoney + Tencent), multi-day deduplication, and prior-report memory. |
+| **Smart Monitoring** | `/admin/#/monitors` | Always visible in sidebar with **one-click online enable/disable** (no `.env` edits or restart required). Dual-source (X posts + hot lists) AI condition matching, on-demand web search context, per-rule batched emails, overnight quiet hours, and read-only historical dry-runs. |
 | **Brief Workflows** | Brief Workflows | Visible when `WORKFLOWS_ENABLED=true` and `ADMIN_MODE=manage`. Provides feed listing, 7-node visual canvas, instant validation, live test runs, run inspection, and unpublish/archive lifecycle controls. |
 
 > **Security & Degradation**: Admin credentials are loaded strictly from `.env` (hashed with scrypt). Session digests are persisted in MongoDB with Origin + CSRF checks, login rate limiting, and HttpOnly cookies. When `ADMIN_MODE=off`, all admin routes return 404 without touching the database. If enabled without a reachable MongoDB, startup logs and the UI clearly report `503`.
@@ -316,6 +321,47 @@ See the [Workflow Guide (ZH)](./docs/guide/brief-workflow.md), [Architecture (ZH
 
 ---
 
+## Smart Monitoring
+
+An event-driven dual-source monitoring engine watching both **X posts** and **hot lists / breaking news**: define conditions in natural language (e.g., substantive SpaceX updates from Elon Musk, breaking macro policy moves, or major AI model releases), and newly ingested items automatically go through prefiltering, batched AI evaluation, on-demand web background enrichment, and per-rule batched email alerts.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/public/images/admin/monitors-rules.png" alt="Smart Monitoring Rules List" /></td>
+    <td width="50%"><img src="docs/public/images/admin/monitors-hits.png" alt="Smart Monitoring Hits & Dispatches" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Rules: 3 built-in templates, toggles, and daily funnel stats</sub></td>
+    <td align="center"><sub>Hits & Dispatches: web citations, email preview, feedback, and manual resend</sub></td>
+  </tr>
+</table>
+
+```mermaid
+flowchart LR
+  A["Newly Ingested<br/>X Posts · Hot Lists"] --> B["Stage 0<br/>In-Memory Prefilter"]
+  B --> C["Stage 1<br/>Batched AI Match"]
+  C --> D["Stage 2<br/>Web Search Context"]
+  D --> E["Stage 3<br/>Batch · Quiet Hours"]
+  E --> F["Email & Multi-Channel Alerts"]
+```
+
+### Built-in Templates
+
+| Template | Best For | Default Sources |
+| --- | --- | --- |
+| **X Person Topic Tracker** | Tracking substantive updates from selected X accounts (including quoted posts) | X Posts (with quote context) |
+| **Finance Breaking Moves** | Detecting central bank, policy, tariff, or market-moving flashes | CLS / Jin10 / WallstreetCN |
+| **Tech / AI Major Releases** | Following major model launches, trending open-source repos, and pricing changes | 36Kr / Hacker News / GitHub |
+
+- **Zero-Restart Online Toggle**: No `.env` changes or restarts required. Open **Smart Monitoring** (`/admin/#/monitors`) in the Admin Console sidebar and click **Enable Now**, or toggle `MONITORS_ENABLED` under **Settings → Runtime → Smart Monitoring**. Reuses existing `OPENAI_*` / `AI_MODEL`, `TAVILY_*` / `DEEPSEEK_SEARCH_*`, and notification channel keys.
+- **Cost & Noise Guardrails**: Initial X account backfills never trigger alerts; up to 10 candidates are batched per LLM call (zero search spend for non-matches); 15-minute search cache with graceful fallback; global and per-rule daily quotas.
+- **Batched Emails & Quiet Hours**: Per-rule batching (default 15 min or 10 hits) with an AI overview header; supports overnight quiet hours (e.g., `23:00–07:30`) that defer non-urgent alerts into a morning digest (optional high-urgency bypass).
+- **Read-Only Dry-Run & Feedback**: Test conditions directly against real archived `x_posts` / `hotitems` with live HTML email preview (no writes, no emails sent). Mark hits as accurate/false-positive and resend individual hits or batches on demand.
+
+See the [Smart Monitoring Guide (ZH)](./docs/guide/monitors.md) and [Module Design (ZH)](./docs/development/monitors.md).
+
+---
+
 ## X Posts Monitoring
 
 Browse recent posts from monitored public X accounts. Admins manage the watchlist and sync intervals in the Admin Console; a scheduled task incrementally fetches posts into MongoDB so visitors only read the local archive without spending provider quota. Disabled by default (`X_POSTS_ENABLED=false`); requires a [SocialData](https://socialdata.tools) API key.
@@ -361,10 +407,10 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 
 ## Supported Sources
 
-**69 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
+**70 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
 
 <details>
-<summary>View all 69 supported sources</summary>
+<summary>View all 70 supported sources</summary>
 
 | Icon | Name | Type | Source ID |
 |:----:|------|------|-----------|
@@ -380,6 +426,7 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=coolapk.com&sz=32" width="20" height="20" alt="" /> | Coolapk (酷安) | Hot List | `coolapk` |
 | <img src="https://www.google.com/s2/favicons?domain=csdn.net&sz=32" width="20" height="20" alt="" /> | CSDN | Ranking | `csdn` |
 | <img src="https://www.google.com/s2/favicons?domain=dgtle.com&sz=32" width="20" height="20" alt="" /> | DGtle (数字尾巴) | Popular Articles | `dgtle` |
+| <img src="https://www.google.com/s2/favicons?domain=douyin.com&sz=32" width="20" height="20" alt="" /> | Douyin (抖音) | Hot List | `douyin` |
 | <img src="https://www.google.com/s2/favicons?domain=douban.com&sz=32" width="20" height="20" alt="" /> | Douban Groups (豆瓣讨论) | Discussions | `douban-group` |
 | <img src="https://www.google.com/s2/favicons?domain=douban.com&sz=32" width="20" height="20" alt="" /> | Douban Movies (豆瓣电影) | New Releases | `douban-movie` |
 | <img src="https://www.google.com/s2/favicons?domain=eastmoney.com&sz=32" width="20" height="20" alt="" /> | Eastmoney (东方财富) | Trending | `eastmoney` |
@@ -493,8 +540,8 @@ export class ExampleSource implements HotListSource {
 | --- | --- |
 | Getting Started & Config | [Getting Started](./docs/guide/getting-started.md) · [Configuration](./docs/guide/configuration.md) · [Environment Variables](./docs/reference/environment-variables.md) |
 | API & Briefings | [API Reference](./docs/reference/api.md) · [AI Daily Brief](./docs/guide/daily-brief.md) · [News Brief](./docs/guide/news-brief.md) |
-| History & Scheduling | [Hot History](./docs/guide/history.md) · [Scheduler](./docs/guide/scheduler.md) |
-| Architecture & Dev | [Architecture](./docs/development/architecture.md) · [Admin Console Design](./docs/development/admin-console-design.md) · [Notifications](./docs/development/notifications.md) · [Custom Tasks](./docs/development/custom-tasks.md) |
+| History & Scheduling | [Hot History](./docs/guide/history.md) · [Scheduler](./docs/guide/scheduler.md) · [Smart Monitoring](./docs/guide/monitors.md) |
+| Architecture & Dev | [Architecture](./docs/development/architecture.md) · [Admin Console Design](./docs/development/admin-console-design.md) · [Smart Monitoring Module](./docs/development/monitors.md) · [Notifications](./docs/development/notifications.md) · [Custom Tasks](./docs/development/custom-tasks.md) |
 | Operations | [Docker Deployment](./docs/operations/docker.md) · [PM2 Deployment](./docs/operations/pm2.md) · [Troubleshooting](./docs/operations/troubleshooting.md) |
 
 ---

@@ -50,6 +50,7 @@ export interface EditableSettings {
   SOCIALDATA_API_KEY: string;
   SOCIALDATA_TIMEOUT_MS: number;
   X_POSTS_DAILY_REQUEST_LIMIT: number;
+  MONITORS_ENABLED: boolean;
   EMAIL_SMTP_HOST: string;
   EMAIL_USER: string;
   EMAIL_PASS: string;
@@ -130,6 +131,12 @@ export const SETTING_GROUPS: readonly AdminSettingGroupInfo[] = [
     label: 'X 帖子',
     description:
       'X 监控账号的采集开关、SocialData 凭据与请求额度。保存后对之后的访客请求和同步扫描生效；账号名单与同步间隔仍在「X 帖子 → 监控配置」中管理。',
+  },
+  {
+    group: 'monitors',
+    label: '智能监控',
+    description:
+      'X 帖子与热榜/快讯的 AI 监控总开关，支持在管理后台在线启停，无需修改 .env 或重启服务；规则、静音时段与每日配额在左侧「智能监控」页面管理。',
   },
   {
     group: 'notifications',
@@ -353,6 +360,18 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     ordered: false,
     allowEmpty: false,
     appliesOn: '下一次付费请求的额度判断；按上海时区自然日零点重置',
+  },
+  {
+    key: 'MONITORS_ENABLED',
+    group: 'monitors',
+    label: '启用智能监控',
+    type: 'boolean',
+    ordered: false,
+    allowEmpty: false,
+    appliesOn:
+      '保存后本实例立即生效（其他实例 15 秒内同步）；关闭后停止后台监听与推送，不会删除已有规则和历史记录',
+    description:
+      '等同于 .env 的 MONITORS_ENABLED（默认 false），后台覆盖优先。无需重启即可在管理后台一键启停。',
   },
   {
     key: 'EMAIL_SMTP_HOST',
@@ -608,6 +627,7 @@ export function readBaselineSettings(config: ConfigService): EditableSettings {
     X_POSTS_DAILY_REQUEST_LIMIT: config.getOrThrow<number>(
       'X_POSTS_DAILY_REQUEST_LIMIT',
     ),
+    MONITORS_ENABLED: config.getOrThrow<boolean>('MONITORS_ENABLED'),
     EMAIL_SMTP_HOST: config.getOrThrow<string>('EMAIL_SMTP_HOST').trim(),
     EMAIL_USER: config.getOrThrow<string>('EMAIL_USER').trim(),
     EMAIL_PASS: config.getOrThrow<string>('EMAIL_PASS').trim(),

@@ -40,6 +40,9 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { CustomTasksModule } from '../custom-tasks/custom-tasks.module';
 import { AdminCustomTasksController } from './custom-tasks/admin-custom-tasks.controller';
 import { AdminCustomTasksService } from './custom-tasks/admin-custom-tasks.service';
+import { MonitorsModule } from '../monitors/monitors.module';
+import { AdminMonitorsController } from './monitors/admin-monitors.controller';
+import { AdminMonitorsService } from './monitors/admin-monitors.service';
 
 /**
  * 管理后台。
@@ -63,6 +66,7 @@ import { AdminCustomTasksService } from './custom-tasks/admin-custom-tasks.servi
     WorkflowsModule,
     NotificationsModule,
     CustomTasksModule,
+    MonitorsModule,
   ],
   controllers: [
     AdminAuthController,
@@ -76,6 +80,7 @@ import { AdminCustomTasksService } from './custom-tasks/admin-custom-tasks.servi
     AdminDeploymentSettingsController,
     AdminNotificationsController,
     AdminCustomTasksController,
+    AdminMonitorsController,
   ],
   providers: [
     AdminCredentialsService,
@@ -88,6 +93,7 @@ import { AdminCustomTasksService } from './custom-tasks/admin-custom-tasks.servi
     AdminTasksService,
     AdminWorkflowsService,
     AdminCustomTasksService,
+    AdminMonitorsService,
     AdminModeGuard,
     AdminOriginGuard,
     AdminSessionGuard,

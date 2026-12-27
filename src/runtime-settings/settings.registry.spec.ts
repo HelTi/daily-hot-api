@@ -38,6 +38,7 @@ describe('settings.registry', () => {
     SOCIALDATA_API_KEY: 'baseline-socialdata-key',
     SOCIALDATA_TIMEOUT_MS: 15000,
     X_POSTS_DAILY_REQUEST_LIMIT: 600,
+    MONITORS_ENABLED: false,
     EMAIL_SMTP_HOST: 'smtp.example.com:587',
     EMAIL_USER: 'sender@example.com',
     EMAIL_PASS: 'baseline-email-pass',
@@ -321,6 +322,7 @@ describe('settings.registry', () => {
       SOCIALDATA_API_KEY: 'baseline-socialdata-key',
       SOCIALDATA_TIMEOUT_MS: 15000,
       X_POSTS_DAILY_REQUEST_LIMIT: 600,
+      MONITORS_ENABLED: false,
       EMAIL_SMTP_HOST: 'smtp.example.com:587',
       EMAIL_USER: 'sender@example.com',
       EMAIL_PASS: 'baseline-email-pass',
@@ -424,6 +426,11 @@ describe('settings.registry', () => {
       'SOCIALDATA_TIMEOUT_MS',
       'X_POSTS_DAILY_REQUEST_LIMIT',
     ]);
+    expect(
+      groups
+        .find((group) => group.group === 'monitors')
+        ?.fields.map((field) => field.key),
+    ).toEqual(['MONITORS_ENABLED']);
     expect(
       groups
         .find((group) => group.group === 'notifications')

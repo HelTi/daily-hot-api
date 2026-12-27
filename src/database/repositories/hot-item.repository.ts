@@ -51,6 +51,31 @@ const RECENT_INGESTION_CACHE_MS = 30_000;
 
 const MIGRATION_DOC = 'docs/operations/hot-item-index-migration.md';
 
+export interface SaveHotItemsResult {
+  savedCount: number;
+  insertedItems: Array<HotListItem & { timestamp: number; createdAt: Date }>;
+}
+
+function extractInsertedByIndex<T>(
+  source: readonly T[],
+  upsertedIds: unknown,
+): T[] {
+  if (!upsertedIds || typeof upsertedIds !== 'object') return [];
+  const entries =
+    upsertedIds instanceof Map
+      ? Array.from(upsertedIds.keys())
+      : Object.keys(upsertedIds);
+  const indices: number[] = [];
+  for (const key of entries) {
+    const idx = Number(key);
+    if (Number.isInteger(idx) && idx >= 0 && idx < source.length) {
+      indices.push(idx);
+    }
+  }
+  indices.sort((a, b) => a - b);
+  return indices.map((idx) => source[idx]);
+}
+
 @Injectable()
 export class HotItemRepository implements OnApplicationBootstrap {
   private readonly logger = new Logger(HotItemRepository.name);
@@ -166,9 +191,12 @@ export class HotItemRepository implements OnApplicationBootstrap {
     };
   }
 
-  // 批量保存数据（去重）
-  async saveHotItems(items: HotListItem[], source: string): Promise<number> {
-    if (items.length === 0) return 0;
+  // 批量保存数据（去重）并返回本次新插入的条目明细
+  async saveHotItemsDetailed(
+    items: HotListItem[],
+    source: string,
+  ): Promise<SaveHotItemsResult> {
+    if (items.length === 0) return { savedCount: 0, insertedItems: [] };
 
     const originalCount = items.length;
 
@@ -188,7 +216,7 @@ export class HotItemRepository implements OnApplicationBootstrap {
 
     if (validItems.length === 0) {
       this.logger.warn(`No valid items to save for source: ${source}`);
-      return 0;
+      return { savedCount: 0, insertedItems: [] };
     }
 
     // 同一批次同一 URL 只保留排名靠前的条目，避免重复 upsert 计数失真。
@@ -199,15 +227,18 @@ export class HotItemRepository implements OnApplicationBootstrap {
       return true;
     });
     const now = new Date();
-    const operations = uniqueItems.map((item) => ({
+    const preparedItems = uniqueItems.map((item) => ({
+      ...item,
+      timestamp: item.timestamp || now.getTime(),
+      createdAt: now,
+    }));
+    const operations = preparedItems.map((item) => ({
       updateOne: {
         filter: { source, url: item.url },
         update: {
           $setOnInsert: {
             ...item,
             source,
-            timestamp: item.timestamp || now.getTime(),
-            createdAt: now,
             updatedAt: now,
           },
         },
@@ -229,9 +260,17 @@ export class HotItemRepository implements OnApplicationBootstrap {
         `${source}: ${originalCount} fetched → ${uniqueItems.length} unique → ${result.upsertedCount} new`,
       );
       if (result.upsertedCount > 0) this.invalidateStats();
-      return result.upsertedCount;
+      return {
+        savedCount: result.upsertedCount,
+        insertedItems: extractInsertedByIndex(
+          preparedItems,
+          (result as { upsertedIds?: unknown }).upsertedIds,
+        ),
+      };
     } catch (error: unknown) {
-      const result = (error as { result?: { upsertedCount?: number } }).result;
+      const result = (
+        error as { result?: { upsertedCount?: number; upsertedIds?: unknown } }
+      ).result;
       if ((result?.upsertedCount ?? 0) > 0) this.invalidateStats();
       // 并发 upsert 可能撞上另一写入者刚插入的唯一键。仅忽略这些竞争错误。
       const writeErrors = (error as { writeErrors?: Array<{ code: number }> })
@@ -240,11 +279,23 @@ export class HotItemRepository implements OnApplicationBootstrap {
         writeErrors?.length &&
         writeErrors.every((item) => item.code === 11000)
       ) {
-        return result?.upsertedCount ?? 0;
+        return {
+          savedCount: result?.upsertedCount ?? 0,
+          insertedItems: extractInsertedByIndex(
+            preparedItems,
+            result?.upsertedIds,
+          ),
+        };
       }
       this.logger.error(`Failed to save items for source ${source}:`, error);
       throw error;
     }
+  }
+
+  // 批量保存数据（去重）
+  async saveHotItems(items: HotListItem[], source: string): Promise<number> {
+    const res = await this.saveHotItemsDetailed(items, source);
+    return res.savedCount;
   }
 
   // 搜索历史数据
