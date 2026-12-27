@@ -493,6 +493,8 @@ export const configValidationSchema = z.object({
         return false;
       }
     }, 'WORKFLOWS_OFFICIAL_SOURCES must be a valid JSON map of policy -> HTTPS URL prefixes without IP literals'),
+  // 智能监控配置（默认关闭，需配合 ADMIN_MODE=read|manage 与 MongoDB 使用）
+  MONITORS_ENABLED: envBoolean(false),
 });
 
 export type ConfigType = z.infer<typeof configValidationSchema>;

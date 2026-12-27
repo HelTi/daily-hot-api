@@ -17,6 +17,7 @@ import {
 import type { Request, Response } from 'express';
 import { XPostsConfigService } from '../../x-posts/x-posts.config';
 import { WorkflowsConfigService } from '../../workflows/workflows.config';
+import { MonitorsConfigService } from '../../monitors/monitors.config';
 import {
   AdminExceptionFilter,
   AdminNoStoreInterceptor,
@@ -55,6 +56,7 @@ export class AdminAuthController {
     private readonly sessions: AdminSessionService,
     private readonly xPostsConfig: XPostsConfigService,
     @Optional() private readonly workflowsConfig?: WorkflowsConfigService,
+    @Optional() private readonly monitorsConfig?: MonitorsConfigService,
   ) {}
 
   @Post('login')
@@ -113,6 +115,9 @@ export class AdminAuthController {
       ...(this.xPostsConfig.enabled ? { xPostsEnabled: true as const } : {}),
       ...(this.workflowsConfig?.manageEnabled
         ? { workflowsEnabled: true as const }
+        : {}),
+      ...(this.monitorsConfig?.manageEnabled
+        ? { monitorsEnabled: true as const }
         : {}),
     };
   }

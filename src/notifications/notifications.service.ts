@@ -553,6 +553,108 @@ export class NotificationsService {
     );
   }
 
+  /** 并行向多个选定渠道发送智能监控告警 / 合并汇总。 */
+  async sendMonitorAlertToChannels(input: {
+    channels: readonly NotificationChannelId[];
+    subject: string;
+    text: string;
+    html: string;
+    emailTo?: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<NotificationDispatchResult[]> {
+    const uniqueChannels = [...new Set(input.channels)];
+    return Promise.all(
+      uniqueChannels.map(
+        async (channelId): Promise<NotificationDispatchResult> => {
+          if (channelId === 'email') {
+            const inspected = this.emailChannel.inspectConfig(input.emailTo);
+            if (!inspected.ok) {
+              return {
+                channelId: 'email',
+                ok: false,
+                error: inspected.message,
+              };
+            }
+            const { config } = inspected;
+            try {
+              await this.emailChannel.send({
+                event: 'monitor_alert',
+                subject: input.subject,
+                text: input.text,
+                html: input.html,
+                emailTo: input.emailTo,
+                metadata: input.metadata,
+              });
+              this.logger.log(`智能监控告警邮件发送成功：${config.recipient}`);
+              return {
+                channelId: 'email',
+                ok: true,
+                recipient: config.recipient,
+              };
+            } catch (error) {
+              const safeError = redactSecret(error, [config.pass]);
+              this.logger.warn(
+                `智能监控告警邮件发送失败（${config.recipient}）：${safeError}`,
+              );
+              return {
+                channelId: 'email',
+                ok: false,
+                recipient: config.recipient,
+                error: safeError,
+              };
+            }
+          }
+
+          const inspected = this.inspectChannel(channelId);
+          if (!inspected.ok) {
+            return {
+              channelId,
+              ok: false,
+              error: inspected.message,
+            };
+          }
+
+          const channel = this.channelMap.get(channelId);
+          if (!channel) {
+            return {
+              channelId,
+              ok: false,
+              error: `通知渠道 ${channelId} 不可用`,
+            };
+          }
+
+          try {
+            await channel.send({
+              event: 'monitor_alert',
+              subject: input.subject,
+              text: input.text,
+              metadata: input.metadata,
+            });
+            this.logger.log(
+              `智能监控告警已通过 ${channel.name} 发送：${inspected.target}`,
+            );
+            return {
+              channelId,
+              ok: true,
+              recipient: inspected.target,
+            };
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            this.logger.warn(
+              `智能监控告警通过 ${channel.name} 发送失败（${inspected.target}）：${msg}`,
+            );
+            return {
+              channelId,
+              ok: false,
+              recipient: inspected.target,
+              error: msg,
+            };
+          }
+        },
+      ),
+    );
+  }
+
   private recordCooldown(key: string, now: number): void {
     if (this.recentFailures.size >= MAX_COOLDOWN_ENTRIES) {
       for (const [entryKey, timestamp] of this.recentFailures) {

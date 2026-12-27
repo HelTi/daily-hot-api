@@ -25,6 +25,7 @@ import {
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  RadarChartOutlined,
   ReadOutlined,
   ScheduleOutlined,
   SettingOutlined,
@@ -61,6 +62,11 @@ import {
   workflowRouteMatch,
   WORKFLOWS_PATH,
 } from './pages/workflows/navigation';
+import {
+  isMonitorsPath,
+  monitorRouteMatch,
+  MONITORS_PATH,
+} from './pages/monitors/navigation';
 import { navigate, routeQuery, useRoute, useRouteLocation } from './router';
 
 const DashboardPage = lazy(() =>
@@ -84,6 +90,12 @@ const XPostsPage = lazy(() =>
 const WorkflowsPage = lazy(() =>
   import('./pages/workflows/WorkflowsPage').then(({ WorkflowsPage }) => ({
     default: WorkflowsPage,
+  })),
+);
+
+const MonitorsPage = lazy(() =>
+  import('./pages/monitors/MonitorsPage').then(({ MonitorsPage }) => ({
+    default: MonitorsPage,
   })),
 );
 
@@ -140,6 +152,8 @@ const PAGE_TITLES: Record<string, string> = {
   '/workflows': '简报工作流',
   '/workflows/new': '新建栏目',
   '/workflows/official-sources': '官网白名单',
+  '/monitors': '智能监控',
+  '/monitors/new': '新建监控规则',
 };
 
 const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
@@ -175,7 +189,8 @@ function canResumeAfterLogin(path: string) {
     path === HOT_LIVE_PATH ||
     path === HOT_HISTORY_PATH ||
     isXPostsPath(path) ||
-    isWorkflowsPath(path)
+    isWorkflowsPath(path) ||
+    isMonitorsPath(path)
   );
 }
 
@@ -189,8 +204,10 @@ function AppLayout({ children }: { children: ReactNode }) {
   const path = useRoute();
   const xPosts = isXPostsPath(path);
   const workflows = isWorkflowsPath(path);
+  const monitors = isMonitorsPath(path);
   const compactOnMobile =
     xPosts ||
+    monitors ||
     path === HOT_LIVE_PATH ||
     path === HOT_HISTORY_PATH ||
     path === DASHBOARD_PATH ||
@@ -209,33 +226,48 @@ function AppLayout({ children }: { children: ReactNode }) {
     }
   }, [path]);
 
-  const menuItems: NonNullable<MenuProps['items']> =
-    session?.workflowsEnabled === true
+  const menuItems: NonNullable<MenuProps['items']> = [
+    ...BASE_MENU_ITEMS,
+    ...(session?.monitorsEnabled === true
       ? [
-          ...BASE_MENU_ITEMS,
+          {
+            key: MONITORS_PATH,
+            icon: <RadarChartOutlined />,
+            label: '智能监控',
+          },
+        ]
+      : []),
+    ...(session?.workflowsEnabled === true
+      ? [
           {
             key: WORKFLOWS_PATH,
             icon: <BranchesOutlined />,
             label: '简报工作流',
           },
         ]
-      : BASE_MENU_ITEMS;
+      : []),
+  ];
 
   const siderWidth = collapsed ? 64 : 220;
   const wfMatch = workflowRouteMatch(path);
+  const monMatch = monitorRouteMatch(path);
   const pageTitle =
     PAGE_TITLES[path] ??
     (accountIdFromPath(path)
       ? '账号详情'
-      : wfMatch?.view === 'detail'
-        ? '栏目详情'
-        : wfMatch?.view === 'run'
-          ? '运行详情'
-          : '管理后台');
+      : monMatch?.view === 'edit'
+        ? '编辑监控规则'
+        : wfMatch?.view === 'detail'
+          ? '栏目详情'
+          : wfMatch?.view === 'run'
+            ? '运行详情'
+            : '管理后台');
   const breadcrumb = [{ title: '管理后台' }, { title: pageTitle }];
   if (isConfigPath(path)) breadcrumb.splice(1, 0, { title: '配置' });
   if (xPosts && path !== POSTS_PATH)
     breadcrumb.splice(1, 0, { title: 'X 帖子' });
+  if (monitors && path !== MONITORS_PATH)
+    breadcrumb.splice(1, 0, { title: '智能监控' });
   if (workflows && path !== WORKFLOWS_PATH)
     breadcrumb.splice(1, 0, { title: '简报工作流' });
   const username = session?.username ?? '管理员';
@@ -578,6 +610,12 @@ export function AdminApp() {
     pageContent = (
       <Suspense fallback={<LoadingState text="正在加载 X 帖子…" />}>
         <XPostsPage enabled={session?.xPostsEnabled === true} />
+      </Suspense>
+    );
+  } else if (isMonitorsPath(path)) {
+    pageContent = (
+      <Suspense fallback={<LoadingState text="正在加载智能监控…" />}>
+        <MonitorsPage enabled={session?.monitorsEnabled === true} />
       </Suspense>
     );
   } else if (isWorkflowsPath(path)) {

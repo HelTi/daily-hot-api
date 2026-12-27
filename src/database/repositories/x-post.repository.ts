@@ -17,6 +17,31 @@ function beforePosition(position: XPostPosition) {
   };
 }
 
+export interface InsertXPostsResult {
+  insertedCount: number;
+  insertedPosts: XPost[];
+}
+
+function extractInsertedPosts(
+  posts: readonly XPost[],
+  upsertedIds: unknown,
+): XPost[] {
+  if (!upsertedIds || typeof upsertedIds !== 'object') return [];
+  const keys =
+    upsertedIds instanceof Map
+      ? Array.from(upsertedIds.keys())
+      : Object.keys(upsertedIds);
+  const indices: number[] = [];
+  for (const key of keys) {
+    const idx = Number(key);
+    if (Number.isInteger(idx) && idx >= 0 && idx < posts.length) {
+      indices.push(idx);
+    }
+  }
+  indices.sort((a, b) => a - b);
+  return indices.map((idx) => posts[idx]);
+}
+
 @Injectable()
 export class XPostRepository {
   constructor(@InjectModel(XPost.name) private readonly model: Model<XPost>) {}
@@ -25,8 +50,8 @@ export class XPostRepository {
     await this.model.createIndexes();
   }
 
-  async insertNew(posts: XPost[]): Promise<number> {
-    if (posts.length === 0) return 0;
+  async insertNewDetailed(posts: XPost[]): Promise<InsertXPostsResult> {
+    if (posts.length === 0) return { insertedCount: 0, insertedPosts: [] };
     const result = await this.model.bulkWrite(
       posts.map((post) => ({
         updateOne: {
@@ -37,7 +62,18 @@ export class XPostRepository {
       })),
       { ordered: false },
     );
-    return result.upsertedCount;
+    return {
+      insertedCount: result.upsertedCount,
+      insertedPosts: extractInsertedPosts(
+        posts,
+        (result as { upsertedIds?: unknown }).upsertedIds,
+      ),
+    };
+  }
+
+  async insertNew(posts: XPost[]): Promise<number> {
+    const res = await this.insertNewDetailed(posts);
+    return res.insertedCount;
   }
 
   list(

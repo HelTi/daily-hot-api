@@ -3,6 +3,7 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import type { AdminTaskTriggerResponse } from '../admin/contracts';
 import type { TaskRunRecord } from '../database/repositories/task-run.repository';
@@ -10,6 +11,7 @@ import { XPostAccountRepository } from '../database/repositories/x-post-account.
 import { XPostRepository } from '../database/repositories/x-post.repository';
 import type { XPostAccount } from '../database/schemas/x-post-account.schema';
 import { mapWithConcurrency } from '../daily-brief/utils/concurrency';
+import { MonitorIngestBus } from '../monitor-events/monitor-ingest.bus';
 import { X_POSTS_TASK_KEY } from '../task-runs/task.registry';
 import {
   FinishTaskRunOptions,
@@ -65,6 +67,7 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
     private readonly posts: XPostRepository,
     private readonly taskRuns: TaskRunsService,
     private readonly taskSchedules: TaskSchedulesService,
+    @Optional() private readonly monitorIngest?: MonitorIngestBus,
   ) {}
 
   get enabled(): boolean {
@@ -274,9 +277,28 @@ export class XPostsScheduler implements OnModuleInit, OnModuleDestroy {
       const candidates = result.tweets.flatMap((tweet) =>
         tweet.post ? [tweet.post] : [],
       );
-      counts.inserted += await this.posts.insertNew(
-        first ? candidates.slice(0, FIRST_PAGE_POSTS) : candidates,
-      );
+      const postsToSave = first
+        ? candidates.slice(0, FIRST_PAGE_POSTS)
+        : candidates;
+      // 首次同步回填的历史帖子不触发监控告警，避免刚加账号瞬间炸群。
+      const shouldEmit = !first && Boolean(this.monitorIngest?.hasListeners());
+      if (shouldEmit && typeof this.posts.insertNewDetailed === 'function') {
+        const detailed = await this.posts.insertNewDetailed(postsToSave);
+        counts.inserted += detailed.insertedCount;
+        if (detailed.insertedPosts.length > 0) {
+          this.monitorIngest?.emitXPosts({
+            account: {
+              id: account._id,
+              username: account.username,
+              displayName: account.displayName,
+            },
+            posts: detailed.insertedPosts,
+            fetchedAt: new Date(),
+          });
+        }
+      } else {
+        counts.inserted += await this.posts.insertNew(postsToSave);
+      }
       const range = observedIds(result.tweets, pending);
       const now = new Date();
       const next =
