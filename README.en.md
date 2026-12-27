@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  A NestJS-based trending hot-list aggregator and AI briefing service: aggregate real-time hot lists from <strong>69 platforms</strong> with historical persistence, a built-in visual admin console, customizable brief workflows, AI smart monitoring, X (Twitter) posts monitoring, multi-channel notifications, plus a ready-to-use CLI and Agent Skill.
+  A NestJS-based trending hot-list aggregator and AI briefing service: aggregate real-time hot lists from <strong>70 platforms</strong> with historical persistence, a built-in visual admin console, customizable brief workflows, AI smart monitoring, X (Twitter) posts monitoring, multi-channel notifications, plus a ready-to-use CLI and Agent Skill.
 </p>
 
 <p align="center">
@@ -68,7 +68,7 @@
 
 ## Features
 
-- 🔥 **Multi-Source Hot Lists & History**: Aggregate real-time hot lists from 69 platforms across general, tech, finance, entertainment, and international categories. Includes Redis caching (with in-memory fallback), MongoDB historical persistence and URL deduplication, full-text/filtered search, scheduled backups, and RSS feeds.
+- 🔥 **Multi-Source Hot Lists & History**: Aggregate real-time hot lists from 70 platforms across general, tech, finance, entertainment, and international categories. Includes Redis caching (with in-memory fallback), MongoDB historical persistence and URL deduplication, full-text/filtered search, scheduled backups, and RSS feeds.
 - 🤖 **AI Briefings Suite**: Covers AI daily industry briefs (with A-share mapping), multi-category general news briefs (finance / general / tech / sports), customizable visual brief workflows delivering public `/feeds` reader pages and versioned JSON APIs, plus single-item AI explanations (optional search enrichment with 6-hour caching).
 - 🚨 **AI Smart Monitoring & Web-Enriched Alerts**: Watch newly ingested X posts and hot lists with zero-cost prefiltering and batched AI semantic matching. Matched hits automatically fetch optional web-search background context, support per-rule batched email digests, overnight quiet hours, read-only historical dry-runs, and zero-restart online toggling in the Admin Console (no `.env` edits required).
 - 🛠️ **Admin Console & Multi-Channel Notifications**: Land on the Dashboard overview for service health, pending issues, daily outputs, and collection telemetry. Manage live hot lists, historical queries with manual fetch, 31 runtime-overridable settings across 7 tabs, visual task scheduling, and 5 notification channels (Email/SMTP, Feishu, DingTalk, Telegram, and custom Webhook).
@@ -407,10 +407,10 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 
 ## Supported Sources
 
-**69 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
+**70 built-in data sources** are auto-discovered and registered on startup (`GET /hot-lists/all` is the live source of truth):
 
 <details>
-<summary>View all 69 supported sources</summary>
+<summary>View all 70 supported sources</summary>
 
 | Icon | Name | Type | Source ID |
 |:----:|------|------|-----------|
@@ -426,6 +426,7 @@ See the full [API Reference (ZH)](./docs/reference/api.md) for all endpoints, pa
 | <img src="https://www.google.com/s2/favicons?domain=coolapk.com&sz=32" width="20" height="20" alt="" /> | Coolapk (酷安) | Hot List | `coolapk` |
 | <img src="https://www.google.com/s2/favicons?domain=csdn.net&sz=32" width="20" height="20" alt="" /> | CSDN | Ranking | `csdn` |
 | <img src="https://www.google.com/s2/favicons?domain=dgtle.com&sz=32" width="20" height="20" alt="" /> | DGtle (数字尾巴) | Popular Articles | `dgtle` |
+| <img src="https://www.google.com/s2/favicons?domain=douyin.com&sz=32" width="20" height="20" alt="" /> | Douyin (抖音) | Hot List | `douyin` |
 | <img src="https://www.google.com/s2/favicons?domain=douban.com&sz=32" width="20" height="20" alt="" /> | Douban Groups (豆瓣讨论) | Discussions | `douban-group` |
 | <img src="https://www.google.com/s2/favicons?domain=douban.com&sz=32" width="20" height="20" alt="" /> | Douban Movies (豆瓣电影) | New Releases | `douban-movie` |
 | <img src="https://www.google.com/s2/favicons?domain=eastmoney.com&sz=32" width="20" height="20" alt="" /> | Eastmoney (东方财富) | Trending | `eastmoney` |
