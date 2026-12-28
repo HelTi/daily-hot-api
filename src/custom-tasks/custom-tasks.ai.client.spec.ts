@@ -459,6 +459,39 @@ describe('CustomTasksAiClient', () => {
     );
   });
 
+  it('uses general briefing framing for non-portfolio prompt crafting', async () => {
+    const createMock = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              prompt:
+                '请选择今日最具价值的一条科技动态撰写深度精读，仅引用真实链接。',
+              summary: '已按「深度精读」生成分析指令',
+            }),
+          },
+        },
+      ],
+    });
+    const client = buildClient(createMock);
+    const promptRes = await client.craftAnalysisPrompt({
+      style: 'deep_read',
+      hasPortfolio: false,
+      hasHotSources: true,
+      hasWebSearch: true,
+      includePreviousSummary: false,
+    });
+    expect(promptRes.summary).toContain('深度精读');
+    const [callArg] = createMock.mock.calls[0] as [
+      { messages: Array<{ content: string }> },
+    ];
+    expect(callArg.messages[0].content).not.toContain('持仓表格');
+    expect(callArg.messages[0].content).not.toContain('复盘风格');
+    expect(callArg.messages[0].content).toContain('内容风格');
+    expect(callArg.messages[1].content).toContain('深度精读');
+    expect(callArg.messages[1].content).toContain('站内热榜');
+  });
+
   it('parses natural language trades without letting AI compute final balances', async () => {
     const createMock = jest.fn().mockResolvedValue({
       choices: [

@@ -586,7 +586,7 @@ export function PortfolioContextAiModal({
   );
 }
 
-const PROMPT_STYLE_OPTIONS: Array<{
+const PORTFOLIO_PROMPT_STYLE_OPTIONS: Array<{
   value: CustomTaskPromptStylePreset;
   label: string;
 }> = [
@@ -594,6 +594,17 @@ const PROMPT_STYLE_OPTIONS: Array<{
   { value: 'short_term', label: '短线异动' },
   { value: 'concise', label: '极简 300 字' },
   { value: 'risk_first', label: '风控导向' },
+  { value: 'custom', label: '润色当前指令' },
+];
+
+const GENERAL_PROMPT_STYLE_OPTIONS: Array<{
+  value: CustomTaskPromptStylePreset;
+  label: string;
+}> = [
+  { value: 'deep_read', label: '深度精读' },
+  { value: 'digest', label: '要点速览' },
+  { value: 'concise', label: '极简 300 字' },
+  { value: 'trend_insight', label: '趋势洞察' },
   { value: 'custom', label: '润色当前指令' },
 ];
 
@@ -626,8 +637,12 @@ export function PromptCraftAiModal({
   onClose,
   onApply,
 }: PromptCraftAiModalProps) {
-  const [style, setStyle] =
-    useState<CustomTaskPromptStylePreset>('fundamental');
+  const styleOptions = hasPortfolio
+    ? PORTFOLIO_PROMPT_STYLE_OPTIONS
+    : GENERAL_PROMPT_STYLE_OPTIONS;
+  const [style, setStyle] = useState<CustomTaskPromptStylePreset>(
+    hasPortfolio ? 'fundamental' : 'deep_read',
+  );
   const [userInstruction, setUserInstruction] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -643,8 +658,14 @@ export function PromptCraftAiModal({
     setError(null);
     setResult(null);
     setDraftPrompt('');
-    setStyle(currentPrompt.trim() ? 'custom' : 'fundamental');
-  }, [currentPrompt, open]);
+    setStyle(
+      currentPrompt.trim()
+        ? 'custom'
+        : hasPortfolio
+          ? 'fundamental'
+          : 'deep_read',
+    );
+  }, [currentPrompt, hasPortfolio, open]);
 
   const handleGenerate = async () => {
     const seq = reqSeqRef.current + 1;
@@ -713,11 +734,13 @@ export function PromptCraftAiModal({
     >
       <Flex vertical gap={12}>
         <div>
-          <Typography.Text strong>选择复盘 / 简报风格</Typography.Text>
+          <Typography.Text strong>
+            {hasPortfolio ? '选择复盘风格' : '选择简报风格'}
+          </Typography.Text>
           <div style={{ marginTop: 8 }}>
             <Radio.Group
               value={style}
-              options={PROMPT_STYLE_OPTIONS}
+              options={styleOptions}
               optionType="button"
               buttonStyle="solid"
               onChange={(e) =>
@@ -732,7 +755,11 @@ export function PromptCraftAiModal({
           <Input
             maxLength={500}
             value={userInstruction}
-            placeholder="例如：少讲宏观，重点提示个股风险与次日观察点"
+            placeholder={
+              hasPortfolio
+                ? '例如：少讲宏观，重点提示个股风险与次日观察点'
+                : '例如：侧重 AI 工程实践与开源进展，减少公关通稿，控制在 800 字内'
+            }
             onChange={(e) => setUserInstruction(e.target.value)}
             style={{ marginTop: 6 }}
           />

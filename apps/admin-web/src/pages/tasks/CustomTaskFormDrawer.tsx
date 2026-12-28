@@ -78,6 +78,7 @@ import {
   parseQueriesText,
   patchPortfolioHolding,
   payloadFromSummary,
+  resolveCustomTaskFormSections,
   switchCustomTaskFrequency,
   validateCustomTaskDraft,
 } from './customTaskHelpers';
@@ -112,6 +113,9 @@ export function CustomTaskFormDrawer({
   const [quotePreview, setQuotePreview] =
     useState<AdminCustomTaskQuotePreviewResponse | null>(null);
   const [hintQueriesOpen, setHintQueriesOpen] = useState(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(
+    null,
+  );
   const [importAiOpen, setImportAiOpen] = useState(false);
   const [tradeOpen, setTradeOpen] = useState(false);
   const [contextAiOpen, setContextAiOpen] = useState(false);
@@ -127,7 +131,8 @@ export function CustomTaskFormDrawer({
       : createEmptyCustomTaskPayload();
     setPayload(initial);
     setQueriesText(formatQueriesText(initial.inputs.webSearch.queries));
-    setHintQueriesOpen(initial.inputs.webSearch.queries.length > 0);
+    setHintQueriesOpen(false);
+    setSelectedTemplateId(null);
     setImportAiOpen(false);
     setTradeOpen(false);
     setContextAiOpen(false);
@@ -159,15 +164,24 @@ export function CustomTaskFormDrawer({
   const applyTemplate = (template: CustomTaskTemplate) => {
     quoteRequestSeqRef.current += 1;
     const cloned = structuredClone(template.payload);
+    setSelectedTemplateId(template.id);
     setPayload(cloned);
     setQueriesText(formatQueriesText(cloned.inputs.webSearch.queries));
-    setHintQueriesOpen(cloned.inputs.webSearch.queries.length > 0);
+    setHintQueriesOpen(false);
+    setImportNotice(null);
     setSubmitError(null);
     setFieldErrors({});
     setQuoteLoading(false);
     setQuoteError(null);
     setQuotePreview(null);
   };
+
+  const { showPortfolio, showPrivateContext } = resolveCustomTaskFormSections({
+    isCreate,
+    selectedTemplateId,
+    editingTask,
+    payload,
+  });
 
   const portfolio = useMemo(
     () => normalizePortfolioInput(payload.inputs.portfolio),
@@ -562,7 +576,9 @@ export function CustomTaskFormDrawer({
         },
       },
     };
-    const localError = validateCustomTaskDraft(nextPayload);
+    const localError = validateCustomTaskDraft(nextPayload, {
+      includePortfolioAndContext: showPortfolio || showPrivateContext,
+    });
     if (localError) {
       setSubmitError(localError);
       return;
@@ -615,7 +631,7 @@ export function CustomTaskFormDrawer({
       footer={
         <Flex justify="space-between" align="center" wrap gap={8}>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            保存后可在列表点击「试跑预览」测试效果（不会发送邮件）
+            保存后可在列表点击「试跑预览」测试效果（不会发送推送）
           </Typography.Text>
           <Space>
             <Button onClick={onClose} disabled={saving}>
@@ -652,22 +668,43 @@ export function CustomTaskFormDrawer({
                 gap: 8,
               }}
             >
-              {capabilities?.templates.map((tpl) => (
-                <Card
-                  key={tpl.id}
-                  size="small"
-                  hoverable
-                  onClick={() => applyTemplate(tpl)}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <Flex vertical gap={4}>
-                    <Typography.Text strong>{tpl.name}</Typography.Text>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {tpl.description}
-                    </Typography.Text>
-                  </Flex>
-                </Card>
-              ))}
+              {capabilities?.templates.map((tpl) => {
+                const isSelected = selectedTemplateId === tpl.id;
+                return (
+                  <Card
+                    key={tpl.id}
+                    size="small"
+                    hoverable
+                    onClick={() => applyTemplate(tpl)}
+                    style={{
+                      cursor: 'pointer',
+                      ...(isSelected
+                        ? {
+                            borderColor: '#1677ff',
+                            background: 'rgba(22, 119, 255, 0.04)',
+                          }
+                        : undefined),
+                    }}
+                  >
+                    <Flex vertical gap={4}>
+                      <Flex justify="space-between" align="center" gap={6}>
+                        <Typography.Text strong>{tpl.name}</Typography.Text>
+                        {isSelected && (
+                          <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                            已选
+                          </Tag>
+                        )}
+                      </Flex>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 12 }}
+                      >
+                        {tpl.description}
+                      </Typography.Text>
+                    </Flex>
+                  </Card>
+                );
+              })}
             </div>
           </Flex>
         )}
@@ -769,363 +806,379 @@ export function CustomTaskFormDrawer({
 
         <Flex vertical gap={12}>
           <Typography.Title level={5} style={{ margin: 0 }}>
-            2. 数据采集与个人上下文
+            {showPrivateContext ? '2. 数据采集与个人上下文' : '2. 数据来源'}
           </Typography.Title>
-          <div>
-            <Flex justify="space-between" align="center" wrap gap={8}>
-              <Typography.Text strong>
-                个人私有上下文（可选，如持仓明细 / 关注清单）
-              </Typography.Text>
-              <Space size={8}>
-                {portfolio.enabled && portfolio.holdings.length > 0 && (
-                  <Tooltip title={aiDisabledTooltip}>
-                    <span>
-                      <Button
-                        size="small"
-                        type="link"
-                        icon={<BulbOutlined />}
-                        disabled={!aiConfigured}
-                        onClick={() => setContextAiOpen(true)}
-                        style={{ paddingInline: 4 }}
-                      >
-                        AI 根据持仓生成关注点
-                      </Button>
-                    </span>
-                  </Tooltip>
-                )}
-                <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                  仅后台可见 · 永不公开
-                </Tag>
-              </Space>
-            </Flex>
-            <Input.TextArea
-              rows={4}
-              maxLength={8000}
-              value={payload.inputs.privateContext}
-              placeholder="例如：\n- 贵州茅台 (600519)：仓位 30%，长期核心底仓\n- 英伟达 (NVDA)：仓位 20%，关注 AI 算力订单与政策动态"
-              onChange={(e) =>
-                setPayload((prev) => ({
-                  ...prev,
-                  inputs: { ...prev.inputs, privateContext: e.target.value },
-                }))
-              }
-              style={{ marginTop: 6 }}
-            />
-          </div>
-
-          <Card size="small">
-            <Flex vertical gap={10}>
+          {showPrivateContext && (
+            <div>
               <Flex justify="space-between" align="center" wrap gap={8}>
-                <Space>
-                  <Typography.Text strong>
-                    A 股持仓与自动行情（仅沪/深/北 A 股及场内 ETF）
-                  </Typography.Text>
-                  <Tag color="cyan">东方财富主源 + 腾讯财经备源</Tag>
-                </Space>
-                <Switch
-                  checked={portfolio.enabled}
-                  checkedChildren="开启"
-                  unCheckedChildren="关闭"
-                  onChange={(enabled) =>
-                    updatePortfolio((current) => ({ ...current, enabled }))
-                  }
-                />
-              </Flex>
-
-              {portfolio.enabled && (
-                <Flex vertical gap={10}>
-                  <Flex justify="space-between" align="center" wrap gap={8}>
-                    <Space size={8} wrap>
-                      <Typography.Text type="secondary">
-                        现金及货基（元，可选）
-                      </Typography.Text>
-                      <InputNumber
-                        min={0}
-                        max={1_000_000_000}
-                        step={1000}
-                        placeholder="如 50000"
-                        value={portfolio.cashBalance ?? null}
-                        onChange={(val) =>
-                          updatePortfolio((current) => {
-                            const next: CustomTaskPortfolioInput = {
-                              ...current,
-                              enabled: current.enabled,
-                              holdings: current.holdings,
-                            };
-                            if (
-                              typeof val === 'number' &&
-                              Number.isFinite(val)
-                            ) {
-                              next.cashBalance = val;
-                            } else {
-                              delete next.cashBalance;
-                            }
-                            return next;
-                          })
-                        }
-                        style={{ width: 130 }}
-                      />
-                      <Tooltip title="开启后，定时调度在法定节假日等 A 股休市日会自动跳过推送，避免浪费额度">
-                        <Space size={4}>
-                          <Switch
-                            size="small"
-                            checked={Boolean(portfolio.skipNonTradingDays)}
-                            onChange={(skipNonTradingDays) =>
-                              updatePortfolio((current) => ({
-                                ...current,
-                                skipNonTradingDays,
-                              }))
-                            }
-                          />
-                          <Typography.Text
-                            type="secondary"
-                            style={{ fontSize: 12 }}
-                          >
-                            仅交易日自动执行
-                          </Typography.Text>
-                        </Space>
-                      </Tooltip>
-                    </Space>
-                    <Space wrap>
-                      <Button
-                        size="small"
-                        icon={<SwapOutlined />}
-                        onClick={() => setTradeOpen(true)}
-                      >
-                        记一笔调仓
-                      </Button>
+                <Typography.Text strong>
+                  {showPortfolio
+                    ? '个人私有上下文（可选，如持仓明细 / 关注清单）'
+                    : '个人私有上下文（可选，如关注方向 / 偏好约束）'}
+                </Typography.Text>
+                <Space size={8}>
+                  {showPortfolio &&
+                    portfolio.enabled &&
+                    portfolio.holdings.length > 0 && (
                       <Tooltip title={aiDisabledTooltip}>
                         <span>
                           <Button
                             size="small"
-                            icon={<RobotOutlined />}
+                            type="link"
+                            icon={<BulbOutlined />}
                             disabled={!aiConfigured}
-                            onClick={() => setImportAiOpen(true)}
+                            onClick={() => setContextAiOpen(true)}
+                            style={{ paddingInline: 4 }}
                           >
-                            AI 文本导入
+                            AI 根据持仓生成关注点
                           </Button>
                         </span>
                       </Tooltip>
-                      <Button
-                        size="small"
-                        icon={<PlusOutlined />}
-                        disabled={
-                          portfolio.holdings.length >= MAX_PORTFOLIO_HOLDINGS
-                        }
-                        onClick={handleAddHolding}
-                      >
-                        添加标的 ({portfolio.holdings.length}/
-                        {MAX_PORTFOLIO_HOLDINGS})
-                      </Button>
-                      <Button
-                        size="small"
-                        type="primary"
-                        ghost
-                        icon={<ThunderboltOutlined />}
-                        loading={quoteLoading}
-                        disabled={portfolio.holdings.length === 0}
-                        onClick={() => void handlePreviewQuotes()}
-                      >
-                        试拉行情
-                      </Button>
-                    </Space>
-                  </Flex>
-
-                  {importNotice && (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      closable
-                      title={importNotice}
-                      onClose={() => setImportNotice(null)}
-                    />
-                  )}
-
-                  {portfolio.holdings.length === 0 ? (
-                    <Alert
-                      type="info"
-                      showIcon
-                      title="暂无持仓标的，点击「添加标的」录入 6 位 A 股代码（如 600519、300750、510300）。"
-                    />
-                  ) : (
-                    <Table<PortfolioHoldingTableRow>
-                      rowKey="_index"
-                      size="small"
-                      bordered
-                      pagination={false}
-                      scroll={{ x: 880 }}
-                      columns={holdingColumns}
-                      dataSource={portfolioHoldingRows}
-                    />
-                  )}
-
-                  {portfolio.recentTrades &&
-                    portfolio.recentTrades.length > 0 && (
-                      <Collapse
-                        ghost
-                        size="small"
-                        items={[
-                          {
-                            key: 'recent-trades',
-                            label: (
-                              <Typography.Text
-                                type="secondary"
-                                style={{ fontSize: 12 }}
-                              >
-                                近期调仓记录（{portfolio.recentTrades.length}{' '}
-                                条，盘后复盘自动参考）
-                              </Typography.Text>
-                            ),
-                            children: (
-                              <Flex vertical gap={4}>
-                                {portfolio.recentTrades.slice(0, 6).map((t) => (
-                                  <Typography.Text
-                                    key={t.id}
-                                    type="secondary"
-                                    style={{ fontSize: 12 }}
-                                  >
-                                    [{t.date}] {TRADE_ACTION_LABELS[t.action]}{' '}
-                                    {t.name || t.code || ''}
-                                    {t.shares !== undefined
-                                      ? ` ${t.shares}股`
-                                      : ''}
-                                    {t.price !== undefined
-                                      ? ` @¥${t.price}`
-                                      : ''}
-                                    {t.amount !== undefined
-                                      ? ` ¥${t.amount}`
-                                      : ''}
-                                    {t.note ? `（${t.note}）` : ''}
-                                  </Typography.Text>
-                                ))}
-                                <div>
-                                  <Button
-                                    size="small"
-                                    type="link"
-                                    danger
-                                    style={{ padding: 0, height: 'auto' }}
-                                    onClick={() =>
-                                      updatePortfolio((current) => {
-                                        const next = { ...current };
-                                        delete next.recentTrades;
-                                        return next;
-                                      })
-                                    }
-                                  >
-                                    清空调仓记录
-                                  </Button>
-                                </div>
-                              </Flex>
-                            ),
-                          },
-                        ]}
-                      />
                     )}
+                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                    仅后台可见 · 永不公开
+                  </Tag>
+                </Space>
+              </Flex>
+              <Input.TextArea
+                rows={4}
+                maxLength={8000}
+                value={payload.inputs.privateContext}
+                placeholder={
+                  showPortfolio
+                    ? '例如：\n- 贵州茅台 (600519)：仓位 30%，长期核心底仓\n- 英伟达 (NVDA)：仓位 20%，关注 AI 算力订单与政策动态'
+                    : '例如：\n- 重点关注 AI 基础设施、开源模型与开发者工具\n- 跳过融资公关通稿与纯概念营销文章'
+                }
+                onChange={(e) =>
+                  setPayload((prev) => ({
+                    ...prev,
+                    inputs: { ...prev.inputs, privateContext: e.target.value },
+                  }))
+                }
+                style={{ marginTop: 6 }}
+              />
+            </div>
+          )}
 
-                  {quoteError && (
-                    <Alert
-                      type="error"
-                      showIcon
-                      title="试拉行情失败"
-                      description={quoteError}
-                    />
-                  )}
+          {showPortfolio && (
+            <Card size="small">
+              <Flex vertical gap={10}>
+                <Flex justify="space-between" align="center" wrap gap={8}>
+                  <Space>
+                    <Typography.Text strong>
+                      A 股持仓与自动行情（仅沪/深/北 A 股及场内 ETF）
+                    </Typography.Text>
+                    <Tag color="cyan">东方财富主源 + 腾讯财经备源</Tag>
+                  </Space>
+                  <Switch
+                    checked={portfolio.enabled}
+                    checkedChildren="开启"
+                    unCheckedChildren="关闭"
+                    onChange={(enabled) =>
+                      updatePortfolio((current) => ({ ...current, enabled }))
+                    }
+                  />
+                </Flex>
 
-                  {quotePreview && (
-                    <Flex vertical gap={8}>
-                      {quotePreview.disciplineAlerts &&
-                        quotePreview.disciplineAlerts.length > 0 && (
-                          <Alert
-                            type="error"
-                            showIcon
-                            title="触发持仓观察位纪律预警"
-                            description={quotePreview.disciplineAlerts
-                              .map((a) => a.message)
-                              .join('；')}
-                          />
-                        )}
-                      {quotePreview.benchmarks &&
-                        quotePreview.benchmarks.length > 0 && (
-                          <Space wrap size={6}>
+                {portfolio.enabled && (
+                  <Flex vertical gap={10}>
+                    <Flex justify="space-between" align="center" wrap gap={8}>
+                      <Space size={8} wrap>
+                        <Typography.Text type="secondary">
+                          现金及货基（元，可选）
+                        </Typography.Text>
+                        <InputNumber
+                          min={0}
+                          max={1_000_000_000}
+                          step={1000}
+                          placeholder="如 50000"
+                          value={portfolio.cashBalance ?? null}
+                          onChange={(val) =>
+                            updatePortfolio((current) => {
+                              const next: CustomTaskPortfolioInput = {
+                                ...current,
+                                enabled: current.enabled,
+                                holdings: current.holdings,
+                              };
+                              if (
+                                typeof val === 'number' &&
+                                Number.isFinite(val)
+                              ) {
+                                next.cashBalance = val;
+                              } else {
+                                delete next.cashBalance;
+                              }
+                              return next;
+                            })
+                          }
+                          style={{ width: 130 }}
+                        />
+                        <Tooltip title="开启后，定时调度在法定节假日等 A 股休市日会自动跳过推送，避免浪费额度">
+                          <Space size={4}>
+                            <Switch
+                              size="small"
+                              checked={Boolean(portfolio.skipNonTradingDays)}
+                              onChange={(skipNonTradingDays) =>
+                                updatePortfolio((current) => ({
+                                  ...current,
+                                  skipNonTradingDays,
+                                }))
+                              }
+                            />
                             <Typography.Text
                               type="secondary"
                               style={{ fontSize: 12 }}
                             >
-                              大盘基准：
+                              仅交易日自动执行
                             </Typography.Text>
-                            {quotePreview.benchmarks.map((b) => (
-                              <Tag
-                                key={b.symbol}
-                                color={
-                                  b.changePercent === undefined ||
-                                  b.changePercent === 0
-                                    ? 'default'
-                                    : b.changePercent > 0
-                                      ? 'red'
-                                      : 'green'
-                                }
-                              >
-                                {b.name} {formatSignedPercent(b.changePercent)}
-                              </Tag>
-                            ))}
-                            {quotePreview.excessDayReturnVsHs300 !==
-                              undefined && (
-                              <Tag color="blue">
-                                相对沪深300{' '}
-                                {formatSignedPercent(
-                                  quotePreview.excessDayReturnVsHs300,
-                                )}
-                              </Tag>
-                            )}
                           </Space>
-                        )}
-                      <Alert
-                        type={
-                          quotePreview.missingCodes.length > 0
-                            ? 'warning'
-                            : 'success'
-                        }
-                        showIcon
-                        title={`行情获取完成（数据源：${
-                          quotePreview.providersUsed.length > 0
-                            ? quotePreview.providersUsed
-                                .map((p) => QUOTE_PROVIDER_LABELS[p])
-                                .join(' + ')
-                            : '无'
-                        }）`}
-                        description={[
-                          quotePreview.totalMarketValue !== undefined
-                            ? `股票市值 ${formatCurrencyYuan(quotePreview.totalMarketValue)}`
-                            : null,
-                          quotePreview.totalAssetValue !== undefined
-                            ? `账户总资产 ${formatCurrencyYuan(quotePreview.totalAssetValue)}`
-                            : null,
-                          quotePreview.totalDayPnl !== undefined
-                            ? `当日盈亏 ${formatCurrencyYuan(quotePreview.totalDayPnl, true)} (${formatSignedPercent(quotePreview.totalDayPnlPercent)})`
-                            : null,
-                          quotePreview.totalPnl !== undefined
-                            ? `累计盈亏 ${formatCurrencyYuan(quotePreview.totalPnl, true)} (${formatSignedPercent(quotePreview.totalPnlPercent)})`
-                            : null,
-                          quotePreview.missingCodes.length > 0
-                            ? `未获取：${quotePreview.missingCodes.join(', ')}`
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      />
-                      <Table<CustomTaskPortfolioHoldingSnapshot>
-                        rowKey="symbol"
-                        size="small"
-                        pagination={false}
-                        columns={quotePreviewColumns}
-                        dataSource={quotePreview.holdings}
-                      />
+                        </Tooltip>
+                      </Space>
+                      <Space wrap>
+                        <Button
+                          size="small"
+                          icon={<SwapOutlined />}
+                          onClick={() => setTradeOpen(true)}
+                        >
+                          记一笔调仓
+                        </Button>
+                        <Tooltip title={aiDisabledTooltip}>
+                          <span>
+                            <Button
+                              size="small"
+                              icon={<RobotOutlined />}
+                              disabled={!aiConfigured}
+                              onClick={() => setImportAiOpen(true)}
+                            >
+                              AI 文本导入
+                            </Button>
+                          </span>
+                        </Tooltip>
+                        <Button
+                          size="small"
+                          icon={<PlusOutlined />}
+                          disabled={
+                            portfolio.holdings.length >= MAX_PORTFOLIO_HOLDINGS
+                          }
+                          onClick={handleAddHolding}
+                        >
+                          添加标的 ({portfolio.holdings.length}/
+                          {MAX_PORTFOLIO_HOLDINGS})
+                        </Button>
+                        <Button
+                          size="small"
+                          type="primary"
+                          ghost
+                          icon={<ThunderboltOutlined />}
+                          loading={quoteLoading}
+                          disabled={portfolio.holdings.length === 0}
+                          onClick={() => void handlePreviewQuotes()}
+                        >
+                          试拉行情
+                        </Button>
+                      </Space>
                     </Flex>
-                  )}
-                </Flex>
-              )}
-            </Flex>
-          </Card>
+
+                    {importNotice && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        closable
+                        title={importNotice}
+                        onClose={() => setImportNotice(null)}
+                      />
+                    )}
+
+                    {portfolio.holdings.length === 0 ? (
+                      <Alert
+                        type="info"
+                        showIcon
+                        title="暂无持仓标的，点击「添加标的」录入 6 位 A 股代码（如 600519、300750、510300）。"
+                      />
+                    ) : (
+                      <Table<PortfolioHoldingTableRow>
+                        rowKey="_index"
+                        size="small"
+                        bordered
+                        pagination={false}
+                        scroll={{ x: 880 }}
+                        columns={holdingColumns}
+                        dataSource={portfolioHoldingRows}
+                      />
+                    )}
+
+                    {portfolio.recentTrades &&
+                      portfolio.recentTrades.length > 0 && (
+                        <Collapse
+                          ghost
+                          size="small"
+                          items={[
+                            {
+                              key: 'recent-trades',
+                              label: (
+                                <Typography.Text
+                                  type="secondary"
+                                  style={{ fontSize: 12 }}
+                                >
+                                  近期调仓记录（{portfolio.recentTrades.length}{' '}
+                                  条，盘后复盘自动参考）
+                                </Typography.Text>
+                              ),
+                              children: (
+                                <Flex vertical gap={4}>
+                                  {portfolio.recentTrades
+                                    .slice(0, 6)
+                                    .map((t) => (
+                                      <Typography.Text
+                                        key={t.id}
+                                        type="secondary"
+                                        style={{ fontSize: 12 }}
+                                      >
+                                        [{t.date}]{' '}
+                                        {TRADE_ACTION_LABELS[t.action]}{' '}
+                                        {t.name || t.code || ''}
+                                        {t.shares !== undefined
+                                          ? ` ${t.shares}股`
+                                          : ''}
+                                        {t.price !== undefined
+                                          ? ` @¥${t.price}`
+                                          : ''}
+                                        {t.amount !== undefined
+                                          ? ` ¥${t.amount}`
+                                          : ''}
+                                        {t.note ? `（${t.note}）` : ''}
+                                      </Typography.Text>
+                                    ))}
+                                  <div>
+                                    <Button
+                                      size="small"
+                                      type="link"
+                                      danger
+                                      style={{ padding: 0, height: 'auto' }}
+                                      onClick={() =>
+                                        updatePortfolio((current) => {
+                                          const next = { ...current };
+                                          delete next.recentTrades;
+                                          return next;
+                                        })
+                                      }
+                                    >
+                                      清空调仓记录
+                                    </Button>
+                                  </div>
+                                </Flex>
+                              ),
+                            },
+                          ]}
+                        />
+                      )}
+
+                    {quoteError && (
+                      <Alert
+                        type="error"
+                        showIcon
+                        title="试拉行情失败"
+                        description={quoteError}
+                      />
+                    )}
+
+                    {quotePreview && (
+                      <Flex vertical gap={8}>
+                        {quotePreview.disciplineAlerts &&
+                          quotePreview.disciplineAlerts.length > 0 && (
+                            <Alert
+                              type="error"
+                              showIcon
+                              title="触发持仓观察位纪律预警"
+                              description={quotePreview.disciplineAlerts
+                                .map((a) => a.message)
+                                .join('；')}
+                            />
+                          )}
+                        {quotePreview.benchmarks &&
+                          quotePreview.benchmarks.length > 0 && (
+                            <Space wrap size={6}>
+                              <Typography.Text
+                                type="secondary"
+                                style={{ fontSize: 12 }}
+                              >
+                                大盘基准：
+                              </Typography.Text>
+                              {quotePreview.benchmarks.map((b) => (
+                                <Tag
+                                  key={b.symbol}
+                                  color={
+                                    b.changePercent === undefined ||
+                                    b.changePercent === 0
+                                      ? 'default'
+                                      : b.changePercent > 0
+                                        ? 'red'
+                                        : 'green'
+                                  }
+                                >
+                                  {b.name}{' '}
+                                  {formatSignedPercent(b.changePercent)}
+                                </Tag>
+                              ))}
+                              {quotePreview.excessDayReturnVsHs300 !==
+                                undefined && (
+                                <Tag color="blue">
+                                  相对沪深300{' '}
+                                  {formatSignedPercent(
+                                    quotePreview.excessDayReturnVsHs300,
+                                  )}
+                                </Tag>
+                              )}
+                            </Space>
+                          )}
+                        <Alert
+                          type={
+                            quotePreview.missingCodes.length > 0
+                              ? 'warning'
+                              : 'success'
+                          }
+                          showIcon
+                          title={`行情获取完成（数据源：${
+                            quotePreview.providersUsed.length > 0
+                              ? quotePreview.providersUsed
+                                  .map((p) => QUOTE_PROVIDER_LABELS[p])
+                                  .join(' + ')
+                              : '无'
+                          }）`}
+                          description={[
+                            quotePreview.totalMarketValue !== undefined
+                              ? `股票市值 ${formatCurrencyYuan(quotePreview.totalMarketValue)}`
+                              : null,
+                            quotePreview.totalAssetValue !== undefined
+                              ? `账户总资产 ${formatCurrencyYuan(quotePreview.totalAssetValue)}`
+                              : null,
+                            quotePreview.totalDayPnl !== undefined
+                              ? `当日盈亏 ${formatCurrencyYuan(quotePreview.totalDayPnl, true)} (${formatSignedPercent(quotePreview.totalDayPnlPercent)})`
+                              : null,
+                            quotePreview.totalPnl !== undefined
+                              ? `累计盈亏 ${formatCurrencyYuan(quotePreview.totalPnl, true)} (${formatSignedPercent(quotePreview.totalPnlPercent)})`
+                              : null,
+                            quotePreview.missingCodes.length > 0
+                              ? `未获取：${quotePreview.missingCodes.join(', ')}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        />
+                        <Table<CustomTaskPortfolioHoldingSnapshot>
+                          rowKey="symbol"
+                          size="small"
+                          pagination={false}
+                          columns={quotePreviewColumns}
+                          dataSource={quotePreview.holdings}
+                        />
+                      </Flex>
+                    )}
+                  </Flex>
+                )}
+              </Flex>
+            </Card>
+          )}
 
           <Card size="small">
             <Flex vertical gap={10}>
@@ -1291,8 +1344,9 @@ export function CustomTaskFormDrawer({
                         type="secondary"
                         style={{ fontSize: 12 }}
                       >
-                        执行前 AI
-                        会自动结合持仓标的、个人上下文、分析指令与上期摘要生成搜索词，通常无需手动填写。
+                        {showPortfolio
+                          ? '执行前 AI 会自动结合持仓标的、个人上下文、分析指令与上期摘要生成搜索词，通常无需手动填写。'
+                          : '执行前 AI 会自动结合热榜内容、分析指令与历史记忆动态生成搜索词，通常无需手动填写。'}
                       </Typography.Text>
                       <Collapse
                         ghost
@@ -1568,7 +1622,9 @@ export function CustomTaskFormDrawer({
                 }
               />
               <Typography.Text>
-                自动参考上期报告摘要（连续追踪持仓与事件演变，避免重复上期结论）
+                {showPortfolio
+                  ? '自动参考上期报告摘要（连续追踪持仓与事件演变，避免重复上期结论）'
+                  : '自动参考上期报告摘要（连续追踪事件与主题演变，避免重复上期结论）'}
               </Typography.Text>
             </Space>
 
@@ -1787,9 +1843,9 @@ export function CustomTaskFormDrawer({
         open={promptAiOpen}
         taskName={payload.name}
         currentPrompt={payload.ai.prompt}
-        privateContext={payload.inputs.privateContext}
-        hasPortfolio={portfolio.enabled}
-        holdingNames={holdingNames}
+        privateContext={showPrivateContext ? payload.inputs.privateContext : ''}
+        hasPortfolio={showPortfolio && portfolio.enabled}
+        holdingNames={showPortfolio && portfolio.enabled ? holdingNames : []}
         hasHotSources={payload.inputs.hotSources.enabled}
         hasWebSearch={payload.inputs.webSearch.enabled}
         includePreviousSummary={Boolean(payload.ai.includePreviousSummary)}
