@@ -151,8 +151,8 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
           : await runCustomTask(task.id);
       message.success(
         mode === 'preview'
-          ? `已启动「${task.name}」试跑预览（不发送邮件）`
-          : `已启动「${task.name}」正式执行，完成后将推送邮件`,
+          ? `已启动「${task.name}」试跑预览（不发送推送）`
+          : `已启动「${task.name}」正式执行，完成后将自动推送`,
       );
       setRunsTarget({ task, runId: res.runId });
       await loadAll(true);
@@ -182,6 +182,11 @@ export function CustomTasksPanel({ refreshSignal }: CustomTasksPanelProps) {
             </Typography.Text>
           )}
           <Space size={4} wrap>
+            {task.inputs.portfolio?.enabled && (
+              <Tag color="purple">
+                A 股持仓 ×{task.inputs.portfolio.holdings.length}
+              </Tag>
+            )}
             {task.inputs.privateContext && <Tag color="blue">私有上下文</Tag>}
             {task.inputs.hotSources.enabled && (
               <Tag>热榜 ×{task.inputs.hotSources.sources.length}</Tag>

@@ -166,6 +166,9 @@ const PROMPT_STYLE_LABELS: Record<CustomTaskPromptStylePreset, string> = {
   short_term: '短线异动（侧重当日涨跌归因、板块联动、量价与情绪催化）',
   concise: '极简 300 字（结论先行、三到五个短要点，快速扫读）',
   risk_first: '风控导向（优先提示仓位集中度、回撤风险与证伪条件）',
+  deep_read: '深度精读（聚焦核心事件来龙去脉、技术或商业亮点与长期影响）',
+  digest: '要点速览（按重要度提炼 3–5 条关键进展，结构清晰、高效扫读）',
+  trend_insight: '趋势洞察（侧重行业演进脉络、竞争格局变化与前瞻判断）',
   custom: '润色当前指令（保留用户原有重点，优化结构与约束）',
 };
 
@@ -814,12 +817,16 @@ export class CustomTasksAiClient {
 
     const enabledSources: string[] = [];
     if (input.hasPortfolio) enabledSources.push('A 股持仓自动行情与盈亏表');
-    if (input.hasHotSources) enabledSources.push('财经/科技热榜');
+    if (input.hasHotSources) {
+      enabledSources.push(input.hasPortfolio ? '财经/科技热榜' : '站内热榜');
+    }
     if (input.hasWebSearch) enabledSources.push('当日联网搜索结果');
     if (input.includePreviousSummary) enabledSources.push('上期报告记忆摘要');
 
     const systemPrompt = [
-      '你是定时简报任务的 Prompt 工程师。请根据用户选定的复盘风格、补充要求和任务已开启的数据源，撰写一段清晰、可直接用于定时任务的中文 AI 分析指令（prompt）。',
+      input.hasPortfolio
+        ? '你是定时复盘任务的 Prompt 工程师。请根据用户选定的复盘风格、补充要求和任务已开启的数据源，撰写一段清晰、可直接用于定时任务的中文 AI 分析指令（prompt）。'
+        : '你是定时简报任务的 Prompt 工程师。请根据用户选定的内容风格、补充要求和任务已开启的数据源，撰写一段清晰、可直接用于定时任务的中文 AI 分析指令（prompt）。',
       '要求：',
       '1. 输出结构清晰的 3–5 条分析维度与篇幅要求，语气简洁专业，长度控制在 180–600 字。',
       input.hasPortfolio

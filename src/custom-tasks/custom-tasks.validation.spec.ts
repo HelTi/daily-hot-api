@@ -261,6 +261,25 @@ describe('custom-tasks.validation', () => {
         hasPortfolio: true,
       },
     });
+    for (const style of ['deep_read', 'digest', 'trend_insight'] as const) {
+      expect(
+        validateCustomTaskAiAssistRequest({
+          scope: 'prompt',
+          style,
+          hasPortfolio: false,
+          hasHotSources: true,
+          hasWebSearch: true,
+          includePreviousSummary: false,
+        }),
+      ).toMatchObject({
+        ok: true,
+        value: {
+          scope: 'prompt',
+          style,
+          hasPortfolio: false,
+        },
+      });
+    }
     expect(
       validateCustomTaskAiAssistRequest({
         scope: 'prompt',

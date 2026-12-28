@@ -14,7 +14,42 @@ import type { ScheduleFrequency } from './TaskSchedulePicker';
 
 export const MAX_PORTFOLIO_HOLDINGS = 25;
 export const MAX_WEB_SEARCH_QUERIES = 15;
+export const PORTFOLIO_TEMPLATE_ID = 'portfolio-daily-review';
 const MAX_PORTFOLIO_HOLDING_NAME_LENGTH = 32;
+
+export interface CustomTaskFormSections {
+  showPortfolio: boolean;
+  showPrivateContext: boolean;
+}
+
+export function resolveCustomTaskFormSections(params: {
+  isCreate: boolean;
+  selectedTemplateId: string | null;
+  editingTask: CustomTaskSummary | null;
+  payload: CustomTaskPayload;
+}): CustomTaskFormSections {
+  const { isCreate, selectedTemplateId, editingTask, payload } = params;
+  if (isCreate) {
+    const isPortfolioMode =
+      selectedTemplateId === PORTFOLIO_TEMPLATE_ID ||
+      Boolean(payload.inputs.portfolio?.enabled);
+    return {
+      showPortfolio: isPortfolioMode,
+      showPrivateContext: isPortfolioMode,
+    };
+  }
+  const hadPortfolio =
+    Boolean(editingTask?.inputs.portfolio?.enabled) ||
+    (editingTask?.inputs.portfolio?.holdings?.length ?? 0) > 0 ||
+    Boolean(payload.inputs.portfolio?.enabled);
+  const hadPrivateContext =
+    Boolean(editingTask?.inputs.privateContext?.trim()) ||
+    Boolean(payload.inputs.privateContext?.trim());
+  return {
+    showPortfolio: hadPortfolio,
+    showPrivateContext: hadPortfolio || hadPrivateContext,
+  };
+}
 
 export const DELIVERY_CHANNEL_OPTIONS: ReadonlyArray<{
   value: CustomTaskDeliveryChannel;
@@ -462,7 +497,10 @@ export function formatQueriesText(queries: string[]): string {
 
 export function validateCustomTaskDraft(
   payload: CustomTaskPayload,
+  options?: { includePortfolioAndContext?: boolean },
 ): string | null {
+  const includePortfolioAndContext =
+    options?.includePortfolioAndContext ?? true;
   if (!payload.name.trim()) return '请填写任务名称';
   if (payload.name.trim().length > 64) return '任务名称最多 64 字';
   if (
@@ -479,7 +517,9 @@ export function validateCustomTaskDraft(
     !payload.inputs.webSearch.enabled &&
     !portfolioEnabled
   ) {
-    return '请至少开启热榜、联网搜索、A 股持仓行情或填写个人上下文中的一项输入';
+    return includePortfolioAndContext
+      ? '请至少开启热榜、联网搜索、A 股持仓行情或填写个人上下文中的一项输入'
+      : '请至少开启热榜数据源或联网搜索中的一项';
   }
   if (portfolioEnabled) {
     if (holdings.length === 0) {

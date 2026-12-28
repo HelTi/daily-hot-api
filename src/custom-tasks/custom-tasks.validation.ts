@@ -581,6 +581,9 @@ const aiAssistPromptRequestSchema = z
       'short_term',
       'concise',
       'risk_first',
+      'deep_read',
+      'digest',
+      'trend_insight',
       'custom',
     ]),
     userInstruction: z

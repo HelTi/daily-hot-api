@@ -389,7 +389,14 @@ export interface AdminCustomTaskTriggerResponse {
 export type AdminCustomTaskQuotePreviewResponse = CustomTaskPortfolioSnapshot;
 
 export type CustomTaskPromptStylePreset =
-  'fundamental' | 'short_term' | 'concise' | 'risk_first' | 'custom';
+  | 'fundamental'
+  | 'short_term'
+  | 'concise'
+  | 'risk_first'
+  | 'deep_read'
+  | 'digest'
+  | 'trend_insight'
+  | 'custom';
 
 export type CustomTaskAiAssistPortfolioVerificationStatus =
   'verified' | 'name_mismatch' | 'quote_missing' | 'invalid_code';

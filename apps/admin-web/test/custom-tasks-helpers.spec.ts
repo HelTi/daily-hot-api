@@ -1,4 +1,5 @@
 import {
+  PORTFOLIO_TEMPLATE_ID,
   applyPortfolioQuotePreviewNames,
   applySuggestedHoldingNotes,
   createEmptyCustomTaskPayload,
@@ -10,9 +11,11 @@ import {
   normalizeDraftAShareSymbol,
   parseQueriesText,
   patchPortfolioHolding,
+  resolveCustomTaskFormSections,
   switchCustomTaskFrequency,
   validateCustomTaskDraft,
 } from '../src/pages/tasks/customTaskHelpers';
+import type { CustomTaskSummary } from '@contracts';
 
 describe('customTaskHelpers', () => {
   it('validates custom task drafts and enforces inputs & static queries', () => {
@@ -255,5 +258,121 @@ describe('customTaskHelpers', () => {
     const overwritten = applySuggestedHoldingNotes(holdings, suggestions, true);
     expect(overwritten[0].note).toBe('AI 建议的新备注');
     expect(overwritten[1].note).toBe('关注排产与出海');
+  });
+
+  it('resolves form section visibility strictly by template and existing task data', () => {
+    const basePayload = createEmptyCustomTaskPayload();
+
+    expect(
+      resolveCustomTaskFormSections({
+        isCreate: true,
+        selectedTemplateId: null,
+        editingTask: null,
+        payload: basePayload,
+      }),
+    ).toEqual({ showPortfolio: false, showPrivateContext: false });
+
+    expect(
+      resolveCustomTaskFormSections({
+        isCreate: true,
+        selectedTemplateId: 'tech-daily-read',
+        editingTask: null,
+        payload: basePayload,
+      }),
+    ).toEqual({ showPortfolio: false, showPrivateContext: false });
+
+    expect(
+      resolveCustomTaskFormSections({
+        isCreate: true,
+        selectedTemplateId: 'topic-daily-tracker',
+        editingTask: null,
+        payload: basePayload,
+      }),
+    ).toEqual({ showPortfolio: false, showPrivateContext: false });
+
+    expect(
+      resolveCustomTaskFormSections({
+        isCreate: true,
+        selectedTemplateId: PORTFOLIO_TEMPLATE_ID,
+        editingTask: null,
+        payload: basePayload,
+      }),
+    ).toEqual({ showPortfolio: true, showPrivateContext: true });
+
+    const makeSummary = (
+      overrides: Partial<CustomTaskSummary['inputs']>,
+    ): CustomTaskSummary => ({
+      id: 't1',
+      name: '测试任务',
+      description: '',
+      enabled: true,
+      revision: 1,
+      running: false,
+      schedule: {
+        plan: { frequency: 'daily', time: '08:30' },
+        cronExpression: '30 8 * * *',
+        timezone: 'Asia/Shanghai',
+        nextRunAt: null,
+      },
+      inputs: {
+        ...createEmptyCustomTaskPayload().inputs,
+        ...overrides,
+      },
+      ai: createEmptyCustomTaskPayload().ai,
+      delivery: createEmptyCustomTaskPayload().delivery,
+      lastRunAt: null,
+      lastRunStatus: null,
+      lastRunId: null,
+      lastReportTitle: null,
+      createdAt: null,
+      updatedAt: null,
+    });
+
+    expect(
+      resolveCustomTaskFormSections({
+        isCreate: false,
+        selectedTemplateId: null,
+        editingTask: makeSummary({}),
+        payload: basePayload,
+      }),
+    ).toEqual({ showPortfolio: false, showPrivateContext: false });
+
+    expect(
+      resolveCustomTaskFormSections({
+        isCreate: false,
+        selectedTemplateId: null,
+        editingTask: makeSummary({
+          portfolio: { enabled: true, holdings: [{ code: '600519' }] },
+        }),
+        payload: basePayload,
+      }),
+    ).toEqual({ showPortfolio: true, showPrivateContext: true });
+
+    expect(
+      resolveCustomTaskFormSections({
+        isCreate: false,
+        selectedTemplateId: null,
+        editingTask: makeSummary({
+          privateContext: '只看开源 AI 进展',
+          portfolio: { enabled: false, holdings: [] },
+        }),
+        payload: basePayload,
+      }),
+    ).toEqual({ showPortfolio: false, showPrivateContext: true });
+  });
+
+  it('omits hidden portfolio/context hints when validating general tasks', () => {
+    const emptyInputs = createEmptyCustomTaskPayload();
+    emptyInputs.name = '空输入科技任务';
+    emptyInputs.ai.prompt = '分析';
+    emptyInputs.inputs.hotSources.enabled = false;
+    emptyInputs.inputs.webSearch.enabled = false;
+
+    const msg = validateCustomTaskDraft(emptyInputs, {
+      includePortfolioAndContext: false,
+    });
+    expect(msg).toBe('请至少开启热榜数据源或联网搜索中的一项');
+    expect(msg).not.toContain('A 股持仓');
+    expect(msg).not.toContain('个人上下文');
   });
 });
