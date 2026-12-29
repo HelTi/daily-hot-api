@@ -71,6 +71,7 @@ import type {
   CustomTaskDetail,
   CustomTaskPayload,
   CustomTaskPortfolioHolding,
+  CustomTaskPortfolioTradeRecord,
   CustomTaskRunDetail,
   MonitorDispatchDetail,
   MonitorDispatchItem,
@@ -664,6 +665,7 @@ export function getCustomTaskPortfolioHistory(
 export function previewCustomTaskQuotes(body: {
   holdings: CustomTaskPortfolioHolding[];
   cashBalance?: number;
+  recentTrades?: CustomTaskPortfolioTradeRecord[];
 }): Promise<AdminCustomTaskQuotePreviewResponse> {
   return request<AdminCustomTaskQuotePreviewResponse>(
     '/custom-tasks/quotes/preview',

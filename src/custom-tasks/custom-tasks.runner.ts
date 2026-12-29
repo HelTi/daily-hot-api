@@ -40,6 +40,7 @@ import { AShareQuoteService } from './quotes/a-share-quote.service';
 import {
   buildPortfolioSnapshot,
   extractBenchmarkQuotes,
+  extractRecentTradeSymbolsForDate,
   formatPortfolioVolumeAndDisciplineContext,
   isTradingDayFromQuotes,
 } from './quotes/portfolio-calculator';
@@ -145,9 +146,18 @@ export class CustomTasksRunnerService {
         const normalizedHoldings = task.inputs.portfolio.holdings
           .map((item) => parseAShareSymbol(item.code, item.exchange))
           .filter((sym): sym is NormalizedAShareSymbol => Boolean(sym));
+        const holdingSymbolSet = new Set(
+          normalizedHoldings.map((sym) => sym.symbol),
+        );
+        const extraTradeSymbols = extractRecentTradeSymbolsForDate(
+          task.inputs.portfolio.recentTrades,
+          dateTokens.today,
+          holdingSymbolSet,
+        );
         const quoteOutcome = this.quoteService
           ? await this.quoteService.fetchQuotes([
               ...normalizedHoldings,
+              ...extraTradeSymbols,
               ...A_SHARE_BENCHMARK_SYMBOLS,
             ])
           : { quotes: new Map(), providersUsed: [], missingSymbols: [] };

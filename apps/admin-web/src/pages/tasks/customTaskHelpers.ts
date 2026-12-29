@@ -13,9 +13,41 @@ import type {
 import type { ScheduleFrequency } from './TaskSchedulePicker';
 
 export const MAX_PORTFOLIO_HOLDINGS = 25;
+export const MAX_COST_PRICE_DECIMALS = 3;
 export const MAX_WEB_SEARCH_QUERIES = 15;
 export const PORTFOLIO_TEMPLATE_ID = 'portfolio-daily-review';
 const MAX_PORTFOLIO_HOLDING_NAME_LENGTH = 32;
+
+export function hasAtMostDecimals(value: number, maxDecimals: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const factor = 10 ** maxDecimals;
+  return Math.round(value * factor) / factor === value;
+}
+
+export function roundMaxDecimals(
+  value: number,
+  maxDecimals: number = MAX_COST_PRICE_DECIMALS,
+): number {
+  const factor = 10 ** maxDecimals;
+  return Math.round((value + Number.EPSILON) * factor) / factor;
+}
+
+export function sanitizeDecimalInput(
+  raw: string | number | null | undefined,
+  maxDecimals: number = MAX_COST_PRICE_DECIMALS,
+): string {
+  if (raw === null || raw === undefined) return '';
+  const cleaned = String(raw).replace(/[^\d.]/g, '');
+  if (!cleaned) return '';
+  const dotIndex = cleaned.indexOf('.');
+  if (dotIndex === -1) return cleaned;
+  const intPart = cleaned.slice(0, dotIndex);
+  const fracPart = cleaned
+    .slice(dotIndex + 1)
+    .replaceAll('.', '')
+    .slice(0, Math.max(0, maxDecimals));
+  return `${intPart}.${fracPart}`;
+}
 
 export interface CustomTaskFormSections {
   showPortfolio: boolean;
@@ -350,7 +382,12 @@ function mergeHoldingFields(
       .slice(0, MAX_PORTFOLIO_HOLDING_NAME_LENGTH);
   }
   if (incoming.shares !== undefined) next.shares = incoming.shares;
-  if (incoming.costPrice !== undefined) next.costPrice = incoming.costPrice;
+  if (incoming.costPrice !== undefined) {
+    next.costPrice = roundMaxDecimals(
+      incoming.costPrice,
+      MAX_COST_PRICE_DECIMALS,
+    );
+  }
   if (incoming.weightPercent !== undefined) {
     next.weightPercent = incoming.weightPercent;
   }
@@ -382,6 +419,14 @@ export function mergeImportedPortfolioHoldings(
     importedIndexBySymbol.set(symbol, dedupedImported.length);
     dedupedImported.push({
       ...item,
+      ...(item.costPrice !== undefined
+        ? {
+            costPrice: roundMaxDecimals(
+              item.costPrice,
+              MAX_COST_PRICE_DECIMALS,
+            ),
+          }
+        : {}),
       ...(item.name
         ? { name: item.name.trim().slice(0, MAX_PORTFOLIO_HOLDING_NAME_LENGTH) }
         : {}),
@@ -534,6 +579,12 @@ export function validateCustomTaskDraft(
       }
       if (holdings[i].costPrice !== undefined && holdings[i].costPrice! <= 0) {
         return `第 ${i + 1} 行持仓成本价须大于 0`;
+      }
+      if (
+        holdings[i].costPrice !== undefined &&
+        !hasAtMostDecimals(holdings[i].costPrice!, MAX_COST_PRICE_DECIMALS)
+      ) {
+        return `第 ${i + 1} 行持仓成本价最多保留 ${MAX_COST_PRICE_DECIMALS} 位小数`;
       }
     }
   }

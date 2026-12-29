@@ -63,6 +63,7 @@ import {
   COMMON_TIMEZONES,
   CUSTOM_TASK_FREQUENCIES,
   DELIVERY_CHANNEL_OPTIONS,
+  MAX_COST_PRICE_DECIMALS,
   MAX_PORTFOLIO_HOLDINGS,
   MAX_WEB_SEARCH_QUERIES,
   QUOTE_PROVIDER_LABELS,
@@ -79,6 +80,8 @@ import {
   patchPortfolioHolding,
   payloadFromSummary,
   resolveCustomTaskFormSections,
+  roundMaxDecimals,
+  sanitizeDecimalInput,
   switchCustomTaskFrequency,
   validateCustomTaskDraft,
 } from './customTaskHelpers';
@@ -264,6 +267,9 @@ export function CustomTaskFormDrawer({
         ...(portfolio.cashBalance !== undefined
           ? { cashBalance: portfolio.cashBalance }
           : {}),
+        ...(portfolio.recentTrades && portfolio.recentTrades.length > 0
+          ? { recentTrades: portfolio.recentTrades }
+          : {}),
       });
       if (quoteRequestSeqRef.current !== requestSeq) return;
       setQuotePreview(snapshot);
@@ -384,22 +390,34 @@ export function CustomTaskFormDrawer({
       key: 'costPrice',
       width: 100,
       render: (_, row) => (
-        <InputNumber
+        <InputNumber<number | string>
           size="small"
           min={0.001}
           max={1_000_000}
           step={0.1}
           placeholder="可选"
           value={row.costPrice ?? null}
-          style={{ width: '100%' }}
-          onChange={(val) =>
-            handleUpdateHolding(row._index, {
-              costPrice:
-                typeof val === 'number' && Number.isFinite(val)
-                  ? val
-                  : undefined,
-            })
+          formatter={(val, info) =>
+            sanitizeDecimalInput(
+              info.userTyping ? info.input : val,
+              MAX_COST_PRICE_DECIMALS,
+            )
           }
+          parser={(raw) => sanitizeDecimalInput(raw, MAX_COST_PRICE_DECIMALS)}
+          style={{ width: '100%' }}
+          onChange={(val) => {
+            const parsed =
+              typeof val === 'number'
+                ? val
+                : typeof val === 'string' && val.trim()
+                  ? Number(val)
+                  : Number.NaN;
+            handleUpdateHolding(row._index, {
+              costPrice: Number.isFinite(parsed)
+                ? roundMaxDecimals(parsed, MAX_COST_PRICE_DECIMALS)
+                : undefined,
+            });
+          }}
         />
       ),
     },
