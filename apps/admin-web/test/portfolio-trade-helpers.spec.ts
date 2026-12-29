@@ -99,4 +99,36 @@ describe('portfolioTradeHelpers', () => {
     expect(res.nextPortfolio.recentTrades).toHaveLength(MAX_RECENT_TRADES);
     expect(res.nextPortfolio.recentTrades?.[0].amount).toBe(500);
   });
+
+  it('rounds recomputed weighted cost price and trade price to at most 3 decimals', () => {
+    const res = applyPortfolioTrades(
+      {
+        enabled: true,
+        cashBalance: 50000,
+        holdings: [
+          {
+            code: '603296',
+            exchange: 'SH',
+            name: '华勤技术',
+            shares: 300,
+            costPrice: 67.897,
+          },
+        ],
+      },
+      [
+        {
+          action: 'buy',
+          code: '603296',
+          exchange: 'SH',
+          shares: 100,
+          price: 63.76,
+          date: '2026-12-28',
+        },
+      ],
+      '2026-12-28',
+    );
+
+    // (300 * 67.897 + 100 * 63.76) / 400 = 66.86275 -> 66.863
+    expect(res.nextPortfolio.holdings[0].costPrice).toBe(66.863);
+  });
 });

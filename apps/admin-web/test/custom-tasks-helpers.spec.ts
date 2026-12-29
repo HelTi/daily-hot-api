@@ -5,6 +5,7 @@ import {
   createEmptyCustomTaskPayload,
   formatCurrencyYuan,
   formatSignedPercent,
+  hasAtMostDecimals,
   isSafeHttpUrl,
   isValidAShareCodeDraft,
   mergeImportedPortfolioHoldings,
@@ -12,6 +13,8 @@ import {
   parseQueriesText,
   patchPortfolioHolding,
   resolveCustomTaskFormSections,
+  roundMaxDecimals,
+  sanitizeDecimalInput,
   switchCustomTaskFrequency,
   validateCustomTaskDraft,
 } from '../src/pages/tasks/customTaskHelpers';
@@ -374,5 +377,38 @@ describe('customTaskHelpers', () => {
     expect(msg).toBe('请至少开启热榜数据源或联网搜索中的一项');
     expect(msg).not.toContain('A 股持仓');
     expect(msg).not.toContain('个人上下文');
+  });
+
+  it('restricts costPrice to at most 3 decimal places in helpers, validation, and imports', () => {
+    expect(hasAtMostDecimals(1500, 3)).toBe(true);
+    expect(hasAtMostDecimals(49.5, 3)).toBe(true);
+    expect(hasAtMostDecimals(32.826, 3)).toBe(true);
+    expect(hasAtMostDecimals(0.001, 3)).toBe(true);
+    expect(hasAtMostDecimals(66.8628, 3)).toBe(false);
+
+    expect(roundMaxDecimals(66.8628, 3)).toBe(66.863);
+    expect(roundMaxDecimals(11.5624, 3)).toBe(11.562);
+
+    expect(sanitizeDecimalInput('32.8267', 3)).toBe('32.826');
+    expect(sanitizeDecimalInput('32.', 3)).toBe('32.');
+    expect(sanitizeDecimalInput('32.1.234', 3)).toBe('32.123');
+    expect(sanitizeDecimalInput('¥12.3456', 3)).toBe('12.345');
+
+    const task = createEmptyCustomTaskPayload();
+    task.name = '持股复盘';
+    task.ai.prompt = '分析持仓';
+    task.inputs.hotSources.enabled = false;
+    task.inputs.portfolio = {
+      enabled: true,
+      holdings: [{ code: '603296', shares: 400, costPrice: 66.8628 }],
+    };
+    expect(validateCustomTaskDraft(task)).toContain('最多保留 3 位小数');
+
+    const merged = mergeImportedPortfolioHoldings(
+      [],
+      [{ code: '603296', exchange: 'SH', shares: 400, costPrice: 66.8628 }],
+      'replace',
+    );
+    expect(merged.holdings[0].costPrice).toBe(66.863);
   });
 });

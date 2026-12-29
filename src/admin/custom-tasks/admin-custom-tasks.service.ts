@@ -29,6 +29,7 @@ import { AShareQuoteService } from '../../custom-tasks/quotes/a-share-quote.serv
 import {
   buildPortfolioSnapshot,
   extractBenchmarkQuotes,
+  extractRecentTradeSymbolsForDate,
 } from '../../custom-tasks/quotes/portfolio-calculator';
 import { DailyBriefConfigService } from '../../daily-brief/daily-brief.config';
 import {
@@ -439,6 +440,7 @@ export class AdminCustomTasksService {
       {
         enabled: true,
         cashBalance: rawBody?.cashBalance,
+        recentTrades: rawBody?.recentTrades,
         holdings: rawBody?.holdings,
       },
       { allowEmpty: false, fieldPrefix: 'portfolio' },
@@ -454,10 +456,22 @@ export class AdminCustomTasksService {
     const symbols = validation.value.holdings
       .map((item) => parseAShareSymbol(item.code, item.exchange))
       .filter((sym): sym is NormalizedAShareSymbol => Boolean(sym));
+    const holdingSymbolSet = new Set(symbols.map((sym) => sym.symbol));
+    const todayYmd = new Intl.DateTimeFormat('en-CA', {
+      timeZone: this.taskSchedules.serverTimezone || 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const extraTradeSymbols = extractRecentTradeSymbolsForDate(
+      validation.value.recentTrades,
+      todayYmd,
+      holdingSymbolSet,
+    );
 
     const quoteOutcome = this.quoteService
       ? await this.quoteService.fetchQuotes(
-          [...symbols, ...A_SHARE_BENCHMARK_SYMBOLS],
+          [...symbols, ...extraTradeSymbols, ...A_SHARE_BENCHMARK_SYMBOLS],
           { noCache: true },
         )
       : { quotes: new Map(), providersUsed: [], missingSymbols: [] };

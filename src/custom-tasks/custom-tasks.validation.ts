@@ -18,7 +18,14 @@ export const MAX_AI_PROMPT_CHARS = 4000;
 export const MAX_HOT_SOURCES_PER_TASK = 10;
 export const MAX_WEB_SEARCH_QUERIES = 15;
 export const MAX_PORTFOLIO_HOLDINGS = 25;
+export const MAX_COST_PRICE_DECIMALS = 3;
 export const DEFAULT_CUSTOM_TASK_TIMEZONE = 'Asia/Shanghai';
+
+export function hasAtMostDecimals(value: number, maxDecimals: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const factor = 10 ** maxDecimals;
+  return Math.round(value * factor) / factor === value;
+}
 
 const clockSchema = z
   .string()
@@ -79,6 +86,10 @@ const portfolioHoldingSchema = z
       .finite('成本价必须是合法数字')
       .gt(0, '成本价须大于 0')
       .max(1_000_000, '成本价过高')
+      .refine(
+        (val) => hasAtMostDecimals(val, MAX_COST_PRICE_DECIMALS),
+        `成本价最多保留 ${MAX_COST_PRICE_DECIMALS} 位小数`,
+      )
       .optional(),
     weightPercent: z
       .number()

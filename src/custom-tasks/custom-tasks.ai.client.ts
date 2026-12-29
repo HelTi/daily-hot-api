@@ -711,7 +711,9 @@ export class CustomTasksAiClient {
         const shares = coercePositiveOrZeroNumber(row.shares);
         const costRaw = coercePositiveOrZeroNumber(row.costPrice);
         const costPrice =
-          costRaw !== undefined && costRaw > 0 ? costRaw : undefined;
+          costRaw !== undefined && costRaw > 0
+            ? Math.round((costRaw + Number.EPSILON) * 1000) / 1000
+            : undefined;
         const note =
           typeof row.note === 'string' && row.note.trim()
             ? row.note.trim().slice(0, 120)

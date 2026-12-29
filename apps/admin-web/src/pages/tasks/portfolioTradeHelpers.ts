@@ -43,6 +43,10 @@ function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+function round3(value: number): number {
+  return Math.round((value + Number.EPSILON) * 1000) / 1000;
+}
+
 function round4(value: number): number {
   return Math.round((value + Number.EPSILON) * 10000) / 10000;
 }
@@ -182,11 +186,11 @@ export function applyPortfolioTrades(
         let nextCost = prevCost;
         if (buyPrice !== undefined) {
           if (prevShares > 0 && prevCost !== undefined && prevCost > 0) {
-            nextCost = round4(
+            nextCost = round3(
               (prevShares * prevCost + shares * buyPrice) / nextShares,
             );
           } else {
-            nextCost = round4(buyPrice);
+            nextCost = round3(buyPrice);
           }
         }
         holdings[existingIdx] = {
@@ -216,13 +220,13 @@ export function applyPortfolioTrades(
           exchange,
           ...(resolvedName ? { name: resolvedName } : {}),
           shares: round4(shares),
-          ...(buyPrice !== undefined ? { costPrice: round4(buyPrice) } : {}),
+          ...(buyPrice !== undefined ? { costPrice: round3(buyPrice) } : {}),
           ...(trade.note ? { note: trade.note.slice(0, 120) } : {}),
         });
         changes.push({
           label: `${resolvedName || symbol}（新建仓）`,
           before: '0股',
-          after: `${round4(shares)}股${buyPrice !== undefined ? ` @¥${round4(buyPrice)}` : ''}`,
+          after: `${round4(shares)}股${buyPrice !== undefined ? ` @¥${round3(buyPrice)}` : ''}`,
         });
       }
 
@@ -247,7 +251,7 @@ export function applyPortfolioTrades(
         exchange,
         ...(resolvedName ? { name: resolvedName } : {}),
         shares: round4(shares),
-        ...(buyPrice !== undefined ? { price: round4(buyPrice) } : {}),
+        ...(buyPrice !== undefined ? { price: round3(buyPrice) } : {}),
         ...(cashDelta !== undefined ? { amount: round2(cashDelta) } : {}),
         ...(trade.note ? { note: trade.note.slice(0, 120) } : {}),
       });
@@ -318,7 +322,7 @@ export function applyPortfolioTrades(
         ? { name: existing.name || resolvedName }
         : {}),
       shares: round4(actualSellShares),
-      ...(sellPrice !== undefined ? { price: round4(sellPrice) } : {}),
+      ...(sellPrice !== undefined ? { price: round3(sellPrice) } : {}),
       ...(cashProceeds !== undefined ? { amount: round2(cashProceeds) } : {}),
       ...(trade.note ? { note: trade.note.slice(0, 120) } : {}),
     });

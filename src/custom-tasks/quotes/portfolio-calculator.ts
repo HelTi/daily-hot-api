@@ -13,6 +13,7 @@ import {
   A_SHARE_BENCHMARK_LABELS,
   A_SHARE_BENCHMARK_SYMBOLS,
   parseAShareSymbol,
+  type NormalizedAShareSymbol,
 } from './a-share-symbol';
 
 const PROVIDER_LABELS: Record<AShareQuoteProviderName, string> = {
@@ -22,6 +23,131 @@ const PROVIDER_LABELS: Record<AShareQuoteProviderName, string> = {
 
 function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function formatYmdInTimezone(date: Date, timezone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const get = (type: string) =>
+      parts.find((p) => p.type === type)?.value ?? '';
+    const year = get('year');
+    const month = get('month');
+    const day = get('day');
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // fall through to UTC ISO slice
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function extractQuoteDateYmd(quoteTime?: string): string | undefined {
+  const match = quoteTime?.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  return match?.[1];
+}
+
+function formatCostPrice(value: number | undefined): string {
+  if (value === undefined) return '—';
+  const rounded = Math.round((value + Number.EPSILON) * 1000) / 1000;
+  if (Number.isInteger(rounded)) return String(rounded);
+  const fixed3 = rounded.toFixed(3);
+  if (!fixed3.endsWith('0')) return fixed3;
+  return rounded.toFixed(2);
+}
+
+interface DailyTradeAggregation {
+  date: string;
+  symbol: string;
+  boughtShares: number;
+  boughtCost: number;
+  soldShares: number;
+  soldProceeds: number;
+  count: number;
+}
+
+function aggregateRecentTrades(
+  recentTrades?: readonly CustomTaskPortfolioTradeRecord[],
+): Map<string, DailyTradeAggregation> {
+  const map = new Map<string, DailyTradeAggregation>();
+  if (!recentTrades || recentTrades.length === 0) return map;
+
+  for (const trade of recentTrades) {
+    if (trade.action !== 'buy' && trade.action !== 'sell') continue;
+    if (!trade.code || !trade.date) continue;
+    const shares =
+      trade.shares !== undefined &&
+      Number.isFinite(trade.shares) &&
+      trade.shares > 0
+        ? trade.shares
+        : undefined;
+    if (shares === undefined) continue;
+
+    const tradeValue =
+      trade.amount !== undefined &&
+      Number.isFinite(trade.amount) &&
+      trade.amount > 0
+        ? trade.amount
+        : trade.price !== undefined &&
+            Number.isFinite(trade.price) &&
+            trade.price > 0
+          ? trade.price * shares
+          : undefined;
+    if (tradeValue === undefined) continue;
+
+    const normalized = parseAShareSymbol(trade.code, trade.exchange);
+    const symbol = normalized?.symbol ?? trade.code.trim().toUpperCase();
+    const key = `${trade.date}|${symbol}`;
+    let entry = map.get(key);
+    if (!entry) {
+      entry = {
+        date: trade.date,
+        symbol,
+        boughtShares: 0,
+        boughtCost: 0,
+        soldShares: 0,
+        soldProceeds: 0,
+        count: 0,
+      };
+      map.set(key, entry);
+    }
+
+    if (trade.action === 'buy') {
+      entry.boughtShares += shares;
+      entry.boughtCost += tradeValue;
+    } else {
+      entry.soldShares += shares;
+      entry.soldProceeds += tradeValue;
+    }
+    entry.count += 1;
+  }
+
+  return map;
+}
+
+export function extractRecentTradeSymbolsForDate(
+  recentTrades: readonly CustomTaskPortfolioTradeRecord[] | undefined,
+  targetDateYmd: string,
+  existingSymbols?: ReadonlySet<string>,
+): NormalizedAShareSymbol[] {
+  if (!recentTrades || recentTrades.length === 0) return [];
+  const seen = new Set<string>(existingSymbols ?? []);
+  const result: NormalizedAShareSymbol[] = [];
+
+  for (const trade of recentTrades) {
+    if (trade.date !== targetDateYmd) continue;
+    if (trade.action !== 'buy' && trade.action !== 'sell') continue;
+    if (!trade.code) continue;
+    const normalized = parseAShareSymbol(trade.code, trade.exchange);
+    if (!normalized || seen.has(normalized.symbol)) continue;
+    seen.add(normalized.symbol);
+    result.push(normalized);
+  }
+
+  return result;
 }
 
 function formatPrice(value: number | undefined): string {
@@ -281,12 +407,17 @@ export function buildPortfolioSnapshot(
   let totalPnlRaw = 0;
   let totalCostForPnl = 0;
   let hasAnyTotalPnl = false;
+  const snapshotDateYmd = formatYmdInTimezone(fetchedAt, timezone);
+  const tradeMap = aggregateRecentTrades(portfolio.recentTrades);
+  const seenHoldingSymbols = new Set<string>();
+  let adjustedTodayTradeCount = 0;
 
   for (const holding of portfolio.holdings) {
     const normalized = parseAShareSymbol(holding.code, holding.exchange);
     const symbol = normalized?.symbol ?? holding.code.trim().toUpperCase();
     const exchange = normalized?.exchange ?? holding.exchange ?? 'SH';
     const code = normalized?.code ?? holding.code.trim();
+    seenHoldingSymbols.add(symbol);
     const quote = quotes.get(symbol);
 
     const shares =
@@ -334,10 +465,49 @@ export function buildPortfolioSnapshot(
       quote.prevClose !== undefined && quote.prevClose > 0
         ? price - quote.prevClose
         : quote.change;
-    const dayPnl =
+    const basePrevPrice =
+      unitDayDelta !== undefined
+        ? quote.prevClose !== undefined && quote.prevClose > 0
+          ? quote.prevClose
+          : price - unitDayDelta
+        : 0;
+    const tradeDateYmd =
+      extractQuoteDateYmd(quote.quoteTime) ?? snapshotDateYmd;
+    const dayTrades =
       shares !== undefined && unitDayDelta !== undefined
-        ? round2(unitDayDelta * shares)
+        ? tradeMap.get(`${tradeDateYmd}|${symbol}`)
         : undefined;
+
+    let rawDayPnl: number | undefined;
+    let dayPnl: number | undefined;
+    let dayPnlBaseValue = 0;
+    if (shares !== undefined && unitDayDelta !== undefined) {
+      if (dayTrades && basePrevPrice > 0) {
+        const effectiveBoughtShares = Math.min(
+          dayTrades.boughtShares,
+          shares + dayTrades.soldShares,
+        );
+        const effectiveBoughtCost =
+          dayTrades.boughtShares > 0
+            ? dayTrades.boughtCost *
+              (effectiveBoughtShares / dayTrades.boughtShares)
+            : 0;
+        const openingShares = Math.max(
+          0,
+          shares - effectiveBoughtShares + dayTrades.soldShares,
+        );
+        rawDayPnl =
+          shares * unitDayDelta +
+          (effectiveBoughtShares * basePrevPrice - effectiveBoughtCost) +
+          (dayTrades.soldProceeds - dayTrades.soldShares * basePrevPrice);
+        dayPnlBaseValue = openingShares * basePrevPrice + effectiveBoughtCost;
+        adjustedTodayTradeCount += dayTrades.count;
+      } else {
+        rawDayPnl = unitDayDelta * shares;
+        dayPnlBaseValue = basePrevPrice > 0 ? basePrevPrice * shares : 0;
+      }
+      dayPnl = round2(rawDayPnl);
+    }
 
     const totalPnl =
       shares !== undefined && costPrice !== undefined
@@ -357,18 +527,15 @@ export function buildPortfolioSnapshot(
       totalCostValueRaw += costPrice! * shares!;
     }
     if (
+      rawDayPnl !== undefined &&
       dayPnl !== undefined &&
       shares !== undefined &&
       unitDayDelta !== undefined
     ) {
       hasAnyDayPnl = true;
-      totalDayPnlRaw += unitDayDelta * shares;
-      const baseUnitPrice =
-        quote.prevClose !== undefined && quote.prevClose > 0
-          ? quote.prevClose
-          : price - unitDayDelta;
-      if (baseUnitPrice > 0) {
-        totalPrevValueForDayPnl += baseUnitPrice * shares;
+      totalDayPnlRaw += rawDayPnl;
+      if (dayPnlBaseValue > 0) {
+        totalPrevValueForDayPnl += dayPnlBaseValue;
       }
     }
     if (
@@ -473,6 +640,46 @@ export function buildPortfolioSnapshot(
     });
   }
 
+  for (const entry of tradeMap.values()) {
+    if (seenHoldingSymbols.has(entry.symbol)) continue;
+    const quote = quotes.get(entry.symbol);
+    if (!quote) continue;
+    const quoteDateYmd =
+      extractQuoteDateYmd(quote.quoteTime) ?? snapshotDateYmd;
+    if (quoteDateYmd !== entry.date) continue;
+
+    const unitDayDelta =
+      quote.prevClose !== undefined && quote.prevClose > 0
+        ? quote.price - quote.prevClose
+        : quote.change;
+    const basePrevPrice =
+      unitDayDelta !== undefined
+        ? quote.prevClose !== undefined && quote.prevClose > 0
+          ? quote.prevClose
+          : quote.price - unitDayDelta
+        : 0;
+    if (basePrevPrice <= 0) continue;
+
+    const effectiveBoughtShares = Math.min(
+      entry.boughtShares,
+      entry.soldShares,
+    );
+    const effectiveBoughtCost =
+      entry.boughtShares > 0
+        ? entry.boughtCost * (effectiveBoughtShares / entry.boughtShares)
+        : 0;
+    const openingShares = Math.max(0, entry.soldShares - effectiveBoughtShares);
+    const clearedDayPnl =
+      effectiveBoughtShares * basePrevPrice -
+      effectiveBoughtCost +
+      (entry.soldProceeds - entry.soldShares * basePrevPrice);
+    hasAnyDayPnl = true;
+    totalDayPnlRaw += clearedDayPnl;
+    totalPrevValueForDayPnl +=
+      openingShares * basePrevPrice + effectiveBoughtCost;
+    adjustedTodayTradeCount += entry.count;
+  }
+
   const cashBalance =
     portfolio.cashBalance !== undefined && portfolio.cashBalance >= 0
       ? round2(portfolio.cashBalance)
@@ -534,6 +741,7 @@ export function buildPortfolioSnapshot(
     benchmarks,
     excessDayReturnVsHs300,
     disciplineAlerts,
+    hasIntradayTradeAdjustment: adjustedTodayTradeCount > 0,
   });
 
   return {
@@ -573,6 +781,7 @@ function formatPortfolioMarkdown(input: {
   benchmarks?: readonly CustomTaskPortfolioBenchmarkQuote[];
   excessDayReturnVsHs300?: number;
   disciplineAlerts?: readonly CustomTaskPortfolioDisciplineAlert[];
+  hasIntradayTradeAdjustment?: boolean;
 }): string {
   const header =
     '| 标的 | 代码 | 最新价 | 今日涨跌 | 成本价 | 累计盈亏 | 持仓市值 | 当日盈亏 | 仓位占比 | 备注 |';
@@ -586,7 +795,7 @@ function formatPortfolioMarkdown(input: {
       row.quoteStatus === 'unavailable'
         ? '—'
         : formatPercent(row.changePercent, true);
-    const costCell = formatPrice(row.costPrice);
+    const costCell = formatCostPrice(row.costPrice);
     const cumPnlCell =
       row.totalPnl !== undefined && row.totalPnlPercent !== undefined
         ? `${formatMoney(row.totalPnl, true)} (${formatPercent(row.totalPnlPercent, true)})`
@@ -659,6 +868,10 @@ function formatPortfolioMarkdown(input: {
   }
   footerLines.push(
     `> 行情来源：${providerText} · 采集时间：${formatReadableTime(input.fetchedAt, input.timezone)}${
+      input.hasIntradayTradeAdjustment
+        ? ' · 已结合今日调仓折算当日盈亏（不含佣金税费）'
+        : ''
+    }${
       input.missingCodes.length > 0
         ? ` · 未获取到行情（${input.missingCodes.join(', ')}）`
         : ''

@@ -149,6 +149,33 @@ describe('custom-tasks.validation', () => {
         expect.objectContaining({ field: 'inputs.portfolio.holdings.0.code' }),
       ]),
     });
+
+    for (const validCost of [1500, 49.5, 10.69, 32.826, 0.001]) {
+      const costOk = structuredClone(base);
+      costOk.inputs.portfolio = {
+        enabled: true,
+        holdings: [{ code: '600519', shares: 100, costPrice: validCost }],
+      };
+      expect(
+        validateCustomTaskPayload(costOk, knownSources, now),
+      ).toMatchObject({ ok: true });
+    }
+
+    const tooManyDecimals = structuredClone(base);
+    tooManyDecimals.inputs.portfolio = {
+      enabled: true,
+      holdings: [{ code: '600519', shares: 100, costPrice: 66.8628 }],
+    };
+    expect(
+      validateCustomTaskPayload(tooManyDecimals, knownSources, now),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: expect.arrayContaining([
+        expect.objectContaining({
+          field: 'inputs.portfolio.holdings.0.costPrice',
+        }),
+      ]),
+    });
   });
 
   it('supports multi-channel delivery & includePreviousSummary flag and rejects duplicates', () => {

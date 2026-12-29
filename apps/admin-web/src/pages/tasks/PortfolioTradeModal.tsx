@@ -21,7 +21,12 @@ import type {
   CustomTaskPortfolioTradeAction,
 } from '@contracts';
 import { assistCustomTaskForm, describeAdminError } from '../../api/admin';
-import { normalizeDraftAShareSymbol } from './customTaskHelpers';
+import {
+  MAX_COST_PRICE_DECIMALS,
+  normalizeDraftAShareSymbol,
+  roundMaxDecimals,
+  sanitizeDecimalInput,
+} from './customTaskHelpers';
 import {
   TRADE_ACTION_LABELS,
   applyPortfolioTrades,
@@ -377,15 +382,35 @@ export function PortfolioTradeModal({
                       setManualShares(typeof val === 'number' ? val : null)
                     }
                   />
-                  <InputNumber
+                  <InputNumber<number | string>
                     min={0.001}
+                    max={1_000_000}
                     step={0.1}
                     placeholder="成交均价"
                     value={manualPrice}
-                    style={{ width: 120 }}
-                    onChange={(val) =>
-                      setManualPrice(typeof val === 'number' ? val : null)
+                    formatter={(val, info) =>
+                      sanitizeDecimalInput(
+                        info.userTyping ? info.input : val,
+                        MAX_COST_PRICE_DECIMALS,
+                      )
                     }
+                    parser={(raw) =>
+                      sanitizeDecimalInput(raw, MAX_COST_PRICE_DECIMALS)
+                    }
+                    style={{ width: 120 }}
+                    onChange={(val) => {
+                      const parsed =
+                        typeof val === 'number'
+                          ? val
+                          : typeof val === 'string' && val.trim()
+                            ? Number(val)
+                            : Number.NaN;
+                      setManualPrice(
+                        Number.isFinite(parsed)
+                          ? roundMaxDecimals(parsed, MAX_COST_PRICE_DECIMALS)
+                          : null,
+                      );
+                    }}
                   />
                 </>
               )}
