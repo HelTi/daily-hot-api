@@ -45,7 +45,7 @@ const TIMEZONE_OPTIONS = [
   'Europe/London',
 ].map((value) => ({ label: value, value }));
 
-export function SettingsTab() {
+export function MonitorSettingsPage() {
   const { message, modal } = AntdApp.useApp();
   const { setGuard } = useLeaveGuard();
   const { refreshSession } = useSession();
@@ -91,6 +91,16 @@ export function SettingsTab() {
     setGuard(() => dirty);
     return () => setGuard(null);
   }, [dirty, setGuard]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -157,7 +167,27 @@ export function SettingsTab() {
   }
 
   return (
-    <Flex vertical gap={16}>
+    <Flex vertical gap={16} style={{ minWidth: 0 }}>
+      <Flex justify="space-between" align="center" wrap gap={12}>
+        <div>
+          <Flex align="center" gap={8} wrap>
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              全局设置与概览
+            </Typography.Title>
+            {dirty && <Tag color="warning">有未保存修改</Tag>}
+          </Flex>
+          <Typography.Text
+            type="secondary"
+            style={{ display: 'inline-block', marginTop: 4 }}
+          >
+            管理智能监控总开关、查看今日漏斗看板并配置全局静音与日配额。
+          </Typography.Text>
+        </div>
+        <Button icon={<ReloadOutlined />} onClick={() => void loadAll()}>
+          刷新
+        </Button>
+      </Flex>
+
       <Card
         size="small"
         title="智能监控总开关"
@@ -181,13 +211,7 @@ export function SettingsTab() {
 
       {overview && (
         <Card size="small" title="今日监控漏斗">
-          <Flex
-            justify="space-between"
-            align="center"
-            wrap
-            gap={8}
-            style={{ marginBottom: 14 }}
-          >
+          <Flex align="center" wrap gap={8} style={{ marginBottom: 14 }}>
             <Space size={8} wrap>
               <Tag color={overview.active ? 'success' : 'warning'}>
                 {overview.active ? '后台监听运行中' : '未运行'}
@@ -196,13 +220,6 @@ export function SettingsTab() {
                 {overview.dateKey} · {overview.timezone}
               </Typography.Text>
             </Space>
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              onClick={() => void loadAll()}
-            >
-              刷新
-            </Button>
           </Flex>
 
           <Row gutter={[16, 16]}>

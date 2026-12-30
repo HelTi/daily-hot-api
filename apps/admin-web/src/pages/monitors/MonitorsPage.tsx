@@ -1,14 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  App as AntdApp,
-  Button,
-  Card,
-  Flex,
-  Result,
-  Space,
-  Tabs,
-  Typography,
-} from 'antd';
+import { App as AntdApp, Button, Card, Result, Space } from 'antd';
 import type {
   AdminMonitorCapabilitiesResponse,
   MonitorRuleTemplate,
@@ -21,22 +12,15 @@ import {
 } from '../../api/admin';
 import { useSession } from '../../hooks/useSession';
 import { navigate, routeQuery, useRoute, useRouteLocation } from '../../router';
-import { HitsTab } from './HitsTab';
+import { MonitorHitsPage } from './MonitorHitsPage';
+import { MonitorRulesPage } from './MonitorRulesPage';
+import { MonitorSettingsPage } from './MonitorSettingsPage';
 import {
   monitorRouteMatch,
   MONITORS_NEW_PATH,
-  MONITORS_PATH,
+  MONITORS_RULES_PATH,
 } from './navigation';
 import { RuleEditorPage } from './RuleEditorPage';
-import { RulesTab } from './RulesTab';
-import { SettingsTab } from './SettingsTab';
-
-type MonitorTabKey = 'rules' | 'hits' | 'settings';
-
-function parseMonitorTab(raw: string | null): MonitorTabKey {
-  if (raw === 'hits' || raw === 'settings') return raw;
-  return 'rules';
-}
 
 interface MonitorsPageProps {
   enabled: boolean;
@@ -48,6 +32,8 @@ export function MonitorsPage({ enabled }: MonitorsPageProps) {
   const path = useRoute();
   const location = useRouteLocation();
   const match = monitorRouteMatch(path);
+  const needsCapabilities =
+    match?.view === 'rules' || match?.view === 'new' || match?.view === 'edit';
 
   const [capabilities, setCapabilities] =
     useState<AdminMonitorCapabilitiesResponse | null>(null);
@@ -55,14 +41,16 @@ export function MonitorsPage({ enabled }: MonitorsPageProps) {
     useState<MonitorRuleTemplate | null>(null);
   const [enabling, setEnabling] = useState(false);
 
-  const activeTab = parseMonitorTab(routeQuery(location).get('tab'));
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [path]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !needsCapabilities || capabilities !== null) return;
     void getMonitorCapabilities()
       .then(setCapabilities)
       .catch(() => undefined);
-  }, [enabled]);
+  }, [enabled, needsCapabilities, capabilities]);
 
   const handleEnableNow = async () => {
     setEnabling(true);
@@ -108,9 +96,26 @@ export function MonitorsPage({ enabled }: MonitorsPageProps) {
     );
   }
 
+  if (match?.view === 'rules') {
+    return (
+      <MonitorRulesPage
+        capabilities={capabilities}
+        onCreateNew={() => {
+          setSelectedTemplate(null);
+          navigate(MONITORS_NEW_PATH);
+        }}
+        onSelectTemplate={(tpl) => {
+          setSelectedTemplate(tpl);
+          navigate(MONITORS_NEW_PATH);
+        }}
+      />
+    );
+  }
+
   if (match?.view === 'new') {
     return (
       <RuleEditorPage
+        key="new"
         initialTemplate={selectedTemplate}
         capabilities={capabilities}
       />
@@ -121,6 +126,7 @@ export function MonitorsPage({ enabled }: MonitorsPageProps) {
     const autoDryRun = routeQuery(location).get('dryRun') === '1';
     return (
       <RuleEditorPage
+        key={match.id}
         ruleId={match.id}
         capabilities={capabilities}
         autoDryRun={autoDryRun}
@@ -128,56 +134,23 @@ export function MonitorsPage({ enabled }: MonitorsPageProps) {
     );
   }
 
-  const handleTabChange = (key: string) => {
-    const next = parseMonitorTab(key);
-    navigate(next === 'rules' ? MONITORS_PATH : `${MONITORS_PATH}?tab=${next}`);
-  };
+  if (match?.view === 'hits') {
+    return <MonitorHitsPage />;
+  }
+
+  if (match?.view === 'settings') {
+    return <MonitorSettingsPage />;
+  }
 
   return (
-    <Flex vertical gap={12} style={{ minWidth: 0 }}>
-      <div>
-        <Typography.Title level={4} style={{ marginBottom: 4 }}>
-          智能监控
-        </Typography.Title>
-        <Typography.Text type="secondary">
-          统一监听 X
-          帖子与热榜/快讯增量，命中后自动联网补充背景并按规则合并邮件推送。
-        </Typography.Text>
-      </div>
-
-      <Tabs
-        activeKey={activeTab}
-        onChange={handleTabChange}
-        items={[
-          {
-            key: 'rules',
-            label: '监控规则',
-            children: (
-              <RulesTab
-                capabilities={capabilities}
-                onCreateNew={() => {
-                  setSelectedTemplate(null);
-                  navigate(MONITORS_NEW_PATH);
-                }}
-                onSelectTemplate={(tpl) => {
-                  setSelectedTemplate(tpl);
-                  navigate(MONITORS_NEW_PATH);
-                }}
-              />
-            ),
-          },
-          {
-            key: 'hits',
-            label: '命中与推送',
-            children: <HitsTab />,
-          },
-          {
-            key: 'settings',
-            label: '全局设置与概览',
-            children: <SettingsTab />,
-          },
-        ]}
-      />
-    </Flex>
+    <Result
+      status="404"
+      title="页面不存在"
+      extra={
+        <Button type="primary" onClick={() => navigate(MONITORS_RULES_PATH)}>
+          返回监控规则
+        </Button>
+      }
+    />
   );
 }

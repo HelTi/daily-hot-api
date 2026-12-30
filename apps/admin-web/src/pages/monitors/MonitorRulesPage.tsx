@@ -42,17 +42,17 @@ import {
 } from './monitorHelpers';
 import { monitorEditPath } from './navigation';
 
-interface RulesTabProps {
+interface MonitorRulesPageProps {
   capabilities: AdminMonitorCapabilitiesResponse | null;
   onCreateNew: () => void;
   onSelectTemplate: (template: MonitorRuleTemplate) => void;
 }
 
-export function RulesTab({
+export function MonitorRulesPage({
   capabilities,
   onCreateNew,
   onSelectTemplate,
-}: RulesTabProps) {
+}: MonitorRulesPageProps) {
   const { message } = AntdApp.useApp();
   const [items, setItems] = useState<MonitorRuleSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -136,13 +136,18 @@ export function RulesTab({
   }
 
   return (
-    <Flex vertical gap={16}>
+    <Flex vertical gap={16} style={{ minWidth: 0 }}>
       <Flex justify="space-between" align="center" wrap gap={12}>
-        <Typography.Text type="secondary">
-          共 {items.length} 条规则（{items.filter((r) => r.enabled).length}{' '}
-          条启用中）。抓到新内容后先粗筛，再按规则批量送 AI 判定。
-        </Typography.Text>
-        <Space>
+        <div>
+          <Typography.Title level={4} style={{ marginBottom: 4 }}>
+            监控规则
+          </Typography.Title>
+          <Typography.Text type="secondary">
+            共 {items.length} 条规则（{items.filter((r) => r.enabled).length}{' '}
+            条启用中）。抓到新内容后先粗筛，再按规则批量送 AI 判定。
+          </Typography.Text>
+        </div>
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={() => void loadRules()}>
             刷新
           </Button>

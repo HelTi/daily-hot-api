@@ -3,6 +3,7 @@ import {
   computeQuietHoursEnd,
   isInQuietHours,
   matchesPrefilter,
+  monitorAiAssistPayloadSchema,
   monitorRuleConfigSchema,
 } from './monitors.validation';
 import { MONITOR_RULE_TEMPLATES } from './monitors.templates';
@@ -118,5 +119,22 @@ describe('monitors.validation', () => {
     // 2026-12-27 04:00 UTC == 2026-12-27 12:00 Asia/Shanghai
     const noon = new Date('2026-12-27T04:00:00Z');
     expect(isInQuietHours(quiet, noon)).toBe(false);
+  });
+
+  it('validates ai-assist prompt payload boundaries', () => {
+    expect(
+      monitorAiAssistPayloadSchema.safeParse({ prompt: '短' }).success,
+    ).toBe(false);
+    expect(
+      monitorAiAssistPayloadSchema.safeParse({ prompt: 'a'.repeat(1001) })
+        .success,
+    ).toBe(false);
+    const ok = monitorAiAssistPayloadSchema.safeParse({
+      prompt: '  盯财联社降准降息消息  ',
+    });
+    expect(ok.success).toBe(true);
+    if (ok.success) {
+      expect(ok.data.prompt).toBe('盯财联社降准降息消息');
+    }
   });
 });

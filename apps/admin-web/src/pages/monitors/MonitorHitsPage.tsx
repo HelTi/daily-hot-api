@@ -54,7 +54,7 @@ type ViewMode = 'hits' | 'dispatches';
 
 const SEARCH_DEBOUNCE_MS = 350;
 
-export function HitsTab() {
+export function MonitorHitsPage() {
   const { message } = AntdApp.useApp();
   const [view, setView] = useState<ViewMode>('hits');
   const [rules, setRules] = useState<MonitorRuleSummary[]>([]);
@@ -209,7 +209,21 @@ export function HitsTab() {
     status === 'sent' || status === 'failed';
 
   return (
-    <Flex vertical gap={14} style={{ minWidth: 0 }}>
+    <Flex vertical gap={16} style={{ minWidth: 0 }}>
+      <Flex justify="space-between" align="center" wrap gap={12}>
+        <div>
+          <Typography.Title level={4} style={{ marginBottom: 4 }}>
+            命中与推送
+          </Typography.Title>
+          <Typography.Text type="secondary">
+            查看监控规则命中的事件、联网背景摘要、反馈标记及邮件推送批次。
+          </Typography.Text>
+        </div>
+        <Button icon={<ReloadOutlined />} onClick={() => void loadList()}>
+          刷新
+        </Button>
+      </Flex>
+
       <Flex justify="space-between" align="center" wrap gap={12}>
         <Space wrap>
           <Segmented
@@ -299,9 +313,6 @@ export function HitsTab() {
             />
           )}
         </Space>
-        <Button icon={<ReloadOutlined />} onClick={() => void loadList()}>
-          刷新
-        </Button>
       </Flex>
 
       {view === 'hits' ? (

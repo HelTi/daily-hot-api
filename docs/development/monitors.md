@@ -6,7 +6,7 @@
 
 智能监控开关支持**管理后台在线热开关**（已加入 `settings.registry.ts` 运行时配置白名单），**无需在 `.env` 中配置或重启服务**：
 
-- 登录管理后台后，左侧边栏常驻「智能监控」（`/monitors`）入口；
+- 登录管理后台后，左侧边栏常驻「智能监控」二级菜单（`/monitors/rules`、`/monitors/hits`、`/monitors/settings`，旧路径 `/monitors` 及 `?tab=` 自动重定向到对应子页面）；
 - 未启用时页面提供 **「立即启用智能监控」** 一键按钮，也可在「配置 → 运行时配置 → 智能监控」中切换 `MONITORS_ENABLED`；
 - 已启用后可在「智能监控 → 全局设置与概览」顶部的总开关卡片内随时关闭（不会删除已有规则与历史记录）；
 - `.env` 中的 `MONITORS_ENABLED=false` 仅作为可选启动基线，后台覆盖优先。
@@ -59,7 +59,7 @@ XPostsScheduler (insertNewDetailed, !first)┘
   - `monitor_dispatches` / `MonitorDispatchRepository`（TTL 90 天）
   - `monitor_quota_usage` / `MonitorQuotaUsageRepository`（TTL 14 天）
 - 管理 API：`src/admin/monitors/admin-monitors.controller.ts`、`src/admin/monitors/admin-monitors.service.ts`
-- 管理前端：`apps/admin-web/src/pages/monitors/`（`MonitorsPage.tsx`、`RulesTab.tsx`、`RuleEditorPage.tsx`、`HitsTab.tsx`、`SettingsTab.tsx`、`monitorHelpers.ts`、`navigation.ts`）
+- 管理前端：`apps/admin-web/src/pages/monitors/`（`MonitorsPage.tsx`、`MonitorRulesPage.tsx`、`RuleEditorPage.tsx`、`RuleAiAssistModal.tsx`、`RuleSummarySidebar.tsx`、`RuleDryRunDrawer.tsx`、`MonitorHitsPage.tsx`、`MonitorSettingsPage.tsx`、`monitorHelpers.ts`、`navigation.ts`）
 
 ## 管理 API 摘要（`/api/admin/monitors/*`）
 
@@ -73,6 +73,7 @@ XPostsScheduler (insertNewDetailed, !first)┘
 - 写接口（`AdminModeGuard` + `AdminOriginGuard` + `AdminSessionGuard` + `AdminCsrfGuard`）：
   - `PATCH /settings`（乐观锁 `baseRevision`）
   - `POST /rules`、`PATCH /rules/:id`、`PATCH /rules/:id/toggle`、`DELETE /rules/:id?baseRevision=`
+  - `POST /ai-assist`（一句话生成规则草稿，仅返回规范化草稿，不落库）
   - `POST /dry-run`、`POST /rules/:id/dry-run`
   - `PATCH /hits/:id/feedback`
   - `POST /hits/:id/resend`、`POST /dispatches/:id/resend`
