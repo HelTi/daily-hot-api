@@ -378,3 +378,14 @@ export interface AdminMonitorDryRunResponse {
   emailPreviewHtml: string | null;
   warnings: string[];
 }
+
+export interface AdminMonitorAiAssistRequest {
+  prompt: string;
+}
+
+export interface AdminMonitorAiAssistResponse {
+  config: MonitorRuleConfig;
+  rationale: string;
+  warnings: string[];
+  usedModel: string;
+}

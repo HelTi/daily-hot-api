@@ -1,7 +1,9 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -18,6 +20,7 @@ import {
 } from '../../database/repositories/monitor-settings.repository';
 import { XPostAccountRepository } from '../../database/repositories/x-post-account.repository';
 import { HotListsService } from '../../host-lists/hot-lists.service';
+import { MonitorsAiClient } from '../../monitors/monitors.ai.client';
 import { MonitorsConfigService } from '../../monitors/monitors.config';
 import { MonitorsDryRunService } from '../../monitors/monitors.dry-run.service';
 import { renderMonitorEmail } from '../../monitors/monitors.email';
@@ -31,6 +34,7 @@ import {
 import { MonitorsSearchService } from '../../monitors/monitors.search.service';
 import { MONITOR_RULE_TEMPLATES } from '../../monitors/monitors.templates';
 import type {
+  AdminMonitorAiAssistResponse,
   AdminMonitorCapabilitiesResponse,
   AdminMonitorDispatchesResponse,
   AdminMonitorDryRunResponse,
@@ -50,6 +54,7 @@ import type {
 } from '../../monitors/monitors.types';
 import {
   formatDateKeyInTimezone,
+  monitorAiAssistPayloadSchema,
   monitorDryRunPayloadSchema,
   monitorFeedbackPayloadSchema,
   monitorGlobalSettingsPayloadSchema,
@@ -82,8 +87,11 @@ function emptyUsage(dateKey: string): MonitorRuleUsageToday {
 
 @Injectable()
 export class AdminMonitorsService {
+  private readonly logger = new Logger(AdminMonitorsService.name);
+
   constructor(
     private readonly config: MonitorsConfigService,
+    private readonly aiClient: MonitorsAiClient,
     private readonly ruleRepo: MonitorRuleRepository,
     private readonly settingsRepo: MonitorSettingsRepository,
     private readonly candidateRepo: MonitorCandidateRepository,
@@ -408,6 +416,40 @@ export class AdminMonitorsService {
       });
     }
     this.ingestService.invalidateRulesCache();
+  }
+
+  async aiAssistDraft(body: unknown): Promise<AdminMonitorAiAssistResponse> {
+    this.assertManageEnabled();
+    const parsed = monitorAiAssistPayloadSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: 'AI 帮填描述不合法',
+        fieldErrors: zodToFieldErrors(parsed.error),
+      });
+    }
+    if (!this.config.isAiConfigured()) {
+      throw new BadRequestException({
+        code: 'invalid_request',
+        message: '请先在「配置 → 运行时配置 → 共用模型」配置 OPENAI_API_KEY',
+      });
+    }
+
+    try {
+      const capabilities = await this.getCapabilities();
+      return await this.aiClient.generateRuleDraft({
+        prompt: parsed.data.prompt,
+        capabilities,
+      });
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.error(`生成智能监控规则草稿失败: ${reason}`);
+      throw new ServiceUnavailableException({
+        code: 'unavailable',
+        message: 'AI 生成监控规则草稿失败，请稍后重试',
+      });
+    }
   }
 
   async dryRunDraft(body: unknown): Promise<AdminMonitorDryRunResponse> {

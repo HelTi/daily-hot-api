@@ -15,10 +15,14 @@ import {
   type MenuProps,
 } from 'antd';
 import {
+  AlertOutlined,
   BellOutlined,
   BranchesOutlined,
+  ControlOutlined,
   DashboardOutlined,
   DatabaseOutlined,
+  FileTextOutlined,
+  FilterOutlined,
   FireOutlined,
   GithubOutlined,
   HistoryOutlined,
@@ -64,8 +68,15 @@ import {
 } from './pages/workflows/navigation';
 import {
   isMonitorsPath,
+  monitorMenuSelectedKey,
   monitorRouteMatch,
+  MONITORS_HITS_PATH,
+  MONITORS_MENU_KEY,
+  MONITORS_NEW_PATH,
   MONITORS_PATH,
+  MONITORS_RULES_PATH,
+  MONITORS_SETTINGS_PATH,
+  resolveLegacyMonitorsPath,
 } from './pages/monitors/navigation';
 import { navigate, routeQuery, useRoute, useRouteLocation } from './router';
 
@@ -118,7 +129,7 @@ const HOT_HISTORY_PATH = '/hot-history';
 const CONFIG_MENU_KEY = 'config';
 
 function isConfigPath(path: string): boolean {
-  return path === '/settings' || path === '/deployment';
+  return path === '/settings' || path === '/deployment' || path === '/history';
 }
 
 const VALID_TASK_KEYS = new Set<AdminTaskKey>([
@@ -137,6 +148,9 @@ function parseTaskKeyParam(raw: string | null): AdminTaskKey | undefined {
 /** 项目仓库地址：侧边栏底部的 GitHub 入口。 */
 const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
 
+/** 在线文档地址：顶部导航栏右侧文档入口。 */
+const ONLINE_DOCS_URL = 'https://helti.github.io/daily-hot-api/';
+
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
   [DASHBOARD_PATH]: '总览',
@@ -152,27 +166,53 @@ const PAGE_TITLES: Record<string, string> = {
   '/workflows': '简报工作流',
   '/workflows/new': '新建栏目',
   '/workflows/official-sources': '官网白名单',
-  '/monitors': '智能监控',
+  [MONITORS_PATH]: '监控规则',
+  [MONITORS_RULES_PATH]: '监控规则',
+  [MONITORS_NEW_PATH]: '新建监控规则',
   '/monitors/new': '新建监控规则',
+  [MONITORS_HITS_PATH]: '命中与推送',
+  [MONITORS_SETTINGS_PATH]: '全局设置与概览',
+};
+
+const CONFIG_MENU_ITEM: NonNullable<MenuProps['items']>[number] = {
+  key: CONFIG_MENU_KEY,
+  icon: <SettingOutlined />,
+  label: '系统配置',
+  children: [
+    { key: '/settings', icon: <SlidersOutlined />, label: '运行时配置' },
+    { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
+    { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
+  ],
 };
 
 const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
   { key: DASHBOARD_PATH, icon: <DashboardOutlined />, label: '总览' },
-  {
-    key: CONFIG_MENU_KEY,
-    icon: <SettingOutlined />,
-    label: '配置',
-    children: [
-      { key: '/settings', icon: <SlidersOutlined />, label: '运行时配置' },
-      { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
-    ],
-  },
-  { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
   { key: HOT_LIVE_PATH, icon: <ThunderboltOutlined />, label: '实时热点' },
   { key: HOT_HISTORY_PATH, icon: <FireOutlined />, label: '热点历史' },
   { key: '/x-posts', icon: <ReadOutlined />, label: 'X 帖子' },
-  { key: MONITORS_PATH, icon: <RadarChartOutlined />, label: '智能监控' },
+  {
+    key: MONITORS_MENU_KEY,
+    icon: <RadarChartOutlined />,
+    label: '智能监控',
+    children: [
+      {
+        key: MONITORS_RULES_PATH,
+        icon: <FilterOutlined />,
+        label: '监控规则',
+      },
+      {
+        key: MONITORS_HITS_PATH,
+        icon: <AlertOutlined />,
+        label: '命中与推送',
+      },
+      {
+        key: MONITORS_SETTINGS_PATH,
+        icon: <ControlOutlined />,
+        label: '全局设置与概览',
+      },
+    ],
+  },
 ];
 
 function Redirect({ to }: { to: string }) {
@@ -214,15 +254,23 @@ function AppLayout({ children }: { children: ReactNode }) {
     path === DASHBOARD_PATH ||
     path === ATTENTION_PATH;
   const [collapsed, setCollapsed] = useState(false);
-  const [openKeys, setOpenKeys] = useState<string[]>(() =>
-    isConfigPath(path) ? [CONFIG_MENU_KEY] : [],
-  );
+  const [openKeys, setOpenKeys] = useState<string[]>(() => {
+    const initial: string[] = [];
+    if (isConfigPath(path)) initial.push(CONFIG_MENU_KEY);
+    if (isMonitorsPath(path)) initial.push(MONITORS_MENU_KEY);
+    return initial;
+  });
   const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     if (isConfigPath(path)) {
       setOpenKeys((prev) =>
         prev.includes(CONFIG_MENU_KEY) ? prev : [...prev, CONFIG_MENU_KEY],
+      );
+    }
+    if (isMonitorsPath(path)) {
+      setOpenKeys((prev) =>
+        prev.includes(MONITORS_MENU_KEY) ? prev : [...prev, MONITORS_MENU_KEY],
       );
     }
   }, [path]);
@@ -238,6 +286,7 @@ function AppLayout({ children }: { children: ReactNode }) {
           },
         ]
       : []),
+    CONFIG_MENU_ITEM,
   ];
 
   const siderWidth = collapsed ? 64 : 220;
@@ -249,17 +298,24 @@ function AppLayout({ children }: { children: ReactNode }) {
       ? '账号详情'
       : monMatch?.view === 'edit'
         ? '编辑监控规则'
-        : wfMatch?.view === 'detail'
-          ? '栏目详情'
-          : wfMatch?.view === 'run'
-            ? '运行详情'
-            : '管理后台');
+        : monitors && !monMatch
+          ? '页面不存在'
+          : wfMatch?.view === 'detail'
+            ? '栏目详情'
+            : wfMatch?.view === 'run'
+              ? '运行详情'
+              : '管理后台');
   const breadcrumb = [{ title: '管理后台' }, { title: pageTitle }];
-  if (isConfigPath(path)) breadcrumb.splice(1, 0, { title: '配置' });
+  if (isConfigPath(path)) breadcrumb.splice(1, 0, { title: '系统配置' });
   if (xPosts && path !== POSTS_PATH)
     breadcrumb.splice(1, 0, { title: 'X 帖子' });
-  if (monitors && path !== MONITORS_PATH)
-    breadcrumb.splice(1, 0, { title: '智能监控' });
+  if (monitors) {
+    if (monMatch?.view === 'new' || monMatch?.view === 'edit') {
+      breadcrumb.splice(1, 0, { title: '智能监控' }, { title: '监控规则' });
+    } else {
+      breadcrumb.splice(1, 0, { title: '智能监控' });
+    }
+  }
   if (workflows && path !== WORKFLOWS_PATH)
     breadcrumb.splice(1, 0, { title: '简报工作流' });
   const username = session?.username ?? '管理员';
@@ -395,7 +451,13 @@ function AppLayout({ children }: { children: ReactNode }) {
             <Menu
               mode="inline"
               selectedKeys={[
-                xPosts ? POSTS_PATH : workflows ? WORKFLOWS_PATH : path,
+                xPosts
+                  ? POSTS_PATH
+                  : workflows
+                    ? WORKFLOWS_PATH
+                    : monitors
+                      ? monitorMenuSelectedKey(path)
+                      : path,
               ]}
               {...(!collapsed ? { openKeys, onOpenChange: setOpenKeys } : {})}
               items={menuItems}
@@ -461,6 +523,17 @@ function AppLayout({ children }: { children: ReactNode }) {
             <Breadcrumb items={breadcrumb} />
           </Flex>
           <Flex align="center" gap={6}>
+            <Tooltip title="在线文档" placement="bottomRight">
+              <Button
+                type="text"
+                className="header-attention-btn"
+                href={ONLINE_DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="打开在线文档"
+                icon={<FileTextOutlined className="header-attention-icon" />}
+              />
+            </Tooltip>
             <Tooltip title={attentionTooltip} placement="bottomRight">
               <Button
                 type="text"
@@ -604,6 +677,8 @@ export function AdminApp() {
         <XPostsPage enabled={session?.xPostsEnabled === true} />
       </Suspense>
     );
+  } else if (path === MONITORS_PATH) {
+    return <Redirect to={resolveLegacyMonitorsPath(location)} />;
   } else if (isMonitorsPath(path)) {
     pageContent = (
       <Suspense fallback={<LoadingState text="正在加载智能监控…" />}>

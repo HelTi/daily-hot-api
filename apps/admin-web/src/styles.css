@@ -1877,3 +1877,235 @@ body {
     flex: 1 1 calc(100% - 40px);
   }
 }
+
+/* 智能监控规则编辑器：左主栏 + 右侧粘性摘要栏 */
+.monitor-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 840px) minmax(290px, 340px);
+  gap: 16px;
+  align-items: start;
+}
+
+.monitor-editor-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.monitor-editor-aside {
+  position: sticky;
+  top: 88px;
+  min-width: 0;
+}
+
+.monitor-editor-section {
+  scroll-margin-top: 84px;
+}
+
+.monitor-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.monitor-template-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.monitor-ai-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+}
+
+.monitor-template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.monitor-template-card:hover {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.monitor-template-card.is-selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.monitor-source-card {
+  padding: 14px 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fafafa;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.monitor-source-card.is-enabled {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.monitor-choice-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.monitor-choice-grid.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.monitor-choice-grid.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.monitor-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.monitor-choice-card:hover {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.monitor-choice-card.is-selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+}
+
+.monitor-summary-step {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.monitor-summary-step-label {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  text-align: right;
+}
+
+.monitor-checklist-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.monitor-checklist-item:hover {
+  background: #f1f5f9;
+}
+
+.monitor-checklist-item.is-actionable {
+  background: #f8fafc;
+}
+
+.monitor-checklist-icon {
+  margin-top: 3px;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.monitor-checklist-icon.is-done {
+  color: #16a34a;
+}
+
+.monitor-checklist-icon.is-warning {
+  color: #d97706;
+}
+
+.monitor-checklist-icon.is-missing {
+  color: #94a3b8;
+}
+
+.monitor-checklist-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.monitor-checklist-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #0f172a;
+  line-height: 1.4;
+}
+
+.monitor-checklist-detail {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+@media (max-width: 1080px) {
+  .monitor-editor-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .monitor-editor-aside {
+    position: static;
+  }
+}
+
+@media (max-width: 600px) {
+  .monitor-template-grid,
+  .monitor-choice-grid.is-two,
+  .monitor-choice-grid.is-three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

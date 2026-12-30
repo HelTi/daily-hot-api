@@ -4,11 +4,16 @@ import { z } from 'zod';
 import { fetchOpenAi } from '../daily-brief/clients/openai-fetch';
 import { MonitorsConfigService } from './monitors.config';
 import type {
+  AdminMonitorAiAssistResponse,
+  AdminMonitorCapabilitiesResponse,
   MonitorEvaluationSnapshot,
   MonitorItemSnapshot,
+  MonitorNotificationChannel,
   MonitorRuleConfig,
+  MonitorSearchProvider,
   MonitorWebCitation,
 } from './monitors.types';
+import { monitorRuleConfigSchema } from './monitors.validation';
 
 const batchEvalResponseSchema = z.object({
   results: z
@@ -38,6 +43,407 @@ const enrichResponseSchema = z.object({
 const overviewResponseSchema = z.object({
   overview: z.string().catch(''),
 });
+
+const aiAssistRawDraftSchema = z.object({
+  name: z.string().catch(''),
+  description: z.string().catch(''),
+  rationale: z.string().catch(''),
+  sources: z
+    .object({
+      xPosts: z
+        .object({
+          enabled: z.boolean().catch(false),
+          scope: z.enum(['all', 'selected']).catch('all'),
+          accountIds: z.array(z.string()).catch([]),
+          postType: z.enum(['all', 'original', 'quote']).catch('all'),
+          includeQuoteContext: z.boolean().catch(true),
+        })
+        .catch({
+          enabled: false,
+          scope: 'all',
+          accountIds: [],
+          postType: 'all',
+          includeQuoteContext: true,
+        }),
+      hotItems: z
+        .object({
+          enabled: z.boolean().catch(false),
+          sources: z.array(z.string()).catch([]),
+        })
+        .catch({
+          enabled: false,
+          sources: [],
+        }),
+    })
+    .catch({
+      xPosts: {
+        enabled: false,
+        scope: 'all',
+        accountIds: [],
+        postType: 'all',
+        includeQuoteContext: true,
+      },
+      hotItems: {
+        enabled: false,
+        sources: [],
+      },
+    }),
+  filter: z
+    .object({
+      includeKeywords: z.array(z.string()).catch([]),
+      excludeKeywords: z.array(z.string()).catch([]),
+      maxAgeMinutes: z.number().finite().catch(360),
+    })
+    .catch({
+      includeKeywords: [],
+      excludeKeywords: [],
+      maxAgeMinutes: 360,
+    }),
+  ai: z
+    .object({
+      condition: z.string().catch(''),
+      minConfidence: z.enum(['high', 'medium']).catch('high'),
+      webSearch: z
+        .object({
+          enabled: z.boolean().catch(true),
+          providers: z.array(z.string()).catch([]),
+          maxResults: z.number().finite().catch(5),
+          focusPrompt: z.string().catch(''),
+        })
+        .catch({
+          enabled: true,
+          providers: [],
+          maxResults: 5,
+          focusPrompt: '',
+        }),
+    })
+    .catch({
+      condition: '',
+      minConfidence: 'high',
+      webSearch: {
+        enabled: true,
+        providers: [],
+        maxResults: 5,
+        focusPrompt: '',
+      },
+    }),
+  delivery: z
+    .object({
+      mode: z.enum(['batch', 'immediate', 'record_only']).catch('batch'),
+      batchWindowMinutes: z.number().finite().catch(15),
+      batchMaxItems: z.number().finite().catch(10),
+      channels: z.array(z.string()).catch([]),
+      quietHoursMode: z.enum(['global', 'custom', 'off']).catch('global'),
+      quietAction: z
+        .enum(['defer_digest', 'record_only'])
+        .catch('defer_digest'),
+      bypassHighUrgency: z.boolean().catch(false),
+      dailyEvalLimit: z.number().finite().optional().catch(undefined),
+      dailyPushLimit: z.number().finite().catch(20),
+    })
+    .catch({
+      mode: 'batch',
+      batchWindowMinutes: 15,
+      batchMaxItems: 10,
+      channels: [],
+      quietHoursMode: 'global',
+      quietAction: 'defer_digest',
+      bypassHighUrgency: false,
+      dailyEvalLimit: undefined,
+      dailyPushLimit: 20,
+    }),
+});
+
+const CHANNEL_LABELS: Record<MonitorNotificationChannel, string> = {
+  email: '邮箱',
+  feishu: '飞书',
+  dingtalk: '钉钉',
+  telegram: 'Telegram',
+  webhook: 'Webhook',
+};
+
+const CHANNEL_ORDER: readonly MonitorNotificationChannel[] = [
+  'email',
+  'feishu',
+  'dingtalk',
+  'telegram',
+  'webhook',
+];
+
+const DEFAULT_FALLBACK_HOT_SOURCES = ['cls', 'jin10', '36kr', 'weibo', 'zhihu'];
+
+function clampInt(
+  value: number | undefined,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function normalizeKeywords(items: string[]): string[] {
+  return [
+    ...new Set(
+      items
+        .map((item) => item.trim().slice(0, 60))
+        .filter((item) => item.length > 0),
+    ),
+  ].slice(0, 50);
+}
+
+export type MonitorAiAssistCapabilities = Pick<
+  AdminMonitorCapabilitiesResponse,
+  'hotSources' | 'xAccounts' | 'channels' | 'searchProviders'
+>;
+
+export function normalizeAiRuleDraft(input: {
+  raw: unknown;
+  prompt: string;
+  capabilities: MonitorAiAssistCapabilities;
+}): { config: MonitorRuleConfig; rationale: string; warnings: string[] } {
+  const parsed = aiAssistRawDraftSchema.parse(input.raw ?? {});
+  const warnings: string[] = [];
+
+  const validHotNames = new Set(
+    input.capabilities.hotSources.map((s) => s.name),
+  );
+  const rawHotSources = [
+    ...new Set(
+      parsed.sources.hotItems.sources.map((s) => s.trim()).filter(Boolean),
+    ),
+  ];
+  const filteredHotSources = rawHotSources.filter((name) =>
+    validHotNames.has(name),
+  );
+  const droppedHotSources = rawHotSources.filter(
+    (name) => !validHotNames.has(name),
+  );
+  if (droppedHotSources.length > 0) {
+    warnings.push(
+      `已剔除当前实例不存在的热榜源：${droppedHotSources.slice(0, 5).join('、')}`,
+    );
+  }
+
+  let hotEnabled =
+    parsed.sources.hotItems.enabled && filteredHotSources.length > 0;
+  let hotSources = hotEnabled ? filteredHotSources : [];
+
+  const validXAccountIds = new Set(
+    input.capabilities.xAccounts.map((a) => a.id),
+  );
+  const rawAccountIds = [
+    ...new Set(
+      parsed.sources.xPosts.accountIds.map((id) => id.trim()).filter(Boolean),
+    ),
+  ];
+  const filteredAccountIds = rawAccountIds.filter((id) =>
+    validXAccountIds.has(id),
+  );
+
+  let xEnabled = parsed.sources.xPosts.enabled;
+  let xScope = parsed.sources.xPosts.scope;
+  let xAccountIds = filteredAccountIds;
+
+  if (xEnabled && input.capabilities.xAccounts.length === 0) {
+    if (hotEnabled) {
+      xEnabled = false;
+      xAccountIds = [];
+      warnings.push(
+        '当前还没有已监控的 X 账号，已先关闭 X 帖子源并保留热榜源（可在「X 帖子」添加账号后再开启）。',
+      );
+    } else {
+      xEnabled = true;
+      xScope = 'all';
+      xAccountIds = [];
+      warnings.push(
+        '当前还没有已监控的 X 账号，保存前请先前往「X 帖子 → 监控配置」添加账号，或改选热榜来源。',
+      );
+    }
+  } else if (xEnabled && xScope === 'selected' && xAccountIds.length === 0) {
+    xScope = 'all';
+    warnings.push(
+      '未能匹配到你指定的 X 账号，已先改为监听「全部已监控账号」，请按需调整。',
+    );
+  }
+
+  if (!xEnabled && !hotEnabled) {
+    const preferred = DEFAULT_FALLBACK_HOT_SOURCES.filter((name) =>
+      validHotNames.has(name),
+    ).slice(0, 3);
+    const fallbackHot =
+      preferred.length > 0
+        ? preferred
+        : input.capabilities.hotSources.slice(0, 3).map((s) => s.name);
+    if (fallbackHot.length > 0) {
+      hotEnabled = true;
+      hotSources = fallbackHot;
+      warnings.push(
+        '未识别出有效监控来源，已为你默认选取常用热榜/快讯源，请按需增删。',
+      );
+    } else {
+      xEnabled = true;
+      xScope = 'all';
+      xAccountIds = [];
+      warnings.push(
+        '当前实例暂无可用热榜源，已回退为监听「全部已监控 X 账号」。',
+      );
+    }
+  }
+
+  const configuredChannels = CHANNEL_ORDER.filter(
+    (ch) => input.capabilities.channels[ch],
+  );
+  const validChannelSet = new Set<string>(CHANNEL_ORDER);
+  const requestedChannels = [
+    ...new Set(
+      parsed.delivery.channels
+        .map((ch) => ch.trim().toLowerCase())
+        .filter((ch): ch is MonitorNotificationChannel =>
+          validChannelSet.has(ch),
+        ),
+    ),
+  ];
+
+  let finalChannels: MonitorNotificationChannel[];
+  if (configuredChannels.length > 0) {
+    const usableRequested = requestedChannels.filter(
+      (ch) => input.capabilities.channels[ch],
+    );
+    const skippedUnconfigured = requestedChannels.filter(
+      (ch) => !input.capabilities.channels[ch],
+    );
+    if (usableRequested.length > 0) {
+      finalChannels = usableRequested;
+      if (skippedUnconfigured.length > 0) {
+        warnings.push(
+          `你提到的「${skippedUnconfigured.map((ch) => CHANNEL_LABELS[ch]).join('、')}」尚未配置，已先保留已配置的「${finalChannels.map((ch) => CHANNEL_LABELS[ch]).join('、')}」。`,
+        );
+      }
+    } else {
+      const preferredChannel = configuredChannels.includes('email')
+        ? 'email'
+        : configuredChannels[0];
+      finalChannels = [preferredChannel];
+      if (skippedUnconfigured.length > 0) {
+        warnings.push(
+          `你提到的「${skippedUnconfigured.map((ch) => CHANNEL_LABELS[ch]).join('、')}」尚未配置，已先选用已配置的「${CHANNEL_LABELS[preferredChannel]}」。`,
+        );
+      }
+    }
+  } else {
+    finalChannels =
+      requestedChannels.length > 0 ? requestedChannels : ['email'];
+    warnings.push(
+      '当前尚未配置任何通知渠道，可先使用「仅记录观察」模式，或前往「运行时配置 → 消息通知」配置后再发送。',
+    );
+  }
+
+  const configuredSearchProviders = (['tavily', 'deepseek'] as const).filter(
+    (p) => input.capabilities.searchProviders[p],
+  );
+  const rawProviders = parsed.ai.webSearch.providers.filter(
+    (p): p is MonitorSearchProvider => p === 'tavily' || p === 'deepseek',
+  );
+  const usableProviders =
+    configuredSearchProviders.length > 0
+      ? rawProviders.filter((p) => configuredSearchProviders.includes(p))
+      : rawProviders;
+  const searchProviders: MonitorSearchProvider[] =
+    usableProviders.length > 0
+      ? [...new Set(usableProviders)]
+      : configuredSearchProviders.length > 0
+        ? [...configuredSearchProviders]
+        : ['tavily', 'deepseek'];
+
+  if (parsed.ai.webSearch.enabled && configuredSearchProviders.length === 0) {
+    warnings.push(
+      '当前未配置 Tavily / DeepSeek 搜索密钥，命中时会自动降级为纯 AI 摘要推送。',
+    );
+  }
+
+  const cleanPrompt = input.prompt.trim();
+  const rawCondition = parsed.ai.condition.trim().slice(0, 2000);
+  const condition =
+    rawCondition.length >= 4
+      ? rawCondition
+      : `当内容与以下需求实质相关时触发：${cleanPrompt.slice(0, 400)}；忽略广告、玩梗、寒暄或无关提及。`;
+
+  const candidate: MonitorRuleConfig = {
+    name: parsed.name.trim().slice(0, 80) || 'AI 生成监控规则',
+    description: parsed.description.trim().slice(0, 300),
+    enabled: true,
+    sources: {
+      xPosts: {
+        enabled: xEnabled,
+        scope: xScope,
+        accountIds: xScope === 'selected' ? xAccountIds : [],
+        postType: parsed.sources.xPosts.postType,
+        includeQuoteContext: parsed.sources.xPosts.includeQuoteContext,
+      },
+      hotItems: {
+        enabled: hotEnabled,
+        sources: hotSources,
+      },
+    },
+    filter: {
+      includeKeywords: normalizeKeywords(parsed.filter.includeKeywords),
+      excludeKeywords: normalizeKeywords(parsed.filter.excludeKeywords),
+      maxAgeMinutes: clampInt(parsed.filter.maxAgeMinutes, 10, 10080, 360),
+    },
+    ai: {
+      condition,
+      minConfidence: parsed.ai.minConfidence,
+      webSearch: {
+        enabled: parsed.ai.webSearch.enabled,
+        providers: searchProviders,
+        maxResults: clampInt(parsed.ai.webSearch.maxResults, 1, 10, 5),
+        focusPrompt: parsed.ai.webSearch.focusPrompt.trim().slice(0, 600),
+      },
+    },
+    delivery: {
+      mode: parsed.delivery.mode,
+      batchWindowMinutes: clampInt(
+        parsed.delivery.batchWindowMinutes,
+        5,
+        120,
+        15,
+      ),
+      batchMaxItems: clampInt(parsed.delivery.batchMaxItems, 1, 30, 10),
+      channels: finalChannels,
+      emailTo: '',
+      quietHoursMode: parsed.delivery.quietHoursMode,
+      customQuietHours: {
+        enabled: true,
+        start: '23:00',
+        end: '07:30',
+        timezone: 'Asia/Shanghai',
+      },
+      quietAction: parsed.delivery.quietAction,
+      bypassHighUrgency: parsed.delivery.bypassHighUrgency,
+      dailyEvalLimit: clampInt(
+        parsed.delivery.dailyEvalLimit,
+        1,
+        5000,
+        hotEnabled ? 150 : 100,
+      ),
+      dailyPushLimit: clampInt(parsed.delivery.dailyPushLimit, 1, 500, 20),
+    },
+  };
+
+  if (hotEnabled && candidate.filter.includeKeywords.length === 0) {
+    warnings.push(
+      '当前热榜/快讯未设置包含关键词，建议补充 3–10 个粗筛词以控制 AI 调用成本。',
+    );
+  }
+
+  const validated = monitorRuleConfigSchema.parse(candidate);
+  const rationale =
+    parsed.rationale.trim().slice(0, 400) ||
+    '已根据你的描述生成监控来源、判定条件与默认推送策略，建议先试跑验证再正式启用。';
+
+  return { config: validated, rationale, warnings };
+}
 
 function stripMarkdownFences(raw: string): string {
   const trimmed = raw.trim();
@@ -310,6 +716,140 @@ export class MonitorsAiClient {
         .slice(0, 4),
       impactNote: parsed.data.impactNote.trim().slice(0, 300),
       citations,
+    };
+  }
+
+  /** 根据用户的一句话自然语言需求生成可微调的监控规则草稿。 */
+  async generateRuleDraft(input: {
+    prompt: string;
+    capabilities: MonitorAiAssistCapabilities;
+    signal?: AbortSignal;
+  }): Promise<AdminMonitorAiAssistResponse> {
+    const { client, model } = this.createClient();
+
+    const hotSourcesText =
+      input.capabilities.hotSources.length > 0
+        ? input.capabilities.hotSources
+            .slice(0, 100)
+            .map((s) => `${s.name}: ${s.title}`)
+            .join('\n')
+        : '（当前无可用热榜源）';
+
+    const xAccountsText =
+      input.capabilities.xAccounts.length > 0
+        ? input.capabilities.xAccounts
+            .slice(0, 100)
+            .map(
+              (a) =>
+                `${a.id} | @${a.username} | ${a.displayName}${a.enabled ? '' : ' [已停用]'}`,
+            )
+            .join('\n')
+        : '（当前无已监控 X 账号）';
+
+    const channelsText = CHANNEL_ORDER.map(
+      (ch) =>
+        `${ch}(${CHANNEL_LABELS[ch]}): ${input.capabilities.channels[ch] ? '已配置' : '未配置'}`,
+    ).join('，');
+
+    const searchText = (['tavily', 'deepseek'] as const)
+      .map(
+        (p) =>
+          `${p}: ${input.capabilities.searchProviders[p] ? '已配置' : '未配置'}`,
+      )
+      .join('，');
+
+    const systemPrompt = [
+      '你是资深的智能内容监控规则配置助手。请根据用户的一句话需求，从给定的真实可用数据源、X 账号和通知渠道中生成一份高质量、低噪音、成本可控的监控规则草稿。',
+      '严格要求：',
+      '1. 只输出合法 JSON 对象，禁止 Markdown 代码块或任何额外解释文字。',
+      '2. 只能使用下方列表里真实存在的 hotItems.sources 英文 name 和 xPosts.accountIds 的 id，严禁编造。',
+      '3. 若用户提到某具体人物/公司且列表里有对应 X 账号，优先启用 xPosts(scope="selected")；若无已监控 X 账号则优先选相关热榜/快讯源。',
+      '4. 启用 hotItems 时务必在 filter.includeKeywords 中给出 3–10 个高质量粗筛包含词（覆盖中英文常用简称），并视场景给出 1–4 个排除词（如广告、抽奖、直播回放、周报）。',
+      '5. ai.condition 必须用清晰的简体中文写明两件事：① 什么实质内容应该触发；② 什么噪音应该忽略。',
+      '6. delivery.channels 优先选择状态为「已配置」的渠道；若用户需求明确强调「立即/紧急/突发」，可将 urgency 相关策略设 bypassHighUrgency=true 或 mode="immediate"，默认优先 mode="batch"。',
+      '7. JSON 结构：',
+      JSON.stringify({
+        name: '简短规则名（8-20字）',
+        description: '一句备注说明',
+        rationale: '2-3句向用户解释为何这样选源、写条件与设推送',
+        sources: {
+          xPosts: {
+            enabled: false,
+            scope: 'all',
+            accountIds: [],
+            postType: 'all',
+            includeQuoteContext: true,
+          },
+          hotItems: {
+            enabled: true,
+            sources: ['cls', 'jin10'],
+          },
+        },
+        filter: {
+          includeKeywords: ['关键词1', '关键词2'],
+          excludeKeywords: ['广告'],
+          maxAgeMinutes: 360,
+        },
+        ai: {
+          condition: '当内容涉及...时触发；忽略...',
+          minConfidence: 'high',
+          webSearch: {
+            enabled: true,
+            providers: ['tavily', 'deepseek'],
+            maxResults: 5,
+            focusPrompt: '命中后重点补充哪些背景信息',
+          },
+        },
+        delivery: {
+          mode: 'batch',
+          batchWindowMinutes: 15,
+          batchMaxItems: 10,
+          channels: ['email'],
+          quietHoursMode: 'global',
+          quietAction: 'defer_digest',
+          bypassHighUrgency: false,
+          dailyEvalLimit: 150,
+          dailyPushLimit: 20,
+        },
+      }),
+    ].join('\n');
+
+    const userPrompt = [
+      `用户需求：\n${input.prompt.trim()}`,
+      `可用热榜/快讯源（name: 标题）：\n${hotSourcesText}`,
+      `已监控 X 账号（id | @username | 名称）：\n${xAccountsText}`,
+      `通知渠道状态：${channelsText}`,
+      `联网搜索状态：${searchText}`,
+    ].join('\n\n');
+
+    const response = await client.chat.completions.create(
+      {
+        model,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        response_format: { type: 'json_object' },
+      },
+      input.signal ? { signal: input.signal } : undefined,
+    );
+
+    const content = response.choices[0]?.message?.content?.trim() ?? '';
+    const parsedJson = parseMonitorJsonObject(content);
+    if (!parsedJson || typeof parsedJson !== 'object') {
+      throw new Error('AI 未返回合法的监控规则草稿 JSON');
+    }
+
+    const normalized = normalizeAiRuleDraft({
+      raw: parsedJson,
+      prompt: input.prompt,
+      capabilities: input.capabilities,
+    });
+
+    return {
+      ...normalized,
+      usedModel: model,
     };
   }
 

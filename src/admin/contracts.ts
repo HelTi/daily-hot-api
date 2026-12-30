@@ -262,6 +262,8 @@ export type {
   AdminMonitorDispatchesResponse,
   AdminMonitorDryRunItem,
   AdminMonitorDryRunRequest,
+  AdminMonitorAiAssistRequest,
+  AdminMonitorAiAssistResponse,
   AdminMonitorDryRunResponse,
   AdminMonitorHitsResponse,
   AdminMonitorOverviewResponse,

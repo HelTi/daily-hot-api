@@ -21,6 +21,8 @@ import type {
   AdminHotListInterpretResponse,
   AdminHotListResponse,
   AdminHotListSourcesResponse,
+  AdminMonitorAiAssistRequest,
+  AdminMonitorAiAssistResponse,
   AdminMonitorCapabilitiesResponse,
   AdminMonitorDispatchesResponse,
   AdminMonitorDryRunRequest,
@@ -1307,6 +1309,16 @@ export function deleteMonitorRule(
     `/monitors/rules/${encodeURIComponent(id)}?baseRevision=${encodeURIComponent(String(baseRevision))}`,
     { method: 'DELETE' },
   );
+}
+
+export function assistMonitorRuleDraft(
+  payload: AdminMonitorAiAssistRequest,
+): Promise<AdminMonitorAiAssistResponse> {
+  return request<AdminMonitorAiAssistResponse>('/monitors/ai-assist', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: AI_COMPILE_TIMEOUT_MS,
+  });
 }
 
 export function dryRunMonitorDraft(

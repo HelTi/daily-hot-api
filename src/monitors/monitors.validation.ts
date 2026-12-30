@@ -208,6 +208,14 @@ export const monitorDryRunPayloadSchema = z.object({
   includeWebSearch: z.boolean().default(false),
 });
 
+export const monitorAiAssistPayloadSchema = z.object({
+  prompt: z
+    .string()
+    .trim()
+    .min(4, '请至少用 4 个字描述你想监控的内容')
+    .max(1000, '描述内容不能超过 1000 个字符'),
+});
+
 /** 将热榜 (source, url) 映射为固定长度摘要键，规避 MongoDB 1024 字节索引上限。 */
 export function buildHotItemKey(source: string, url: string): string {
   return createHash('sha256').update(`${source}\0${url}`).digest('hex');

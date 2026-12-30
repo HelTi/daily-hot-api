@@ -25,6 +25,7 @@ import {
   AdminSessionGuard,
 } from '../auth/admin.guards';
 import type {
+  AdminMonitorAiAssistResponse,
   AdminMonitorCapabilitiesResponse,
   AdminMonitorDispatchesResponse,
   AdminMonitorDryRunResponse,
@@ -142,6 +143,18 @@ export class AdminMonitorsController {
     @Query('baseRevision') baseRevision: string,
   ): Promise<void> {
     return this.service.deleteRule(id, baseRevision);
+  }
+
+  @Post('ai-assist')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(
+    AdminModeGuard,
+    AdminOriginGuard,
+    AdminSessionGuard,
+    AdminCsrfGuard,
+  )
+  aiAssistDraft(@Body() body: unknown): Promise<AdminMonitorAiAssistResponse> {
+    return this.service.aiAssistDraft(body);
   }
 
   @Post('dry-run')
