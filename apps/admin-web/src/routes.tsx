@@ -21,6 +21,7 @@ import {
   ControlOutlined,
   DashboardOutlined,
   DatabaseOutlined,
+  FileTextOutlined,
   FilterOutlined,
   FireOutlined,
   GithubOutlined,
@@ -128,7 +129,7 @@ const HOT_HISTORY_PATH = '/hot-history';
 const CONFIG_MENU_KEY = 'config';
 
 function isConfigPath(path: string): boolean {
-  return path === '/settings' || path === '/deployment';
+  return path === '/settings' || path === '/deployment' || path === '/history';
 }
 
 const VALID_TASK_KEYS = new Set<AdminTaskKey>([
@@ -146,6 +147,9 @@ function parseTaskKeyParam(raw: string | null): AdminTaskKey | undefined {
 
 /** 项目仓库地址：侧边栏底部的 GitHub 入口。 */
 const GITHUB_REPOSITORY = 'https://github.com/HelTi/daily-hot-api';
+
+/** 在线文档地址：顶部导航栏右侧文档入口。 */
+const ONLINE_DOCS_URL = 'https://helti.github.io/daily-hot-api/';
 
 /** 当前 hash 路径对应的页面标题，用于 Header 面包屑。 */
 const PAGE_TITLES: Record<string, string> = {
@@ -170,18 +174,19 @@ const PAGE_TITLES: Record<string, string> = {
   [MONITORS_SETTINGS_PATH]: '全局设置与概览',
 };
 
+const CONFIG_MENU_ITEM: NonNullable<MenuProps['items']>[number] = {
+  key: CONFIG_MENU_KEY,
+  icon: <SettingOutlined />,
+  label: '系统配置',
+  children: [
+    { key: '/settings', icon: <SlidersOutlined />, label: '运行时配置' },
+    { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
+    { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
+  ],
+};
+
 const BASE_MENU_ITEMS: NonNullable<MenuProps['items']> = [
   { key: DASHBOARD_PATH, icon: <DashboardOutlined />, label: '总览' },
-  {
-    key: CONFIG_MENU_KEY,
-    icon: <SettingOutlined />,
-    label: '配置',
-    children: [
-      { key: '/settings', icon: <SlidersOutlined />, label: '运行时配置' },
-      { key: '/deployment', icon: <DatabaseOutlined />, label: '部署配置' },
-    ],
-  },
-  { key: '/history', icon: <HistoryOutlined />, label: '变更记录' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '定时任务' },
   { key: HOT_LIVE_PATH, icon: <ThunderboltOutlined />, label: '实时热点' },
   { key: HOT_HISTORY_PATH, icon: <FireOutlined />, label: '热点历史' },
@@ -281,6 +286,7 @@ function AppLayout({ children }: { children: ReactNode }) {
           },
         ]
       : []),
+    CONFIG_MENU_ITEM,
   ];
 
   const siderWidth = collapsed ? 64 : 220;
@@ -300,7 +306,7 @@ function AppLayout({ children }: { children: ReactNode }) {
               ? '运行详情'
               : '管理后台');
   const breadcrumb = [{ title: '管理后台' }, { title: pageTitle }];
-  if (isConfigPath(path)) breadcrumb.splice(1, 0, { title: '配置' });
+  if (isConfigPath(path)) breadcrumb.splice(1, 0, { title: '系统配置' });
   if (xPosts && path !== POSTS_PATH)
     breadcrumb.splice(1, 0, { title: 'X 帖子' });
   if (monitors) {
@@ -517,6 +523,17 @@ function AppLayout({ children }: { children: ReactNode }) {
             <Breadcrumb items={breadcrumb} />
           </Flex>
           <Flex align="center" gap={6}>
+            <Tooltip title="在线文档" placement="bottomRight">
+              <Button
+                type="text"
+                className="header-attention-btn"
+                href={ONLINE_DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="打开在线文档"
+                icon={<FileTextOutlined className="header-attention-icon" />}
+              />
+            </Tooltip>
             <Tooltip title={attentionTooltip} placement="bottomRight">
               <Button
                 type="text"
